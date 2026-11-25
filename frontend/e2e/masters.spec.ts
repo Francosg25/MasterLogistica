@@ -544,8 +544,21 @@ test("typing in a selected cell edits text, dates and catalog values immediately
   await cell(page, 0, "sender").click();
   await page.keyboard.type("Proveedor escrito directamente");
   await expect(page.getByLabel("Editar Remitente / Proveedor", { exact: true })).toHaveValue("Proveedor escrito directamente");
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
   await expect(cell(page, 1, "sender")).toBeFocused();
+  await expect(cell(page, 0, "sender")).toHaveText("Proveedor escrito directamente");
+
+  await page.keyboard.press("ArrowUp");
+  await expect(cell(page, 0, "sender")).toBeFocused();
+  await page.keyboard.press("F2");
+  const senderEditor = page.getByLabel("Editar Remitente / Proveedor", { exact: true });
+  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type("!");
+  await expect(senderEditor).toBeFocused();
+  await expect(senderEditor).toHaveValue("Proveedor escrito directament!e");
+  await page.keyboard.press("Escape");
+  await expect(cell(page, 0, "sender")).toHaveText("Proveedor escrito directamente");
 
   await cell(page, 0, "ship_date").click();
   await page.keyboard.type("25/10/2026");
@@ -577,7 +590,7 @@ test("date validation and Escape preserve the previous cell value", async ({ pag
   const requests = await mock(page, { collapsed: true });
   await cell(page, 0, "ship_date").click();
   await page.keyboard.type("31/02/2026");
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("alert")).toContainText("Fecha de embarque");
   await expect(page.getByLabel("Editar Fecha de embarque", { exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
@@ -591,6 +604,64 @@ test("date validation and Escape preserve the previous cell value", async ({ pag
   await page.keyboard.press("Escape");
   await expect(page.locator(".save-state")).toContainText("Sin cambios pendientes");
   expect(requests.filter(r => r.method === "PATCH")).toHaveLength(0);
+});
+
+test("held Ctrl and Shift jump between blocks and extend from the starting row", async ({ page }) => {
+  await mock(page, { profiles: true, collapsed: true });
+  const vessel = (row: number) => cell(page, row, "master.vessel");
+  await pasteCells(page, 0, "master.vessel", "Buque A\nBuque B\n\nBuque C\nBuque D");
+  await expect(vessel(4)).toHaveText("Buque D");
+  await vessel(0).click();
+  const selected = page.locator('td[data-field="master.vessel"][aria-selected="true"]');
+
+  await page.keyboard.down("Control");
+  await page.keyboard.down("Shift");
+  await page.keyboard.press("ArrowDown");
+  await expect(vessel(1)).toBeFocused();
+  await expect(selected).toHaveCount(2);
+  await page.keyboard.press("ArrowDown");
+  await expect(vessel(3)).toBeFocused();
+  await expect(selected).toHaveCount(4);
+  await expect(vessel(2)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowUp");
+  await expect(vessel(1)).toBeFocused();
+  await expect(selected).toHaveCount(2);
+  await expect(vessel(0)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.up("Shift");
+
+  await page.keyboard.press("ArrowDown");
+  await expect(vessel(3)).toBeFocused();
+  await expect(selected).toHaveCount(1);
+  await page.keyboard.press("ArrowDown");
+  await expect(vessel(4)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(vessel(7)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(vessel(4)).toBeFocused();
+  await page.keyboard.up("Control");
+});
+
+test("Ctrl and arrows use the typed value to jump across columns without Enter", async ({ page }) => {
+  await mock(page, { profiles: true, collapsed: true });
+  await pasteCells(page, 0, "master.container_number", "CONT-100\t\tBuque A");
+  const port = cell(page, 0, "master.arrival_port");
+  const container = cell(page, 0, "master.container_number");
+  const vessel = cell(page, 0, "master.vessel");
+  await expect(vessel).toHaveText("Buque A");
+  await port.click();
+  await page.keyboard.type("Veracruz");
+  await page.keyboard.press("Control+Shift+ArrowRight");
+  await expect(port).toHaveText("Veracruz");
+  await expect(container).toBeFocused();
+  await expect(page.locator(".sheet-selection-size")).toHaveText("1 × 2");
+
+  await page.keyboard.press("Control+ArrowRight");
+  await expect(vessel).toBeFocused();
+  await expect(page.locator('td[aria-selected="true"]')).toHaveCount(1);
+  await page.keyboard.press("Control+ArrowLeft");
+  await expect(container).toBeFocused();
+  await page.keyboard.press("Control+ArrowLeft");
+  await expect(cell(page, 0, "status")).toBeFocused();
 });
 
 test("sheet stages keyboard edits and saves only changed fields with row versions", async ({

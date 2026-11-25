@@ -24,6 +24,13 @@ interface Position {
   col: number;
 }
 
+const ARROW_STEPS = new Map<string, readonly [number, number]>([
+  ["ArrowUp", [-1, 0]],
+  ["ArrowDown", [1, 0]],
+  ["ArrowLeft", [0, -1]],
+  ["ArrowRight", [0, 1]],
+]);
+
 @Component({
   selector: "master-sheet",
   standalone: true,
@@ -406,6 +413,7 @@ export class MasterSheetComponent implements OnDestroy {
   }
   editorKey(event: KeyboardEvent): void {
     event.stopPropagation();
+    if (event.isComposing) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
       void this.save();
@@ -417,20 +425,49 @@ export class MasterSheetComponent implements OnDestroy {
       this.error.set("");
       this.changeDetector.detectChanges();
       this.focus(true);
+      return;
     }
-    if (event.key === "Enter" || event.key === "Tab") {
+    // Arrows accept new text in direct entry. Explicit edit mode and native
+    // selects keep their caret navigation and option selection.
+    const step = this.directEntry() && !event.altKey && event.target instanceof HTMLInputElement
+      ? ARROW_STEPS.get(event.key) : undefined;
+    if (step || event.key === "Enter" || event.key === "Tab") {
       event.preventDefault();
-      if (this.commit()) {
+      if (!this.commit()) return;
+      if (step) this.navigateArrow(event, step);
+      else {
         this.move(
           event.key === "Enter" ? (event.shiftKey ? -1 : 1) : 0,
           event.key === "Tab" ? (event.shiftKey ? -1 : 1) : 0,
           false,
           event.key === "Tab",
         );
-        this.changeDetector.detectChanges();
-        this.focus(true);
       }
+      this.changeDetector.detectChanges();
+      this.focus(true);
     }
+  }
+  private navigateArrow(event: KeyboardEvent, [dr, dc]: readonly [number, number]): void {
+    if (event.ctrlKey || event.metaKey) this.jumpToDataEdge(dr, dc, event.shiftKey);
+    else this.move(dr, dc, event.shiftKey);
+  }
+  private jumpToDataEdge(dr: number, dc: number, extend: boolean): void {
+    const { row, col } = this.active();
+    const rows = this.rows(), columns = this.columns();
+    const vertical = dr !== 0;
+    const step = dr || dc;
+    let index = vertical ? row : col;
+    const edge = step < 0 ? 0 : (vertical ? rows.length : columns.length) - 1;
+    const filled = (i: number) => this.value(rows[vertical ? i : row], columns[vertical ? col : i]).length > 0;
+    if (index !== edge) {
+      // Within a filled block, stop at its edge. Across a gap, stop at the next
+      // filled cell or at the edge of the loaded page.
+      const insideBlock = filled(index) && filled(index + step);
+      do {
+        index += step;
+      } while (index !== edge && (insideBlock ? filled(index + step) : !filled(index)));
+    }
+    this.pick(vertical ? index : row, vertical ? col : index, extend);
   }
   private move(dr: number, dc: number, extend = false, wrap = false): void {
     let row = this.active().row + dr,
@@ -450,7 +487,7 @@ export class MasterSheetComponent implements OnDestroy {
     );
   }
   key(event: KeyboardEvent): void {
-    if (!this.rows().length || this.editing()) return;
+    if (!this.rows().length || this.editing() || event.isComposing) return;
     if (event.target instanceof HTMLButtonElement && !event.target.closest("td")) return;
     const command = event.ctrlKey || event.metaKey;
     if (command && event.key === "Enter") {
@@ -497,12 +534,6 @@ export class MasterSheetComponent implements OnDestroy {
       this.fill(key === "d" ? "down" : "right");
       return;
     }
-    const arrows: Record<string, number[]> = {
-      ArrowUp: [-1, 0],
-      ArrowDown: [1, 0],
-      ArrowLeft: [0, -1],
-      ArrowRight: [0, 1],
-    };
     if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
       this.pick(command ? (event.key === "Home" ? 0 : this.rows().length - 1) : this.active().row,
@@ -517,9 +548,10 @@ export class MasterSheetComponent implements OnDestroy {
       this.move(step * (event.key === "PageUp" ? -1 : 1), 0, event.shiftKey);
       return;
     }
-    if (arrows[event.key]) {
+    const step = ARROW_STEPS.get(event.key);
+    if (step && !event.altKey) {
       event.preventDefault();
-      this.move(arrows[event.key][0], arrows[event.key][1], event.shiftKey);
+      this.navigateArrow(event, step);
       return;
     }
     if (event.key === "Tab") {
@@ -540,7 +572,6 @@ export class MasterSheetComponent implements OnDestroy {
     if (
       !command &&
       !event.altKey &&
-      !event.isComposing &&
       event.key.length === 1
     ) {
       event.preventDefault();

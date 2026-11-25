@@ -56,7 +56,9 @@
         }
         <dl>
           <div><dt>Fila / columna</dt><dd>Mayús+Espacio / Ctrl+Espacio</dd></div>
-          <div><dt>Seleccionar rango</dt><dd>Mayús+flechas</dd></div>
+          <div><dt>Saltar entre datos</dt><dd>Ctrl+flecha</dd></div>
+          <div><dt>Ampliar rango una celda</dt><dd>Mayús+flecha</dd></div>
+          <div><dt>Ampliar rango por bloques</dt><dd>Ctrl+Mayús+flecha</dd></div>
           <div><dt>Copiar / pegar</dt><dd>Ctrl+C / Ctrl+V</dd></div>
           <div><dt>Editar / guardar</dt><dd>F2 / Ctrl+S</dd></div>
           <div><dt>Deshacer / rehacer</dt><dd>Ctrl+Z / Ctrl+Y</dd></div>
@@ -253,7 +255,7 @@
     </tbody>
   </table>
 </div>
-<p class="sr-only" id="master-edit-help">Selecciona una celda y empieza a escribir para reemplazar su contenido. Doble clic o F2 permite modificar el valor actual. Enter confirma y baja una fila; Tab avanza de columna; Escape cancela. Guarda con Ctrl+S. Ctrl+F busca en las celdas de esta página. Mayús+Espacio selecciona la fila y Ctrl+Espacio la columna. Ctrl+Enter abre el detalle del embarque.</p>
+<p class="sr-only" id="master-edit-help">Escribe en una celda seleccionada y pulsa una flecha para confirmar y moverte. Usa F2 o doble clic para editar el valor actual con el cursor. Enter confirma y baja una fila; Tab avanza de columna; Escape cancela. En esta página, Ctrl+flecha salta entre datos, Mayús+flecha amplía la selección una celda y Ctrl+Mayús+flecha la amplía por bloques. Ctrl+S guarda, Ctrl+F busca y Ctrl+Enter abre el detalle del embarque.</p>
 <datalist id="master-status-options">
   @for (code of statusCodes; track code) { <option [value]="status[code] || code">{{ code }}</option> }
 </datalist>
