@@ -7,6 +7,9 @@ import {
   OnChanges,
   OnDestroy,
   HostListener,
+  ElementRef,
+  Injector,
+  afterNextRender,
   inject,
   signal,
   ViewChild,
@@ -17,6 +20,7 @@ import { InvoiceImportComponent } from "./invoice-import.component";
 import { ReferenceActivityComponent } from "./reference-activity.component";
 import { IconComponent } from "./icon.component";
 import { ReferencePickerComponent } from "./reference-picker.component";
+import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
 import {
   Catalogs,
   Owner,
@@ -40,10 +44,14 @@ import {
   Section,
 } from "./finance.types";
 
+type FinanceSortKey =
+  | "invoice_number" | "issue_date" | "net_amount" | "applied_amount" | "pending_amount"
+  | "reference" | "provision_date" | "total_amount" | "released_amount" | "closing_amount";
+
 @Component({
   selector: "finance-workspace",
   standalone: true,
-  imports: [ReactiveFormsModule, InvoiceImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent],
+  imports: [ReactiveFormsModule, InvoiceImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent],
   templateUrl: "./finance-workspace.component.html",
 })
 export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
@@ -61,6 +69,8 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   @Input() startMonth = "";
   @Output() suppliersChanged = new EventEmitter<Supplier[]>();
   private api = inject(ApiService);
+  private host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private injector = inject(Injector);
   private fb = new FormBuilder().nonNullable;
   loading = signal(false);
   busy = signal(false);
@@ -77,6 +87,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   readonly conceptLabel = conceptLabel;
   total = signal(0);
   offset = signal(0);
+  private ordering = signal<TableOrder<FinanceSortKey>>({ key: "", direction: "desc" });
   limit = 20;
   formOpen = signal(false);
   reportOpen = signal(false);
@@ -117,6 +128,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     owner_id: [""],
     operation_code: [""],
     status: [""],
+    currency: [""],
     actor: [""],
     action: [""],
     date_from: [""],
@@ -180,6 +192,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   }
   ngOnChanges(changes: SimpleChanges) {
     if (Object.keys(changes).every(key => key === "suppliers")) return;
+    if (changes["section"]) this.ordering.set({ key: "", direction: "desc" });
     this.expandedInvoice.set("");
     this.importOpen.set(false);
     this.formOpen.set(false);
@@ -291,8 +304,8 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
             "operation_code",
           ]
         : this.section === "invoices"
-          ? ["q", "status"]
-          : ["q", "owner_id", "operation_code", "status"];
+          ? ["q", "status", "currency"]
+          : ["q", "owner_id", "operation_code", "status", "currency"];
     this.applied = Object.fromEntries(
       keys.map((k) => [k, v[k as keyof typeof v]]).filter(([, v]) => !!v),
     );
@@ -301,6 +314,33 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     this.report.set(null);
     this.reportOpen.set(false);
     await this.load();
+  }
+  sortDirection(key: FinanceSortKey): SortDirection | "" {
+    const order = this.ordering();
+    return order.key === key ? order.direction : "";
+  }
+  async sortBy(key: FinanceSortKey, direction: SortDirection) {
+    if (this.loading() || this.busy() || this.reportOpen() || this.formOpen() || this.cancelTarget() || !this.canLeave()) return;
+    this.ordering.set({ key, direction });
+    this.expandedInvoice.set("");
+    this.reconciliationFxForm.markAsPristine();
+    this.offset.set(0);
+    const generation = this.requestNumber + 1;
+    await this.load();
+    if (generation !== this.requestNumber) return;
+    afterNextRender(() => {
+      const host = this.host.nativeElement;
+      if (generation === this.requestNumber && host.ownerDocument.activeElement === host.ownerDocument.body)
+        host.querySelector<HTMLButtonElement>(`[data-sort-key="${key}"] button`)?.focus({ preventScroll: true });
+    }, { injector: this.injector });
+  }
+  private listQuery() {
+    const order = this.ordering();
+    return this.query({
+      limit: String(this.limit),
+      offset: String(this.offset()),
+      ...(order.key ? { sort_by: order.key, sort_direction: order.direction } : {}),
+    });
   }
   async load() {
     this.controller?.abort();
@@ -316,7 +356,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     this.total.set(0);
     try {
       if (this.demo) {
-        await this.loadDemo();
+        await this.loadDemo(generation);
         return;
       }
       if (this.section === "invoices" && !this.canReadInvoices) return;
@@ -329,7 +369,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       let result = await this.api.request<
         Page<Balance & InvoiceRow & HistoryRow> & { totals?: CurrencyTotal[] }
       >(
-        `/finance/${route}?${this.query({ limit: String(this.limit), offset: String(this.offset()) })}`,
+        `/finance/${route}?${this.listQuery()}`,
         "GET",
         undefined,
         controller.signal,
@@ -346,7 +386,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
             this.notice.set("Una provisión anterior sigue pendiente: " + this.message(e));
           }
         }
-        if (activated) result = await this.api.request(`/finance/${route}?${this.query({ limit: String(this.limit), offset: String(this.offset()) })}`, "GET", undefined, controller.signal);
+        if (activated) result = await this.api.request(`/finance/${route}?${this.listQuery()}`, "GET", undefined, controller.signal);
         if (generation !== this.requestNumber) return;
       }
       this.total.set(result.total);
@@ -600,18 +640,33 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       this.busy.set(false);
     }
   }
-  async loadDemo() {
+  private orderDemoRows<T extends Balance | InvoiceRow>(rows: T[]): T[] {
+    const { key, direction } = this.ordering();
+    if (!key) return rows;
+    const value = (row: T) => key === "provision_date" && "month_accrued" in row
+      ? row.provision_date || row.month_accrued
+      : String(row[key as keyof T] ?? "");
+    return rows.sort((a, b) => {
+      const comparison = key.endsWith("_amount")
+        ? Number(value(a)) - Number(value(b))
+        : value(a).localeCompare(value(b), "es-MX", { sensitivity: "base" });
+      return direction === "asc" ? comparison : -comparison;
+    });
+  }
+  async loadDemo(generation: number) {
     const { demoReport, demoInvoices, demoHistory } =
       await import("./finance-demo");
+    if (generation !== this.requestNumber) return;
     const q = (this.applied["q"] ?? "").toLowerCase(),
-      status = this.applied["status"];
+      status = this.applied["status"], currency = this.applied["currency"];
     if (this.section === "provisions") {
       const rows = demoReport.balances.filter(
         (r) =>
           r.reference.toLowerCase().includes(q) &&
-          (!status || r.status === status),
+          (!status || r.status === status) &&
+          (!currency || r.currency === currency),
       );
-      this.balances.set(rows);
+      this.balances.set(this.orderDemoRows(rows).slice(this.offset(), this.offset() + this.limit));
       this.totals.set(
         [...new Set(rows.map((r) => r.currency))].map((currency) => {
           const selected = rows.filter(
@@ -641,9 +696,10 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
         (r) =>
           (r.invoice_number.toLowerCase().includes(q) ||
             r.lines.some((l) => l.reference.toLowerCase().includes(q))) &&
-          (!status || r.status === status),
+          (!status || r.status === status) &&
+          (!currency || r.currency === currency),
       );
-      this.invoices.set(rows);
+      this.invoices.set(this.orderDemoRows(rows).slice(this.offset(), this.offset() + this.limit));
       this.total.set(rows.length);
     } else {
       const rows = demoHistory.filter(

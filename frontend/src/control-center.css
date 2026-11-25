@@ -124,11 +124,30 @@
 }
 .workspace .finance-filters input, .workspace .finance-filters select { border-radius: 8px; }
 .workspace .finance-filters label { font-weight: 550; }
+@media (min-width: 1100px) {
+  .workspace .finance-filters.money-filters {
+    grid-template-columns: 140px minmax(150px, 1.45fr) repeat(2, minmax(130px, 1fr)) 94px minmax(116px, .7fr) auto;
+  }
+  .workspace .invoice-workspace .finance-filters.money-filters, .workspace .finance-filters.money-filters.demo-filters {
+    grid-template-columns: 150px minmax(200px, 1fr) 104px minmax(130px, 200px) auto;
+  }
+}
 .workspace :is(.finance-table-scroll, .finance-scroll) {
   border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-panel); overflow: auto;
 }
 .workspace .finance-table th { color: #30495f; background: #e8eff7; font-weight: 680; }
 .workspace .finance-table :is(tbody tr:hover, tbody tr:focus-within) { background: #eff6ff; }
+.sort-header > button {
+  display: flex; align-items: center; justify-content: space-between; gap: 5px;
+  width: 100%; min-width: 0; padding: 0; border: 0; border-radius: 2px;
+  background: transparent; color: inherit; font: inherit; text-align: inherit;
+}
+.sort-header > button:enabled:hover, .sort-header[aria-sort] .sort-mark { color: var(--accent); }
+.sort-header > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sort-header > button:disabled { cursor: default; }
+.sort-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sort-mark { flex: 0 0 auto; color: var(--muted); }
+.sort-header.number > button { justify-content: flex-end; }
 .workspace .finance-summary { border-radius: 10px; border-left: 3px solid #569c90; }
 .workspace :is(.report-tabs, .segmented-tabs) { border-radius: 9px; background: #e5edf6; }
 .workspace :is(.report-tabs, .segmented-tabs) button { border-radius: 6px; }
@@ -236,6 +255,25 @@ dialog.editor .editor-footer { background: #f4f7fb; }
 .sheet-tools-menu dl > div { display: flex; justify-content: space-between; gap: 9px; padding: 2px 0; }
 .sheet-tools-menu dd { margin: 0; text-align: right; }
 .sheet-selection-size { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
+.sheet-selection-stats {
+  display: inline-flex; align-items: center; gap: 9px; padding: 0 8px;
+  border-left: 1px solid var(--border); color: var(--muted); font-size: 11px;
+  font-variant-numeric: tabular-nums; white-space: nowrap; max-width: 44%; overflow: hidden;
+}
+.sheet-selection-stats strong { color: var(--text); font-weight: 650; }
+.workspace.master-workspace .formula-bar input:not(.sheet-go-to) { min-width: 0; }
+.cell-location { display: flex; align-self: stretch; flex: 0 0 64px; border-right: 1px solid var(--border); }
+.workspace.master-workspace .cell-location > .cell-address {
+  width: 100%; padding: 0 6px; border: 0; border-radius: 2px; background: transparent; font-size: inherit;
+}
+.cell-location > .cell-address:hover { background: var(--accent-soft); }
+.workspace.master-workspace .formula-bar .sheet-go-to {
+  width: 100%; min-width: 0; padding: 0 4px; text-align: center; font-weight: 650;
+  outline-offset: -2px;
+}
+.formula-bar .sheet-address-error { color: var(--danger, #aa2639); }
+.master-workspace .spreadsheet td { user-select: none; }
+.master-workspace .spreadsheet td .cell-input { user-select: text; }
 .sheet-find { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 5px 8px; background: #eef4fb; border-bottom: 1px solid var(--border); }
 .sheet-find app-icon { width: 15px; height: 15px; color: var(--teal); }
 .workspace .sheet-find input { width: min(270px, 100%); min-height: 29px; padding: 3px 8px; }

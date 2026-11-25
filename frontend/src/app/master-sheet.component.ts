@@ -16,12 +16,25 @@ import { MasterPracticeService } from "./master-practice.service";
 import { IconComponent } from "./icon.component";
 import { masterOptions, masterValue, shipmentValues } from "./master-layout";
 import { MasterField, MasterLayout } from "./types";
+import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
 
 type Column = MasterField;
 type Changes = Record<string, Record<string, string | null>>;
 interface Position {
   row: number;
   col: number;
+}
+
+interface RangeDrag {
+  controller: AbortController;
+  pointer: number;
+  viewport: HTMLElement;
+  anchor: Position;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  started: boolean;
 }
 
 const ARROW_STEPS = new Map<string, readonly [number, number]>([
@@ -34,7 +47,7 @@ const ARROW_STEPS = new Map<string, readonly [number, number]>([
 @Component({
   selector: "master-sheet",
   standalone: true,
-  imports: [IconComponent],
+  imports: [IconComponent, SortHeaderComponent],
   templateUrl: "./master-sheet.component.html",
 })
 export class MasterSheetComponent implements OnDestroy {
@@ -44,16 +57,20 @@ export class MasterSheetComponent implements OnDestroy {
   private changeDetector = inject(ChangeDetectorRef);
   rows = input.required<Shipment[]>();
   layout = input<MasterLayout | null>(null);
+  ordering = input<TableOrder>({ key: "", direction: "asc" });
   readOnly = input(true);
   readOnlyReason = input("Tu perfil permite consultar esta hoja. La edición requiere permisos de Operaciones o Administración.");
   practice = input(false);
   offset = input(0);
+  totalRows = input(0);
   suppliers = input<Supplier[]>([]);
   businessUnits = input<string[]>([]);
   masterName = input("");
   opened = output<Shipment>();
   activity = output<Shipment>();
   updated = output<Shipment>();
+  sorted = output<TableOrder>();
+  goToPage = output<{ index: number; col: number }>();
   drafts = signal<Changes>({});
   saving = signal(false);
   error = signal("");
@@ -87,7 +104,31 @@ export class MasterSheetComponent implements OnDestroy {
     const a = this.anchor(), b = this.active();
     return {rows: Math.abs(a.row - b.row) + 1, columns: Math.abs(a.col - b.col) + 1};
   });
+  readonly selectionStats = computed(() => {
+    const { rows, columns } = this.selectionSize();
+    if (rows * columns <= 1) return null;
+    const shipments = this.rows(), fields = this.columns();
+    let count = 0, numbers = 0, sum = 0;
+    for (const { row, col } of this.range()) {
+      const value = this.value(shipments[row], fields[col]).trim();
+      if (!value) continue;
+      count++;
+      if (!/^[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?$/.test(value)) continue;
+      const number = Number(value.replace(/,/g, ""));
+      if (Number.isFinite(number)) {
+        numbers++;
+        sum += number;
+      }
+    }
+    return { count, sum, average: numbers ? sum / numbers : null };
+  });
+  readonly selectionNumber = new Intl.NumberFormat("es-MX", { maximumFractionDigits: 4 });
+  readonly goToOpen = signal(false);
+  readonly goToError = signal("");
   private focusFrame = 0;
+  private rangeDrag?: RangeDrag;
+  private dragFrame = 0;
+  private ignoreDragClick = false;
   zoom = signal(this.loadZoom());
   readonly zoomLevels = [100, 115, 130];
   private loadZoom(): number {
@@ -104,7 +145,10 @@ export class MasterSheetComponent implements OnDestroy {
     this.focus();
   }
   tableWidth = computed(() => 44 + this.columns().reduce((sum, column) => sum + column.width * this.zoom() / 100, 0));
-  ngOnDestroy(): void { cancelAnimationFrame(this.focusFrame); }
+  ngOnDestroy(): void {
+    cancelAnimationFrame(this.focusFrame);
+    this.stopDrag();
+  }
   readonly status = STATUS;
   get statusCodes(): string[] { return [...new Set([...Object.keys(STATUS), ...this.rows().map(row => row.status).filter(Boolean)])]; }
   readonly operations = OPERATIONS;
@@ -275,6 +319,144 @@ export class MasterSheetComponent implements OnDestroy {
     this.active.set({ row, col });
     if (!extend) this.anchor.set({ row, col });
     this.focus();
+  }
+  focusColumn(key: string): void {
+    this.pick(0, this.columns().findIndex(column => column.key === key));
+  }
+  columnOrder(key: string): SortDirection | "" {
+    return this.ordering().key === key ? this.ordering().direction : "";
+  }
+  firstOrder(column: Column): SortDirection {
+    return column.kind === "date" || column.kind === "sequence" ? "desc" : "asc";
+  }
+  sortActiveColumn(): void {
+    const column = this.activeColumn();
+    const order = this.columnOrder(column.key);
+    this.toolsOpen.set(false);
+    this.sorted.emit({ key: column.key, direction: order === "asc" ? "desc" : order === "desc" ? "asc" : this.firstOrder(column) });
+  }
+  openGoTo(): void {
+    if (!this.commit()) return;
+    this.toolsOpen.set(false);
+    this.goToOpen.set(true);
+    this.changeDetector.detectChanges();
+    const address = this.element.nativeElement.querySelector<HTMLInputElement>(".sheet-go-to");
+    address?.focus({ preventScroll: true });
+    address?.select();
+  }
+  closeGoTo(refocus = false): void {
+    this.goToOpen.set(false);
+    this.goToError.set("");
+    if (refocus) this.focus();
+  }
+  goToKey(event: KeyboardEvent): void {
+    if (event.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+    event.preventDefault();
+    if (event.key === "Escape") {
+      this.closeGoTo(true);
+      return;
+    }
+    const address = (event.target as HTMLInputElement).value.trim().toUpperCase();
+    const match = /^\$?([A-Z]+)\$?([1-9][0-9]*)$/.exec(address);
+    const col = match ? this.columns().findIndex((_, c) => this.letter(c) === match[1]) : -1;
+    const index = match ? Number(match[2]) - 1 : -1;
+    if (col < 0 || index < 0 || index >= this.totalRows()) {
+      this.goToError.set(`Ingresa una celda del master, por ejemplo ${this.address()}.`);
+      return;
+    }
+    const row = index - this.offset();
+    if (this.rows()[row]) {
+      this.closeGoTo();
+      this.pick(row, col);
+    } else {
+      this.closeGoTo(true);
+      this.goToPage.emit({ index, col });
+    }
+  }
+  startRange(event: PointerEvent, row: number, col: number): void {
+    this.stopDrag();
+    this.ignoreDragClick = false;
+    if (event.pointerType !== "mouse" || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || this.editing()) return;
+    if (!(event.target instanceof Element) || event.target.closest("button, input, select")) return;
+    const viewport = event.target.closest<HTMLElement>(".sheet-scroll");
+    const win = viewport?.ownerDocument.defaultView;
+    if (!viewport || !win) return;
+    const drag: RangeDrag = {
+      controller: new AbortController(), pointer: event.pointerId, viewport,
+      anchor: event.shiftKey ? this.anchor() : { row, col },
+      startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, started: false,
+    };
+    this.rangeDrag = drag;
+    const options = { signal: drag.controller.signal };
+    win.addEventListener("pointermove", e => {
+      if (e.pointerId !== drag.pointer) return;
+      if (!(e.buttons & 1)) {
+        if (drag.started) this.focus();
+        this.stopDrag();
+        return;
+      }
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      if (!drag.started) {
+        if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 5) return;
+        drag.started = true;
+        this.anchor.set(drag.anchor);
+        this.active.set({ row, col });
+      }
+      if (!this.dragFrame) this.dragFrame = requestAnimationFrame(() => this.trackRange(drag));
+    }, options);
+    win.addEventListener("pointerup", e => {
+      if (e.pointerId !== drag.pointer) return;
+      if (drag.started) {
+        drag.x = e.clientX;
+        drag.y = e.clientY;
+        this.trackRange(drag, false);
+        this.ignoreDragClick = true;
+        this.focus();
+      }
+      this.stopDrag();
+    }, options);
+    win.addEventListener("pointercancel", e => { if (e.pointerId === drag.pointer) this.stopDrag(); }, options);
+    win.addEventListener("blur", () => this.stopDrag(), options);
+  }
+  private stopDrag(): void {
+    this.rangeDrag?.controller.abort();
+    this.rangeDrag = undefined;
+    cancelAnimationFrame(this.dragFrame);
+    this.dragFrame = 0;
+  }
+  private trackRange(drag: RangeDrag, scroll = true): void {
+    cancelAnimationFrame(this.dragFrame);
+    this.dragFrame = 0;
+    const view = drag.viewport;
+    const box = view.getBoundingClientRect(), table = view.querySelector("table")!.getBoundingClientRect();
+    const headers = view.querySelector("thead")!.getBoundingClientRect().height;
+    const gutter = view.querySelector(".row-number")!.getBoundingClientRect().width;
+    const left = box.left + gutter + 1, top = box.top + headers + 1;
+    const right = Math.min(box.left + view.clientWidth, table.right) - 1;
+    const bottom = Math.min(box.top + view.clientHeight, table.bottom) - 1;
+    if (right < left || bottom < top) return;
+    const speed = (point: number, min: number, max: number) =>
+      point < min + 14 ? -Math.min(32, Math.ceil((min + 14 - point) / 2))
+        : point > max - 14 ? Math.min(32, Math.ceil((point - max + 14) / 2)) : 0;
+    const previousLeft = view.scrollLeft, previousTop = view.scrollTop;
+    if (scroll) {
+      view.scrollLeft += speed(drag.x, left, right);
+      view.scrollTop += speed(drag.y, top, bottom);
+    }
+    const cell = view.ownerDocument.elementFromPoint(
+      Math.max(left, Math.min(right, drag.x)), Math.max(top, Math.min(bottom, drag.y)),
+    )?.closest<HTMLElement>("td[data-row][data-col]");
+    if (cell && view.contains(cell)) {
+      const row = Number(cell.dataset["row"]), col = Number(cell.dataset["col"]);
+      if (!this.isActive(row, col)) this.active.set({ row, col });
+    }
+    if (scroll && (view.scrollLeft !== previousLeft || view.scrollTop !== previousTop))
+      this.dragFrame = requestAnimationFrame(() => this.trackRange(drag));
+  }
+  clickCell(event: MouseEvent, row: number, col: number): void {
+    if (!this.ignoreDragClick) this.pick(row, col, event.shiftKey);
+    this.ignoreDragClick = false;
   }
   begin(row: number, col: number, initial?: string): void {
     if (!this.editable(row, col)) {
@@ -510,6 +692,11 @@ export class MasterSheetComponent implements OnDestroy {
     if (command && key === "f") {
       event.preventDefault();
       this.openFind();
+      return;
+    }
+    if (command && key === "g" && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      this.openGoTo();
       return;
     }
     if (event.key === "F3") {

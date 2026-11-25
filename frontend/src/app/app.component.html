@@ -275,16 +275,20 @@
               <master-sheet
                 [layout]="masterLayout()"
                 [rows]="rows()"
+                [ordering]="ordering()"
                 [readOnly]="!canEditSheet()"
                 [readOnlyReason]="readOnlyReason()"
                 [practice]="practice()"
                 [suppliers]="suppliers()"
                 [businessUnits]="unitCodes()"
                 [offset]="offset()"
+                [totalRows]="total()"
                 [masterName]="ownerName(masterOwner())"
                 (opened)="open($event)"
                 (activity)="activity.set($event)"
                 (updated)="updateSheetRow($event)"
+                (sorted)="sortMaster($event)"
+                (goToPage)="goToMasterCell($event)"
               />
             }
             <footer class="table-footer">

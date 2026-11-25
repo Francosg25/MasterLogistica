@@ -115,6 +115,7 @@ test("saving an invoice applies an automatically approved provision without extr
   await page.getByLabel("Proveedor de factura", { exact: true }).selectOption(provision.supplier_id);
   await page.getByRole("combobox", { name: "Empresa de factura", exact: true }).selectOption(shipment.company_code);
   await page.getByLabel("Fecha de factura", { exact: true }).fill("2026-10-23");
+  await page.getByLabel("Periodo de registro", { exact: true }).fill("2026-10");
   await page.getByLabel("Referencia 1", { exact: true }).fill(provision.reference);
   await page.getByLabel("Concepto 1", { exact: true }).selectOption("STORAGE");
   await page.getByLabel("Neto 1", { exact: true }).fill("500");
@@ -454,12 +455,12 @@ test("Excel upload finds a registered column G reference even when October is se
 });
 
 test("reference family creates a numbered movement and captures its provision and invoice without retyping the reference", async ({ page }) => {
-  const rootRef="RM8-0099VI26-M65-MAT";
-  const rootResponse=await page.request.post("/api/v1/shipments",{data:{owner_id:"f0000000-0000-0000-0000-000000000018",reference_raw:rootRef,company_code:"MXG",process_code:"RM",operation_code:"VI",reference_year:2026,business_unit:"M65",department_code:"MAT"}});
+  const rootRef="RM1-0099VI26-M23-MAT";
+  const rootResponse=await page.request.post("/api/v1/shipments",{data:{owner_id:"f0000000-0000-0000-0000-000000000012",reference_raw:rootRef,company_code:"MXG",process_code:"RM",operation_code:"VI",reference_year:2026,business_unit:"M23",department_code:"MAT"}});
   expect(rootResponse.status()).toBe(201);
   const root=await rootResponse.json();
   await page.goto("/");
-  await expect(page.getByRole("heading",{name:"Centro de referencias",exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Masters",exact:true})).toBeVisible();
   await page.keyboard.press("Control+k");
   await page.getByLabel("Buscar referencia en todos los masters").fill(rootRef);
   await expect(page.getByRole("dialog",{name:"Buscar referencia",exact:true}).getByRole("option")).toHaveCount(1);
@@ -468,7 +469,7 @@ test("reference family creates a numbered movement and captures its provision an
   await dialog.getByRole("button",{name:"Añadir movimiento",exact:true}).click();
   await dialog.getByLabel("Responsable del movimiento",{exact:true}).selectOption("f0000000-0000-0000-0000-000000000002");
   await dialog.getByLabel("Transportista o agente",{exact:true}).fill("Transportista de prueba");
-  await dialog.getByLabel("Descripción del movimiento",{exact:true}).fill("Movimiento de transporte de prueba ligado a Compliance");
+  await dialog.getByLabel("Descripción del movimiento",{exact:true}).fill("Movimiento de transporte de prueba ligado a MAG");
   await dialog.getByRole("button",{name:"Crear movimiento",exact:true}).click();
   await expect(dialog.locator(".reference-family")).toContainText(rootRef+".1");
   const member=dialog.locator(".family-member").filter({hasText:rootRef+".1"});
@@ -495,6 +496,8 @@ test("reference family creates a numbered movement and captures its provision an
   await page.getByLabel("Folio de factura",{exact:true}).fill("FAMILY-INVOICE-TEST");
   await page.getByLabel("Proveedor de factura",{exact:true}).selectOption("f0000000-0000-0000-0000-000000000003");
   await expect(page.getByLabel("Empresa de factura",{exact:true})).toHaveValue("MXG");
+  await page.getByLabel("Fecha de factura", { exact: true }).fill("2026-10-30");
+  await page.getByLabel("Periodo de registro", { exact: true }).fill("2026-10");
   await page.getByLabel("Neto 1",{exact:true}).fill("300");
   await page.getByRole("button",{name:"Guardar factura",exact:true}).click();
   const response=await page.request.get("/api/v1/finance/balances?month=2026-10-01");

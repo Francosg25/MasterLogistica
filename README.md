@@ -361,9 +361,11 @@ El esquema local 6 y `0010_automatic_sec` completan SEC vacíos en registros ant
 - **Exportar página CSV** descarga las filas de la página visible, incluidos los cambios pendientes; no exporta el master completo ni un archivo XLSX. Se neutralizan valores que Excel podría interpretar como fórmulas. La carga del consolidado de facturación se realiza en su sección dedicada.
 
 - **Ctrl+F** abre la búsqueda de celdas de la página actual, incluidos los cambios pendientes. Enter o F3 avanza, Mayús+Enter o Mayús+F3 retrocede y Escape devuelve el foco a la hoja. Para buscar en todo el master, usa el filtro de arriba.
+- **Ctrl+G** o un clic en la dirección (por ejemplo, `D1`) abre **Ir a celda**. Escribe una dirección como `AF55` y pulsa Enter. Se conservan las letras del master y, si la fila está en otra página, se abre esa página con el orden y los filtros activos.
+- **Arrastra con el mouse** para seleccionar un rango; al acercarte al borde, la hoja se desplaza. Junto al contenido de la celda aparecen el tamaño del rango, el recuento de celdas con datos y, si hay números, su suma y promedio. El cálculo incluye los cambios aún sin guardar.
 - Haz clic en el número de fila o en la letra de columna para seleccionar todo el rango visible. Desde una celda, **Mayús+Espacio** selecciona su fila, **Ctrl+Espacio** su columna y **Ctrl+A** toda la página.
 - **Ctrl+D** rellena con la primera fila del rango; **Ctrl+R**, con su primera columna. El relleno valida el bloque completo y omite Referencia y SEC; **Ctrl+Z** deshace y **Ctrl+Y** (o Ctrl+Mayús+Z) rehace antes de guardar. **Herramientas** muestra las acciones y sus atajos.
-- En **Más filtros → Ordenar por**, elige una columna y la dirección. El orden se aplica al master filtrado completo antes de paginar. SEC y fechas se ordenan por su valor; los campos de captura libre, como texto.
+- Haz clic en el nombre de una columna para ordenar y vuelve a pulsarlo para invertir el orden. La letra sigue seleccionando la columna. También puedes ordenar la columna desde **Herramientas** o elegir la dirección en **Más filtros → Ordenar por**. El orden se aplica a todos los resultados filtrados antes de paginar. SEC y fechas se ordenan por su valor; los campos de captura libre, como texto.
 
 Los registros modificados permanecen visibles hasta actualizar o volver a aplicar los filtros.
 
@@ -383,6 +385,8 @@ Se importan datos del master, no facturas ni provisiones. Las fórmulas se leen 
 ## Provisiones, facturas e historial
 
 El menú principal incorpora **Provisiones**, **Facturas** e **Historial**. La demostración incluye ejemplos financieros ficticios de octubre de 2026 y continúa siendo de solo lectura.
+
+En **Facturas** y **Provisiones**, un clic en el encabezado de un importe ordena de mayor a menor y otro clic invierte el orden. También puedes ordenar por fecha y por folio o referencia. El orden abarca todos los resultados de la consulta y vuelve a la primera página. Usa **Moneda → MXN o USD** y **Consultar** para comparar importes de una sola moneda; la tabla usa los valores en su moneda original.
 
 La captura de facturas ofrece **FREIGHT, BROKER, STORAGE y OTROS**. OTROS usa el concepto `OTHER` del consolidado; la importación acepta ambas etiquetas. El buscador de referencias se abre al entrar al campo, filtra por la empresa de la factura y permite seleccionar con flechas y Enter. Cada línea conserva su propia referencia y su concepto. La referencia completa se muestra debajo del campo y puede ocupar varias líneas. Los filtros de finanzas e historial distribuyen los campos sin comprimir sus opciones.
 

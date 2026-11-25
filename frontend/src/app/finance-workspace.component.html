@@ -34,7 +34,7 @@
   @if (notice()) {
     <div class="success" role="status">{{ notice() }}</div>
   }
-  <form class="finance-filters" [hidden]="importOpen()" [class.history-filters]="section === 'history'" [formGroup]="filters" (ngSubmit)="apply()">
+  <form class="finance-filters" [hidden]="importOpen()" [class.history-filters]="section === 'history'" [class.money-filters]="section !== 'history' && !reportOpen()" [class.demo-filters]="demo" [formGroup]="filters" (ngSubmit)="apply()">
     @if (section !== "history") {
       <label
         >Mes<input
@@ -83,6 +83,11 @@
       <label>Desde (UTC)<input type="date" formControlName="date_from" /></label
       ><label>Hasta (UTC)<input type="date" formControlName="date_to" /></label>
     } @else if (!reportOpen()) {
+      <label>Moneda<select formControlName="currency" title="Filtra los importes en su moneda original">
+        <option value="">Todas</option>
+        <option value="MXN">MXN</option>
+        <option value="USD">USD</option>
+      </select></label>
       <label
         >Estado<select formControlName="status">
           <option value="">Todos</option>
@@ -397,19 +402,20 @@
       <h2>No hay movimientos para esta consulta</h2>
       <p>Cambia los filtros o registra el primer movimiento.</p>
     </div>
-  } @else if (total()) {
+  } @else if (total() && !formOpen() && !cancelTarget()) {
+    @let sortDisabled = busy() || reportOpen();
     <div class="finance-table-scroll">
       @if (section === "provisions") {
         <table class="finance-table">
           <thead>
             <tr>
-              <th>Referencia / responsable</th>
+              <th sortHeader="Referencia / responsable" data-sort-key="reference" [direction]="sortDirection('reference')" [disabled]="sortDisabled" (sorted)="sortBy('reference', $event)"></th>
               <th>Proveedor / concepto</th>
-              <th>Fecha de provisión</th>
+              <th sortHeader="Fecha de provisión" data-sort-key="provision_date" first="desc" [direction]="sortDirection('provision_date')" [disabled]="sortDisabled" (sorted)="sortBy('provision_date', $event)"></th>
               <th>Moneda</th>
-              <th class="number">Provisión</th>
-              <th class="number">Aplicado este mes</th>
-              <th class="number">Saldo pendiente</th>
+              <th class="number" sortHeader="Provisión" data-sort-key="total_amount" first="desc" [direction]="sortDirection('total_amount')" [disabled]="sortDisabled" (sorted)="sortBy('total_amount', $event)"></th>
+              <th class="number" sortHeader="Aplicado este mes" data-sort-key="released_amount" first="desc" [direction]="sortDirection('released_amount')" [disabled]="sortDisabled" (sorted)="sortBy('released_amount', $event)"></th>
+              <th class="number" sortHeader="Saldo pendiente" data-sort-key="closing_amount" first="desc" [direction]="sortDirection('closing_amount')" [disabled]="sortDisabled" (sorted)="sortBy('closing_amount', $event)"></th>
               <th>Estado</th>
             </tr>
           </thead>
@@ -449,13 +455,13 @@
         <table class="finance-table">
           <thead>
             <tr>
-              <th>Factura / proveedor</th>
+              <th sortHeader="Factura / proveedor" data-sort-key="invoice_number" [direction]="sortDirection('invoice_number')" [disabled]="sortDisabled" (sorted)="sortBy('invoice_number', $event)"></th>
               <th>Referencia</th>
-              <th>Fecha</th>
+              <th sortHeader="Fecha" data-sort-key="issue_date" first="desc" [direction]="sortDirection('issue_date')" [disabled]="sortDisabled" (sorted)="sortBy('issue_date', $event)"></th>
               <th>Moneda</th>
-              <th class="number">Importe</th>
-              <th class="number">Aplicado</th>
-              <th class="number">Pendiente</th>
+              <th class="number" sortHeader="Importe" data-sort-key="net_amount" first="desc" [direction]="sortDirection('net_amount')" [disabled]="sortDisabled" (sorted)="sortBy('net_amount', $event)"></th>
+              <th class="number" sortHeader="Aplicado" data-sort-key="applied_amount" first="desc" [direction]="sortDirection('applied_amount')" [disabled]="sortDisabled" (sorted)="sortBy('applied_amount', $event)"></th>
+              <th class="number" sortHeader="Pendiente" data-sort-key="pending_amount" first="desc" [direction]="sortDirection('pending_amount')" [disabled]="sortDisabled" (sorted)="sortBy('pending_amount', $event)"></th>
               <th>Estado</th>
               <th>Acciones</th>
             </tr>

@@ -1256,6 +1256,84 @@ test("Excel shortcuts fill, undo, redo, find and select a row or column", async 
   expect(requests.filter(r => r.method === "PATCH")).toHaveLength(0);
 });
 
+test("dragging a range selects cells and summarizes numeric draft values", async ({ page }) => {
+  const requests = await mock(page, { count: 6, collapsed: true, profiles: true });
+  const start = cell(page, 0, "origin");
+  const end = cell(page, 1, "destination");
+  await pasteCells(page, 0, "origin", "10.5\t2.5\n5\tN/D");
+  await start.click();
+  await expect(end).toBeInViewport();
+  const from = (await start.boundingBox())!, to = (await end.boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(end).toBeFocused();
+  await expect(page.locator('td[aria-selected="true"]')).toHaveCount(4);
+  await expect(page.locator(".sheet-selection-size")).toHaveText("2 × 2");
+  await expect(page.locator(".sheet-selection-stats")).toHaveText(/Recuento 4.*Suma 18.*Promedio 6/);
+  await start.click();
+  await expect(page.locator(".sheet-selection-stats")).toHaveCount(0);
+  expect(requests.filter(r => r.method === "PATCH")).toHaveLength(0);
+});
+
+test("dragging at the edge keeps selecting as the master scrolls horizontally", async ({ page }) => {
+  await mock(page, { profiles: true, collapsed: true });
+  const start = cell(page, 0, "reference_raw");
+  await start.click();
+  const view = page.getByRole("region", { name: "Hoja del master", exact: true });
+  const left = await view.evaluate(el => el.scrollLeft);
+  const rect = (await view.boundingBox())!, from = (await start.boundingBox())!;
+  const width = await view.evaluate(el => el.clientWidth);
+  const y = from.y + from.height / 2;
+  await page.mouse.move(from.x + from.width / 3, y);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + width - 5, y, { steps: 10 });
+  await expect.poll(() => view.evaluate(el => el.scrollLeft)).toBeGreaterThan(left + 260);
+  await page.mouse.up();
+  await expect(start).toHaveAttribute("aria-selected", "true");
+  expect(await page.locator('td[data-row="0"][aria-selected="true"]').count()).toBeGreaterThan(5);
+});
+
+test("Go to cell uses the source letter and jumps to a row on another page", async ({ page }) => {
+  const requests = await mock(page, { count: 65, collapsed: true, profiles: true });
+  await cell(page, 0, "reference_raw").click();
+  await page.keyboard.press("Control+g");
+  const address = page.getByLabel("Dirección de celda", { exact: true });
+  await expect(address).toBeFocused();
+  await address.fill("AF999");
+  await address.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("Ingresa una celda del master");
+  await expect(address).toBeFocused();
+  await address.fill("$AF$55");
+  await address.press("Enter");
+  await expect(cell(page, 4, "master.vessel")).toBeFocused();
+  await expect(page.locator(".cell-address")).toHaveText("AF55");
+  await expect(page.locator(".pagination")).toContainText("Página 2");
+  expect(requests.filter(r => r.path === "/masters/shipments").at(-1)?.query.get("offset")).toBe("50");
+
+  await page.getByRole("button", { name: "Ir a celda. Celda actual: AF55", exact: true }).click();
+  await expect(address).toBeFocused();
+  await address.press("Escape");
+  await expect(cell(page, 4, "master.vessel")).toBeFocused();
+});
+
+test("sorting from a master header respects pending edits and the current filter", async ({ page }) => {
+  const requests = await mock(page, { profiles: true, collapsed: true });
+  await pasteCells(page, 0, "origin", "Pendiente");
+  const sort = page.getByRole("button", { name: "Ordenar por Origin", exact: true });
+  page.once("dialog", dialog => dialog.dismiss());
+  await sort.click();
+  await expect(cell(page, 0, "origin")).toHaveText("Pendiente");
+  expect(requests.filter(r => r.query.has("sort_by"))).toHaveLength(0);
+  page.once("dialog", dialog => dialog.accept());
+  await sort.click();
+  await expect(sort.locator("..")).toHaveAttribute("aria-sort", "ascending");
+  await expect(cell(page, 0, "origin")).toBeFocused();
+  const query = requests.filter(r => r.path === "/masters/shipments").at(-1)!.query;
+  expect(Object.fromEntries(query)).toMatchObject({ owner_id: "owner-1", offset: "0", sort_by: "origin", sort_direction: "asc" });
+});
+
 test("sorting uses the entire filtered master rather than the visible page", async ({ page }) => {
   await mock(page, { count: 65, profiles: true });
   await page.getByText("Más filtros", { exact: true }).click();

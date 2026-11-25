@@ -168,6 +168,54 @@ async function section(page: Page, name: string) {
     .getByRole("button", { name, exact: true })
     .click();
 }
+for (const { name, routeName, key, column, sample } of [
+  { name: "Facturas", routeName: "invoices", key: "net_amount", column: "Importe", sample: demoInvoices[0] },
+  { name: "Provisiones", routeName: "balances", key: "closing_amount", column: "Saldo pendiente", sample: demoReport.balances[0] },
+]) {
+  test(`${name} amount header orders all matching rows and reverses with the keyboard`, async ({ page }) => {
+    await setup(page);
+    const queries: URLSearchParams[] = [];
+    const fixtures = Array.from({ length: 25 }, (_, i) => ({
+      ...sample, id: `SORT-${i}`, invoice_number: `DEMO-${i}`, reference: `DEMO-${i}`,
+      currency: i === 24 ? "MXN" : "USD",
+      [key]: String(i === 23 ? 4500.38 : i === 24 ? 9000.99 : i + 1),
+    }));
+    await page.route(`**/api/v1/finance/${routeName}?**`, route => {
+      const params = new URL(route.request().url()).searchParams;
+      queries.push(params);
+      const rows = fixtures.filter(row => !params.get("currency") || row.currency === params.get("currency"));
+      if (params.get("sort_by") === key) rows.sort((a, b) => {
+        const scale = params.get("sort_direction") === "desc" ? -1 : 1;
+        return scale * (Number(a[key as keyof typeof a]) - Number(b[key as keyof typeof b]));
+      });
+      const offset = Number(params.get("offset")), limit = Number(params.get("limit"));
+      return route.fulfill({ json: { items: rows.slice(offset, offset + limit), offset, limit, total: rows.length } });
+    });
+    await section(page, name);
+    await page.getByLabel("Mes", { exact: true }).fill("2026-10");
+    await page.getByRole("combobox", { name: "Moneda", exact: true }).selectOption("USD");
+    await page.getByLabel(name === "Facturas" ? "Factura o referencia" : "Referencia", { exact: true }).fill("DEMO");
+    await page.getByRole("button", { name: "Consultar", exact: true }).click();
+    await expect(page.locator(".finance-pagination")).toContainText("1–20 de 24");
+    await page.getByRole("button", { name: "Siguiente", exact: true }).click();
+    await expect(page.locator(".finance-pagination")).toContainText("21–24 de 24");
+
+    const sort = page.getByRole("button", { name: `Ordenar por ${column}`, exact: true });
+    await sort.press("Enter");
+    await expect(sort.locator("..")).toHaveAttribute("aria-sort", "descending");
+    await expect(page.locator(".finance-table tbody tr").first()).toContainText("4,500.38");
+    await expect(page.locator(".finance-pagination")).toContainText("1–20 de 24");
+    expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({
+      sort_by: key, sort_direction: "desc", offset: "0", q: "DEMO", currency: "USD", month: "2026-10-01",
+    });
+    await expect(sort).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(sort.locator("..")).toHaveAttribute("aria-sort", "ascending");
+    await expect(page.locator(".finance-table tbody tr").first()).toContainText("DEMO-0");
+    expect(queries.at(-1)!.get("sort_direction")).toBe("asc");
+  });
+}
+
 test("carry-forward totals and full report export", async ({ page }) => {
   await setup(page);
   await section(page, "Provisiones");

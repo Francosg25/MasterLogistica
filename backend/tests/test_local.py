@@ -435,6 +435,67 @@ def test_local_invoice_month_filter_and_automatic_month_creation(local_financial
     finance_cases.api(e, "get", "/invoices?month=2026-11-02", expected=422)
 
 
+def test_local_invoice_order_uses_ledger_amounts_before_paging(local_financial_environment):
+    from tests.test_integration import create_shipment
+
+    e = local_financial_environment
+    first, second, voided, pesos = [create_shipment(e) for _ in range(4)]
+    finance_cases.provision(e, first, "10")
+    finance_cases.provision(e, second, "2")
+    finance_cases.provision(e, voided, "0.01")
+    large = finance_cases.invoice(e, first, "13", number="F-APLICADA")
+    pending = finance_cases.invoice(e, second, "12", number="F-PENDIENTE")
+    cancelled = finance_cases.invoice(e, voided, "30", number="F-CANCELADA")
+    finance_cases.invoice(e, pesos, "900", number="F-PESOS", currency="MXN")
+    finance_cases.api(
+        e,
+        "post",
+        f"/invoices/{cancelled['id']}/cancel",
+        dict(
+            expected_version=cancelled["row_version"],
+            period_month="2026-10-01",
+            reason="Factura sustituida",
+        ),
+    )
+
+    base = "/invoices?month=2026-10-01&currency=USD"
+    applied = finance_cases.api(e, "get", base + "&sort_by=applied_amount&limit=1")
+    assert applied["total"] == 3
+    assert applied["items"][0]["id"] == large["id"]
+    page_two = finance_cases.api(e, "get", base + "&sort_by=applied_amount&limit=1&offset=1")
+    assert page_two["items"][0]["id"] == pending["id"]
+    outstanding = finance_cases.api(e, "get", base + "&sort_by=pending_amount")["items"]
+    assert [row["id"] for row in outstanding] == [pending["id"], large["id"], cancelled["id"]]
+    assert [Decimal(row["pending_amount"]) for row in outstanding] == [10, 3, 0]
+    by_net = finance_cases.api(e, "get", base + "&sort_by=net_amount&sort_direction=asc")
+    assert [Decimal(row["net_amount"]) for row in by_net["items"]] == [12, 13, 30]
+    finance_cases.api(e, "get", base + "&sort_by=vendor", expected=422)
+
+
+def test_local_provision_order_preserves_exact_money_and_filters(local_financial_environment):
+    from tests.test_integration import create_shipment
+
+    e = local_financial_environment
+    first, other_owner, pesos = create_shipment(e), create_shipment(e, "two"), create_shipment(e)
+    smaller = finance_cases.provision(e, first, "99999999999999.1234")
+    larger = finance_cases.provision(e, other_owner, "99999999999999.1235")
+    finance_cases.provision(e, pesos, "15000", currency="MXN")
+    finance_cases.invoice(e, first, "20")
+    base = "/balances?month=2026-10-01&currency=USD"
+    desc = finance_cases.api(e, "get", base + "&sort_by=total_amount&limit=1")
+    next_page = finance_cases.api(e, "get", base + "&sort_by=total_amount&limit=1&offset=1")
+    assert [desc["items"][0]["id"], next_page["items"][0]["id"]] == [larger["id"], smaller["id"]]
+    assert desc["total"] == next_page["total"] == 2
+    assert desc["totals"] == next_page["totals"]
+    assert Decimal(desc["totals"][0]["closing_amount"]) == Decimal("199999999999978.2469")
+    applied = finance_cases.api(e, "get", base + "&sort_by=released_amount")
+    assert applied["items"][0]["id"] == smaller["id"]
+    asc = finance_cases.api(e, "get", base + "&sort_by=closing_amount&sort_direction=asc")
+    assert asc["items"][0]["id"] == smaller["id"]
+    scoped = finance_cases.api(e, "get", base + "&sort_by=closing_amount", role="one")
+    assert [row["id"] for row in scoped["items"]] == [smaller["id"]]
+
+
 FINANCIAL_CASES = [
     value
     for name, value in vars(finance_cases).items()

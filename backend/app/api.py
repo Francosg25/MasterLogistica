@@ -394,9 +394,11 @@ def filtered_shipments(
 
 @router.get("/masters/owners", tags=["Masters"])
 def master_owners(session: DB, user: Actor):
-    statement = select(User).where(
-        User.analyst_code.in_(MASTER_ANALYST_CODES.values()), User.is_active.is_(True)
-    ).order_by(User.analyst_code, User.display_name, User.id)
+    statement = (
+        select(User)
+        .where(User.analyst_code.in_(MASTER_ANALYST_CODES.values()), User.is_active.is_(True))
+        .order_by(User.analyst_code, User.display_name, User.id)
+    )
     if not consolidated(user):
         statement = statement.where(User.id == user.id)
     else:
@@ -452,12 +454,14 @@ def master_statement(
         statement = statement.where(Shipment.owner_id == owner_id)
     return (
         statement.where(operation_matches(Shipment.operation_code, operation_code))
-        if operation_code else statement
+        if operation_code
+        else statement
     )
 
 
 SORT_FIELDS = {
-    field["key"]: field["kind"] for layout in LAYOUTS.values() for field in layout["fields"]
+    "plant_code": "text",
+    **{field["key"]: field["kind"] for layout in LAYOUTS.values() for field in layout["fields"]},
 }
 
 

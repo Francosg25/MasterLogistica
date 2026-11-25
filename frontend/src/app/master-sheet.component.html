@@ -41,14 +41,13 @@
       @for (size of zoomLevels; track size) { <option [value]="size">{{ size }}%</option> }
     </select>
   </label>
-  @if (selectionSize().rows * selectionSize().columns > 1) {
-    <span class="sheet-selection-size" title="Tamaño del rango elegido">{{ selectionSize().rows }} × {{ selectionSize().columns }}</span>
-  }
   <div class="sheet-tools">
     <button class="button secondary" type="button" (click)="toolsOpen.set(!toolsOpen())" [attr.aria-expanded]="toolsOpen()" aria-controls="sheet-tools-menu">Herramientas</button>
     @if (toolsOpen()) {
       <div id="sheet-tools-menu" class="sheet-tools-menu" (keydown.escape)="toolsOpen.set(false)">
         <button type="button" (click)="openFind()">Buscar celdas <kbd>Ctrl+F</kbd></button>
+        <button type="button" (click)="openGoTo()">Ir a celda <kbd>Ctrl+G</kbd></button>
+        <button type="button" (click)="sortActiveColumn()" [disabled]="saving()">Ordenar la columna seleccionada</button>
         <button type="button" (click)="selectPage()">Seleccionar página <kbd>Ctrl+A</kbd></button>
         @if (!readOnly()) {
           <button type="button" (click)="fill('down')">Rellenar hacia abajo <kbd>Ctrl+D</kbd></button>
@@ -104,10 +103,33 @@
   }
 }
 <div class="formula-bar">
-  <span class="cell-address">{{ address() }}</span
-  ><span class="formula-label">{{ activeColumn().label }}</span>
+  <div class="cell-location">
+    @if (goToOpen()) {
+      <input class="sheet-go-to" type="text" aria-label="Dirección de celda" [value]="address()" maxlength="20"
+        [attr.aria-invalid]="!!goToError()" [attr.aria-describedby]="goToError() ? 'sheet-address-error' : null"
+        (keydown)="goToKey($event)" (input)="goToError.set('')" (blur)="closeGoTo()" />
+    } @else {
+      <button class="cell-address" type="button" [attr.aria-label]="'Ir a celda. Celda actual: ' + address()"
+        title="Ir a celda · Ctrl+G" (click)="openGoTo()">{{ address() }}</button>
+    }
+  </div>
+  <span class="formula-label">{{ activeColumn().label }}</span>
   <input aria-label="Contenido de celda" readonly [value]="activeValue()" [placeholder]="editable(active().row, active().col) ? 'Selecciona la celda y escribe para editar' : ''" />
-  @if (notice()) {
+  @if (!goToError() && !goToOpen()) {
+    @if (selectionStats(); as stats) {
+      <span class="sheet-selection-stats" title="Tamaño y cálculo del rango seleccionado; incluye los cambios sin guardar">
+        <span class="sheet-selection-size">{{ selectionSize().rows }} × {{ selectionSize().columns }}</span>
+        <span>Recuento <strong>{{ stats.count }}</strong></span>
+        @if (stats.average !== null) {
+          <span>Suma <strong>{{ selectionNumber.format(stats.sum) }}</strong></span>
+          <span>Promedio <strong>{{ selectionNumber.format(stats.average) }}</strong></span>
+        }
+      </span>
+    }
+  }
+  @if (goToError()) {
+    <span class="sheet-cell-notice sheet-message sheet-address-error" id="sheet-address-error" role="alert">{{ goToError() }}</span>
+  } @else if (notice()) {
     <span class="sheet-cell-notice sheet-message" role="status" [title]="notice()">{{ notice() }}</span>
   }
   @if (readOnly()) {
@@ -139,6 +161,7 @@
     aria-describedby="master-edit-help"
     [attr.aria-readonly]="readOnly()"
     [attr.aria-busy]="saving()"
+    aria-multiselectable="true"
   >
     <colgroup>
       <col style="width: 44px" />
@@ -160,7 +183,8 @@
       <tr>
         <th class="row-number" scope="col">#</th>
         @for (column of columns(); track column.key; let c = $index) {
-          <th scope="col">{{ column.label }}</th>
+          <th [sortHeader]="column.label" [direction]="columnOrder(column.key)" [first]="firstOrder(column)"
+            [tabIndex]="-1" [disabled]="saving()" (sorted)="sorted.emit({key: column.key, direction: $event})"></th>
         }
       </tr>
     </thead>
@@ -192,7 +216,8 @@
               [class.active-cell]="isActive(r, c)"
               [class.dirty-cell]="isDirty(row, column)"
               [class.date-cell]="column.kind === 'date'"
-              (click)="pick(r, c, $event.shiftKey)"
+              (pointerdown)="startRange($event, r, c)"
+              (click)="clickCell($event, r, c)"
               (dblclick)="begin(r, c)"
               (keydown)="key($event)"
               [title]="display(row, column) + (column.kind === 'sequence' ? ' · Consecutivo automático' : editable(r, c) ? ' · Haz clic y escribe para editar' : ' · Solo lectura')"
@@ -255,7 +280,7 @@
     </tbody>
   </table>
 </div>
-<p class="sr-only" id="master-edit-help">Escribe en una celda seleccionada y pulsa una flecha para confirmar y moverte. Usa F2 o doble clic para editar el valor actual con el cursor. Enter confirma y baja una fila; Tab avanza de columna; Escape cancela. En esta página, Ctrl+flecha salta entre datos, Mayús+flecha amplía la selección una celda y Ctrl+Mayús+flecha la amplía por bloques. Ctrl+S guarda, Ctrl+F busca y Ctrl+Enter abre el detalle del embarque.</p>
+<p class="sr-only" id="master-edit-help">Escribe en una celda seleccionada y pulsa una flecha para confirmar y moverte. Usa F2 o doble clic para editar el valor actual con el cursor. Enter confirma y baja una fila; Tab avanza de columna; Escape cancela. Arrastra para seleccionar un rango. En esta página, Ctrl+flecha salta entre datos, Mayús+flecha amplía la selección una celda y Ctrl+Mayús+flecha la amplía por bloques. Ctrl+G va a una dirección de celda del master. Ctrl+S guarda, Ctrl+F busca y Ctrl+Enter abre el detalle del embarque.</p>
 <datalist id="master-status-options">
   @for (code of statusCodes; track code) { <option [value]="status[code] || code">{{ code }}</option> }
 </datalist>

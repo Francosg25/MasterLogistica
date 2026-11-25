@@ -11,12 +11,12 @@ import csv
 import io
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import BigInteger, case, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -56,6 +56,14 @@ from app.settlement_fx import FX_RULE, allocation_fx, invoice_fx, settlement_amo
 router = APIRouter(prefix="/api/v1/finance", tags=["Finance"])
 ZERO = Decimal("0")
 RULE = "REFERENCE_NET_V1"
+SortDirection = Literal["asc", "desc"]
+Currency = Literal["MXN", "USD"]
+InvoiceSort = Literal[
+    "invoice_number", "issue_date", "net_amount", "applied_amount", "pending_amount"
+]
+BalanceSort = Literal[
+    "reference", "provision_date", "total_amount", "released_amount", "closing_amount"
+]
 
 
 def finance_writer(user=Depends(current_user)):
@@ -695,6 +703,33 @@ def register_invoice(data, session, user, request, *, source_data=None, persist=
     return row
 
 
+def invoice_order(session, field):
+    if field == "invoice_number":
+        return func.lower(Invoice.invoice_number_raw)
+    if field == "issue_date":
+        return Invoice.issue_date
+    if field == "net_amount":
+        return Invoice.net_amount
+    consumed = (
+        select(func.sum(Allocation.invoice_allocated_amount))
+        .select_from(InvoiceLine)
+        .join(Allocation, Allocation.invoice_line_id == InvoiceLine.id)
+        .where(InvoiceLine.invoice_id == Invoice.id)
+        .correlate(Invoice)
+        .scalar_subquery()
+    )
+    consumed = func.coalesce(consumed, 0)
+    if session.get_bind().dialect.name == "sqlite":
+        # SQLite's exact aggregate returns text. Applied money for an individual
+        # invoice fits in its scaled integer range, so sort it as an integer.
+        consumed = cast(consumed, BigInteger)
+    if field == "applied_amount":
+        return consumed
+    # The invoice net is the sum of its lines. Cancelled invoices have no
+    # pending amount, including any portion that was never applied.
+    return case((Invoice.status == "CANCELLED", 0), else_=Invoice.net_amount - consumed)
+
+
 @router.get("/invoices")
 def invoices(
     session: DB,
@@ -704,6 +739,9 @@ def invoices(
     q: str = "",
     status: str | None = None,
     month: date | None = None,
+    currency: Currency | None = None,
+    sort_by: InvoiceSort | None = None,
+    sort_direction: SortDirection = "desc",
 ):
     finance_reader(user)
     statement = select(Invoice)
@@ -724,7 +762,12 @@ def invoices(
         )
     if status:
         statement = statement.where(Invoice.status == status)
+    if currency:
+        statement = statement.where(Invoice.currency == currency)
     total = session.scalar(select(func.count()).select_from(statement.subquery()))
+    if sort_by:
+        value = invoice_order(session, sort_by)
+        statement = statement.order_by(value.asc() if sort_direction == "asc" else value.desc())
     rows = session.scalars(
         statement.order_by(Invoice.created_at.desc(), Invoice.id).limit(limit).offset(offset)
     )
@@ -848,7 +891,7 @@ def cancel_invoice(
     return invoice_snapshot(session, row)
 
 
-def balance_rows(session, user, month, q="", owner_id=None, operation_code=None):
+def balance_rows(session, user, month, q="", owner_id=None, operation_code=None, currency=None):
     month_check(month)
     sums = (
         select(
@@ -890,6 +933,8 @@ def balance_rows(session, user, month, q="", owner_id=None, operation_code=None)
         statement = statement.where(Shipment.owner_id == owner_id)
     if operation_code:
         statement = statement.where(operation_matches(Shipment.operation_code, operation_code))
+    if currency:
+        statement = statement.where(Provision.currency == currency)
     result = []
     for p, s, supplier, owner, prior, movement in session.execute(
         statement.order_by(Provision.month_accrued, Shipment.reference_raw, Provision.id)
@@ -971,10 +1016,23 @@ def balances(
     status: str | None = None,
     limit: Limit = 20,
     offset: Offset = 0,
+    currency: Currency | None = None,
+    sort_by: BalanceSort | None = None,
+    sort_direction: SortDirection = "desc",
 ):
-    rows = balance_rows(session, user, month, q, owner_id, operation_code)
+    rows = balance_rows(session, user, month, q, owner_id, operation_code, currency)
     if status:
         rows = [x for x in rows if x["status"] == status]
+    if sort_by:
+
+        def order(row):
+            if sort_by == "provision_date":
+                return row["provision_date"] or row["month_accrued"]
+            if sort_by == "reference":
+                return (row["reference"] or "").casefold()
+            return row[sort_by]
+
+        rows.sort(key=order, reverse=sort_direction == "desc")
     return financial_json(
         dict(
             items=rows[offset : offset + limit],

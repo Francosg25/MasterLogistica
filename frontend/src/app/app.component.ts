@@ -2,8 +2,10 @@ import {
   Component,
   ElementRef,
   HostListener,
+  Injector,
   OnInit,
   ViewChild,
+  afterNextRender,
   computed,
   inject,
   signal,
@@ -23,6 +25,7 @@ import { AuthService } from "./auth.service";
 import { ShipmentEditorComponent } from "./shipment-editor.component";
 import { MasterSheetComponent } from "./master-sheet.component";
 import { MasterPracticeService } from "./master-practice.service";
+import { TableOrder } from "./sort-header.component";
 import {
   Catalogs,
   canonicalCatalogs,
@@ -276,8 +279,10 @@ export class AppComponent implements OnInit {
     sort_direction: ["asc"],
   });
   private applied: Record<string, string> = {};
-  readonly ordering = signal({ key: "", direction: "asc" });
-  readonly sortLabel = computed(() => this.masterLayout()?.fields.find(field => field.key === this.ordering().key)?.label ?? "Columna seleccionada");
+  readonly ordering = signal<TableOrder>({ key: "", direction: "asc" });
+  readonly sortLabel = computed(() => this.masterLayout()?.fields.find(field => field.key === this.ordering().key)?.label ?? (this.ordering().key === "plant_code" ? "Planta" : "Columna seleccionada"));
+  private host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private injector = inject(Injector);
   private abort?: AbortController;
   private detailRequest = 0;
   private listRequest = 0;
@@ -412,7 +417,7 @@ export class AppComponent implements OnInit {
     }
     if (this.sheet && !this.sheet.canLeave()) return;
     this.activeStatus.set(values.status);
-    this.ordering.set({ key: sort_by, direction: sort_direction });
+    this.ordering.set({ key: sort_by, direction: sort_direction === "desc" ? "desc" : "asc" });
     this.applied = Object.fromEntries(
       Object.entries(values)
         .map(([key, value]) => [key, value.trim()])
@@ -421,6 +426,27 @@ export class AppComponent implements OnInit {
     if (this.masterOwner()) this.applied["owner_id"] = this.masterOwner();
     this.offset.set(0);
     await this.refresh();
+  }
+  async sortMaster(order: TableOrder) {
+    if (!this.masterReady() || this.loading() || (this.sheet && !this.sheet.canLeave())) return;
+    this.ordering.set(order);
+    this.filters.patchValue({ sort_by: order.key, sort_direction: order.direction });
+    this.offset.set(0);
+    await this.refreshAndFocusMaster(sheet => sheet.focusColumn(order.key));
+  }
+  async goToMasterCell({ index, col }: { index: number; col: number }) {
+    if (!this.masterReady() || this.loading() || index >= this.total() || (this.sheet && !this.sheet.canLeave())) return;
+    this.offset.set(index - (index % this.limit));
+    await this.refreshAndFocusMaster(sheet => sheet.pick(index - this.offset(), col));
+  }
+  private async refreshAndFocusMaster(focus: (sheet: MasterSheetComponent) => void) {
+    const request = this.listRequest + 1;
+    await this.refresh();
+    if (request !== this.listRequest) return;
+    afterNextRender(() => {
+      const doc = this.host.nativeElement.ownerDocument;
+      if (request === this.listRequest && this.sheet && doc.activeElement === doc.body) focus(this.sheet);
+    }, { injector: this.injector });
   }
   async clear(): Promise<void> {
     this.filters.reset();
