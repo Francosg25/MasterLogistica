@@ -1,0 +1,215 @@
+<section class="analytics" aria-labelledby="analytics-title">
+  <header class="analytics-heading">
+    <div>
+      <p class="section-kicker"><app-icon name="analytics" /> Control operativo <span>·</span> México</p>
+      <h1 id="analytics-title">Métricas de logística</h1>
+      <p>Identifica dónde se concentra el gasto y qué operaciones predominan.</p>
+    </div>
+    <button class="button secondary" [disabled]="loading()" (click)="reportOpened.emit(data()?.to_month ?? '')"><app-icon name="document" /> Ir al reporte mensual</button>
+  </header>
+
+  <form class="analytics-filters" id="analytics-filters" [formGroup]="filters" (ngSubmit)="load()" aria-label="Filtros de métricas">
+    <div class="analytics-months">
+      <label>Mes inicial<input type="month" formControlName="from_month" min="1900-01" max="9998-12" required /></label>
+      <label>Mes final<input type="month" formControlName="to_month" min="1900-01" max="9998-12" required /></label>
+    </div>
+    <label>Unidad de negocio<select formControlName="business_unit">
+      <option value="">Todas las BU</option>
+      @for (unit of unitCodes(); track unit) { <option [value]="unit">{{ unit }}</option> }
+      <option [value]="unassigned">Sin BU</option>
+    </select></label>
+    <label>Tipo de operación<select formControlName="operation_code">
+      <option value="">Todas las operaciones</option>
+      @for (code of catalogs.operation_codes; track code) { <option [value]="code">{{ operations[code] || code }}</option> }
+      <option [value]="unassigned">Sin clasificar</option>
+    </select></label>
+    <label>Empresa<select formControlName="company">
+      <option value="">Todas</option>
+      @for (company of catalogs.company_codes; track company) { <option [value]="company">{{ company }}</option> }
+    </select></label>
+    <label>Moneda<select formControlName="currency" aria-label="Moneda"><option value="USD">USD</option><option value="MXN">MXN</option></select></label>
+    <div class="analytics-filter-actions">
+      <button class="button primary" type="submit" [disabled]="loading()"><app-icon name="filter" /> Aplicar</button>
+      <button class="button subtle" type="button" (click)="clear()" [disabled]="loading()">Restablecer</button>
+    </div>
+  </form>
+
+  @if (error()) {
+    <p class="error analytics-error" role="alert">{{ error() }} @if (!data()) { <button class="button secondary" (click)="load(!filters.controls.from_month.value)">Reintentar</button> }</p>
+  }
+  @if (loading()) {
+    <div class="analytics-empty analytics-loading" role="status"><span class="spinner"></span> Cargando métricas del periodo…</div>
+  } @else if (data(); as d) {
+    <div class="analytics-context" aria-live="polite">
+      <span><strong>{{ month(d.from_month) }}</strong>@if (d.from_month !== d.to_month) { <span aria-hidden="true"> — </span><strong>{{ month(d.to_month) }}</strong> }</span>
+      @if (demo) { <span class="context-tag">Datos de demostración</span> }
+      @if (d.operations_scope === 'own') { <span class="context-tag">Operaciones: tu master</span> }
+      @if (d.operations_scope === 'own' && d.provisions_scope === 'all') { <span class="context-tag">Finanzas: consolidado</span> }
+      <span class="context-currency">{{ d.currency }} · Importes sin conversión</span>
+    </div>
+
+    <div class="metric-band" aria-label="Indicadores" [class.operations-only]="!d.summary.billing">
+      <article class="metric-card metric-volume">
+        <div><span>Operaciones</span><app-icon name="grid" /></div>
+        <strong>{{ count(d.summary.operations) }}</strong>
+        <small>Por fecha de embarque · Sin canceladas</small>
+      </article>
+      @if (d.summary.billing; as billing) {
+        <article class="metric-card metric-billing">
+          <div><span>Facturación registrada</span><app-icon name="document" /></div>
+          <strong>{{ money(billing.billed) }}</strong>
+          <small>{{ count(billing.invoices) }} {{ billing.invoices === 1 ? 'factura' : 'facturas' }} en {{ d.currency }}</small>
+        </article>
+        <article class="metric-card metric-matched">
+          <div><span>Conciliación de facturas</span><app-icon name="check" /></div>
+          <strong>{{ metric(d.summary, 'billing') > 0 ? percentage(share(+billing.applied, +billing.billed)) : '—' }}</strong>
+          <small>Del importe facturado · {{ money(pending(d.summary)) }} por aplicar</small>
+        </article>
+      }
+      <article class="metric-card metric-balance">
+        <div><span>Saldo de provisiones</span><app-icon name="wallet" /></div>
+        <strong>{{ money(d.provisions.balance) }}</strong>
+        <small>{{ count(d.provisions.live) }} con saldo al cierre · {{ count(d.provisions.partial) }} parciales</small>
+      </article>
+    </div>
+
+    @if (!hasActivity()) {
+      <div class="analytics-empty"><app-icon name="analytics" /><h2>Sin movimientos para esta selección</h2><p>Amplía el periodo o cambia los filtros. Los importes solo incluyen registros de la moneda seleccionada.</p></div>
+    } @else {
+      <div class="analytics-story">
+        <section class="analytics-panel trend-panel" aria-labelledby="analytics-trend-title">
+          <header class="analytics-panel-head">
+            <div><h2 id="analytics-trend-title">Tendencia mensual</h2><p>{{ activeTrend() === 'billing' ? 'Facturación por periodo contable · ' + d.currency : 'Operaciones por mes de embarque' }}</p></div>
+            @if (d.summary.billing) {
+              <div class="analytics-segments" role="group" aria-label="Indicador de la tendencia">
+                <button type="button" [attr.aria-pressed]="activeTrend() === 'billing'" (click)="selectTrend('billing')">Facturación</button>
+                <button type="button" [attr.aria-pressed]="activeTrend() === 'operations'" (click)="selectTrend('operations')">Operaciones</button>
+              </div>
+            }
+          </header>
+          @if (chartMax() > 0) {
+            <div class="trend-scroll">
+              <div class="trend-plot" [class.volume-plot]="activeTrend() === 'operations'" [style.--months]="d.trend.length">
+                <div class="trend-axis" aria-hidden="true">@for (tick of ticks(); track $index) { <span>{{ axisLabel(tick) }}</span> }</div>
+                <div class="trend-columns">
+                  @for (row of d.trend; track row.key) {
+                    <button type="button" class="trend-month" [attr.aria-label]="month(row.key) + ': ' + trendValue(row)"
+                      [attr.aria-pressed]="row.key === currentMonth()?.key" (click)="selectedMonth.set(row.key)">
+                      <span class="trend-bar-slot"><span class="trend-bar" [class.zero]="!barSize(row)" [style.height.%]="barSize(row)"></span></span>
+                      <span class="trend-label">{{ month(row.key, true) }}</span>
+                    </button>
+                  }
+                </div>
+              </div>
+            </div>
+            @if (currentMonth(); as row) {
+              <div class="trend-selection" aria-live="polite">
+                <span><span class="trend-dot" [class.volume-dot]="activeTrend() === 'operations'"></span>{{ month(row.key) }} <strong>{{ trendValue(row) }}</strong></span>
+                @if (d.trend.length > 1) { <button type="button" class="text-action" (click)="filterMonth(row.key)">Ver solo este mes <app-icon name="arrow" /></button> }
+              </div>
+            }
+          } @else {
+            <p class="trend-empty">{{ activeTrend() === 'billing' ? 'Sin facturación en ' + d.currency + ' para este periodo.' : 'Sin operaciones fechadas para este periodo.' }}</p>
+          }
+        </section>
+
+        <section class="analytics-panel focus-panel" aria-labelledby="analytics-focus-title">
+          <header class="analytics-panel-head"><div><h2 id="analytics-focus-title">Dónde se concentra</h2><p>Lo más relevante de tu selección</p></div><app-icon name="target" /></header>
+          @for (item of highlights(); track item.title) {
+            <button class="focus-row" type="button" (click)="focusBreakdown(item.dimension, item.mode)" [attr.aria-label]="'Ver desglose: ' + item.title + ', ' + item.label">
+              <span class="focus-row-main"><small>{{ item.title }}</small><strong>{{ item.label }}</strong></span>
+              <span class="focus-row-side"><b>{{ item.value }}</b><small>{{ percentage(item.share) }} {{ item.mode === 'billing' ? 'de lo facturado' : 'de las operaciones' }}</small></span>
+              <app-icon name="arrow" />
+            </button>
+          } @empty {
+            <p class="trend-empty">Los principales movimientos aparecerán aquí cuando haya actividad.</p>
+          }
+        </section>
+      </div>
+
+      <section class="analytics-panel breakdown-panel" id="analytics-details" tabindex="-1" aria-labelledby="analytics-breakdown-title">
+        <header class="analytics-panel-head">
+          <div><h2 id="analytics-breakdown-title">Desglose del periodo</h2><p>Compara categorías y abre una BU u operación para filtrar toda la vista.</p></div>
+          <button class="button secondary" type="button" (click)="download()" [disabled]="!ranked().length"><app-icon name="download" /> Descargar CSV</button>
+        </header>
+        <div class="breakdown-tools">
+          <div class="analytics-segments breakdown-tabs" role="group" aria-label="Desglosar por">
+            @for (tab of tabs(); track tab.id) { <button type="button" [attr.aria-pressed]="dimension() === tab.id" (click)="selectDimension(tab.id)">{{ tab.title }}</button> }
+          </div>
+          @if (usesBilling() && usesOperations()) {
+            <label>Ordenar por<select [value]="sort()" (change)="selectSort($any($event.target).value)"><option value="billing">Facturación</option><option value="operations">Operaciones</option></select></label>
+          }
+        </div>
+        @if (visibleRows().length) {
+          <div class="analytics-table-scroll" tabindex="0" role="region" aria-label="Tabla de desglose">
+            <table class="analytics-table">
+              <thead><tr>
+                <th scope="col">{{ dimensionTitle() }}</th>
+                @if (usesOperations()) { <th scope="col" class="metric-number">Operaciones</th> }
+                @if (usesBilling()) {
+                  <th scope="col" class="metric-number">Facturado ({{ d.currency }})</th>
+                  <th scope="col">Participación del gasto</th>
+                  <th scope="col" class="metric-number">Facturas</th>
+                  <th scope="col" class="metric-number">Por aplicar ({{ d.currency }})</th>
+                }
+                @if (!usesBilling()) { <th scope="col">Participación de operaciones</th> }
+              </tr></thead>
+              <tbody>
+                @for (row of visibleRows(); track row.key) {
+                  <tr>
+                    <th scope="row">
+                      @if (dimension() === 'business_unit' || dimension() === 'operation') {
+                        <button type="button" class="text-action" (click)="drill(dimension(), row.key)">{{ label(dimension(), row.key) }} <app-icon name="arrow" /></button>
+                      } @else { {{ label(dimension(), row.key) }} }
+                    </th>
+                    @if (usesOperations()) { <td class="metric-number">{{ count(row.operations) }}</td> }
+                    @if (usesBilling() && row.billing; as billed) {
+                      <td class="metric-number">{{ money(billed.billed) }}</td>
+                      <td><span class="share-cell"><span aria-hidden="true"><i [style.width.%]="share(+billed.billed, metric(d.summary, 'billing'))"></i></span>{{ percentage(share(+billed.billed, metric(d.summary, 'billing'))) }}</span></td>
+                      <td class="metric-number">{{ count(billed.invoices) }}</td>
+                      <td class="metric-number" [class.has-pending]="pending(row) > 0">{{ money(pending(row)) }}</td>
+                    }
+                    @if (!usesBilling()) {
+                      <td><span class="share-cell volume-share"><span aria-hidden="true"><i [style.width.%]="share(row.operations, d.summary.operations)"></i></span>{{ percentage(share(row.operations, d.summary.operations)) }}</span></td>
+                    }
+                  </tr>
+                }
+              </tbody>
+              <tfoot><tr>
+                <th scope="row">Total de la selección</th>
+                @if (usesOperations()) { <td class="metric-number">{{ count(d.summary.operations) }}</td> }
+                @if (usesBilling() && d.summary.billing; as total) {
+                  <td class="metric-number">{{ money(total.billed) }}</td>
+                  <td>{{ metric(d.summary, 'billing') > 0 ? '100 %' : '—' }}</td>
+                  <td class="metric-number">{{ count(total.invoices) }}</td>
+                  <td class="metric-number">{{ money(pending(d.summary)) }}</td>
+                }
+                @if (!usesBilling()) { <td>{{ d.summary.operations > 0 ? '100 %' : '—' }}</td> }
+              </tr></tfoot>
+            </table>
+          </div>
+          @if (ranked().length > pageSize) {
+            <div class="analytics-pagination">
+              <span>{{ count(page() * pageSize + 1) }}–{{ count(page() * pageSize + visibleRows().length) }} de {{ count(ranked().length) }} categorías</span>
+              <button type="button" class="button secondary" [disabled]="page() === 0" (click)="page.update(previousPage)">Anterior</button>
+              <button type="button" class="button secondary" [disabled]="(page() + 1) * pageSize >= ranked().length" (click)="page.update(nextPage)">Siguiente</button>
+            </div>
+          }
+        } @else { <p class="trend-empty">Este desglose no tiene registros con los filtros actuales.</p> }
+      </section>
+    }
+
+    <details class="analytics-method">
+      <summary>Cómo se calculan los indicadores</summary>
+      <ul>
+        <li><strong>Operaciones:</strong> filas del master con fecha de embarque en el periodo, incluidos movimientos separados y programados. Se excluyen las canceladas y las filas sin fecha.</li>
+        @if (d.summary.billing) {
+          <li><strong>Facturación:</strong> importe por línea y periodo contable. Usa la base registrada: importe neto para capturas manuales y <code>USD AMOUNT</code> para el consolidado. Se excluyen las rechazadas y las canceladas al cierre. Facturar no equivale a pagar.</li>
+          <li><strong>Conciliación:</strong> importe aplicado al cierre dividido entre lo facturado en la selección. Una factura con varias líneas puede aparecer en más de una categoría; su importe se reparte y se cuenta una sola vez en el total de facturas.</li>
+        }
+        <li><strong>Saldo de provisiones:</strong> saldo acumulado hasta el último mes de la selección. Incluye arrastres anteriores y descuenta las aplicaciones al cierre; excluye borradores y cancelaciones efectivas.</li>
+        <li><strong>Participación:</strong> importe de la categoría entre lo facturado en la moneda seleccionada, o volumen de la categoría entre todas las operaciones de la selección. Cambiar moneda no cambia el volumen operativo.</li>
+      </ul>
+    </details>
+  }
+</section>

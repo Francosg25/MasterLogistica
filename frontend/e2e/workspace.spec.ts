@@ -160,3 +160,100 @@ test("historic companies, operation aliases and retired masters stay out of capt
  await company.selectOption("MXT");
  await expect(company).toHaveValue("MXT");
 });
+
+function setupMetrics(page: Page) {
+  return page.route("**/api/v1/analytics/overview?*", route => {
+    const query = new URL(route.request().url()).searchParams;
+    const from = query.get("from_month") ?? "2026-06-01";
+    const to = query.get("to_month") ?? "2026-11-01";
+    const currency = query.get("currency") ?? "USD";
+    const unit = query.get("business_unit");
+    const row = (key: string, operations: number, billed: number, applied = billed) =>
+      ({ key, operations, billing: { billed: String(billed), applied: String(applied), invoices: billed ? 1 : 0 } });
+    const m01 = row("M01", 3, currency === "USD" ? 250 : 0, currency === "USD" ? 175 : 0);
+    const m23 = row("M23", 7, currency === "USD" ? 750 : 10000);
+    const summary = unit === "M23" ? { ...m23, key: "" } : row("", 10, currency === "USD" ? 1000 : 10000, currency === "USD" ? 925 : 10000);
+    return route.fulfill({
+      json: {
+        from_month: from, to_month: to, currency, operations_scope: "all", provisions_scope: "all", summary,
+        provisions: { balance: currency === "USD" ? "125" : "5000", live: 2, partial: 1, settled: 3 },
+        trend: from === to ? [{ ...summary, key: to.slice(0, 7) }]
+          : [row("2026-10", 3, currency === "USD" ? 250 : 0), { ...m23, key: "2026-11" }],
+        breakdowns: {
+          business_unit: unit === "M23" ? [m23] : [m01, m23],
+          operation: [row("LI", 7, 500), row("SI", 3, 500, 425)],
+          concept: [row("FREIGHT", 0, 1000, 925)],
+          supplier: [row("=Proveedor de prueba", 0, 1000, 925)],
+          status: [row("IN_TRANSIT", 10, 0)],
+        },
+      },
+    });
+  });
+}
+
+test("metrics exposes spend shares, filters the dashboard, and exports the selected breakdown", async ({ page }) => {
+  await setup(page);
+  await setupMetrics(page);
+  await page.getByRole("button", { name: "Ver métricas", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Métricas de logística" })).toBeVisible();
+  await expect(page.locator(".metric-billing")).toContainText("1,000.00 USD");
+  await expect(page.locator(".metric-matched")).toContainText("92.5 %");
+  await expect(page.locator(".metric-matched")).toContainText("75.00 USD por aplicar");
+  const insights = page.getByRole("region", { name: "Dónde se concentra" });
+  await expect(insights.getByRole("button", { name: /BU con mayor gasto.*M23/ })).toContainText("75 % de lo facturado");
+  await insights.getByRole("button", { name: /Operación más frecuente/ }).click();
+  await expect(page.getByRole("button", { name: "Por operación", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Ordenar por")).toHaveValue("operations");
+  await expect(page.getByRole("region", { name: "Tabla de desglose" }).getByRole("row").nth(1)).toContainText("Terrestre");
+
+  await page.getByRole("button", { name: "Por proveedor", exact: true }).click();
+  const exportEvent = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Descargar CSV" }).click();
+  const download = await exportEvent;
+  expect(download.suggestedFilename()).toBe("masterlogistica-supplier-2026-11-USD.csv");
+  const csv = readFileSync((await download.path())!, "utf-8");
+  expect(csv).toContain("'=Proveedor de prueba");
+  expect(csv).toContain("% de lo facturado");
+
+  await page.getByRole("button", { name: "Por BU", exact: true }).click();
+  const drill = page.waitForRequest(url => url.url().includes("business_unit=M23"));
+  await page.getByRole("rowheader", { name: "M23" }).getByRole("button").click();
+  await drill;
+  await expect(page.getByLabel("Unidad de negocio")).toHaveValue("M23");
+  await expect(page.locator(".metric-billing")).toContainText("750.00 USD");
+  await page.getByLabel("Moneda", { exact: true }).selectOption("MXN");
+  await page.getByRole("button", { name: "Aplicar", exact: true }).click();
+  await expect(page.locator(".metric-billing")).toContainText("10,000.00 MXN");
+  await expect(page.locator(".metric-balance")).toContainText("5,000.00 MXN");
+  await expect(page.locator(".metric-volume")).toContainText("7");
+  await page.getByRole("button", { name: "Restablecer", exact: true }).click();
+  await expect(page.locator(".metric-billing")).toContainText("1,000.00 USD");
+  await expect(page.getByLabel("Unidad de negocio")).toHaveValue("");
+  await page.getByLabel("Mes inicial").fill("2026-12");
+  await page.getByRole("button", { name: "Aplicar", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("hasta 12 meses");
+});
+
+test("metrics stays within a desktop viewport and opens the selected monthly report", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await setup(page);
+  await setupMetrics(page);
+  await navigate(page, "Métricas");
+  await expect(page.locator(".metric-billing")).toContainText("1,000.00 USD");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  const trend = page.getByRole("region", { name: "Tendencia mensual" });
+  await trend.getByRole("button", { name: "Operaciones", exact: true }).click();
+  const october = trend.getByRole("button", { name: /octubre de 2026: 3 operaciones/i });
+  await october.focus();
+  await page.keyboard.press("Enter");
+  await expect(october).toHaveAttribute("aria-pressed", "true");
+  await expect(trend.locator(".trend-selection")).toContainText("3 operaciones");
+  await trend.getByRole("button", { name: "Ver solo este mes" }).click();
+  await expect(page.getByLabel("Mes inicial")).toHaveValue("2026-10");
+  await expect(page.getByLabel("Mes final")).toHaveValue("2026-10");
+  await expect(trend.getByRole("button", { name: "Ver solo este mes" })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.getByRole("button", { name: "Ir al reporte mensual" }).click();
+  await expect(page.getByRole("heading", { name: "Reporte mensual", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Mes", { exact: true })).toHaveValue("2026-10");
+});

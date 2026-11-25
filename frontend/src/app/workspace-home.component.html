@@ -1,12 +1,17 @@
 <section class="master-archive" aria-label="Archivo de masters">
   <header class="archive-heading">
     <div>
+      <p class="section-kicker"><app-icon name="grid" /> Operación diaria <span>·</span> México</p>
       <h1>Masters</h1>
       <p class="archive-description">Abre un master para capturar o editar tus referencias.</p>
     </div>
-    <button class="button primary" (click)="navigate.emit('consolidate')">Consolidar facturas<app-icon name="arrow" /></button>
+    <div class="archive-actions">
+      <button class="button primary" (click)="navigate.emit('consolidate')"><app-icon name="upload" /> Consolidar facturas</button>
+      <button class="button secondary" (click)="navigate.emit('analytics')"><app-icon name="analytics" /> Ver métricas</button>
+    </div>
   </header>
 
+  <div class="archive-file-panel">
   <div class="archive-tools">
     <div class="archive-views" role="group" aria-label="Vistas del archivo">
       <button [attr.aria-pressed]="view() === 'masters'" (click)="view.set('masters'); search.set('')">Mis masters <span>{{ owners.length }}</span></button>
@@ -47,6 +52,8 @@
       </div>
     </section>
   }
+
+  </div>
 
   @if (loading()) {<p class="archive-feedback" role="status">Actualizando saldos y actividad…</p>}
   @if (error()) {<div class="error archive-feedback" role="alert">{{ error() }} <button class="button subtle" (click)="load()">Reintentar</button></div>}

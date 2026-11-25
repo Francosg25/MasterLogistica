@@ -1,0 +1,274 @@
+import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, ViewEncapsulation, computed, inject, signal } from "@angular/core";
+import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
+import { ApiService } from "./api.service";
+import { AnalyticsOverview, AnalyticsQuery, Breakdown, Currency, MetricRow, UNASSIGNED } from "./analytics.types";
+import { IconComponent } from "./icon.component";
+import { Catalogs, OPERATIONS, STATUS } from "./types";
+
+const fields = [
+  { id: "business_unit", title: "Por BU" },
+  { id: "operation", title: "Por operación" },
+  { id: "concept", title: "Por concepto" },
+  { id: "supplier", title: "Por proveedor" },
+  { id: "status", title: "Por estado" },
+] satisfies { id: Breakdown; title: string }[];
+const defaults: AnalyticsQuery = {
+  from_month: "", to_month: "", business_unit: "", operation_code: "", company: "", currency: "USD",
+};
+
+@Component({
+  selector: "logistics-analytics",
+  standalone: true,
+  imports: [ReactiveFormsModule, IconComponent],
+  templateUrl: "./analytics.component.html",
+  styleUrl: "../analytics.css",
+  encapsulation: ViewEncapsulation.None,
+})
+export class AnalyticsComponent implements OnInit, OnDestroy {
+  @Input({ required: true }) catalogs!: Catalogs;
+  @Input() demo = false;
+  @Output() reportOpened = new EventEmitter<string>();
+
+  private readonly api = inject(ApiService);
+  readonly filters = inject(FormBuilder).nonNullable.group(defaults);
+  private controller?: AbortController;
+  readonly data = signal<AnalyticsOverview | null>(null);
+  readonly loading = signal(true);
+  readonly error = signal("");
+  readonly dimension = signal<Breakdown>("business_unit");
+  readonly view = signal<"billing" | "operations">("billing");
+  readonly sort = signal<"billing" | "operations">("billing");
+  readonly selectedMonth = signal("");
+  readonly page = signal(0);
+  readonly pageSize = 12;
+  readonly previousPage = (page: number) => page - 1;
+  readonly nextPage = (page: number) => page + 1;
+  readonly operations = OPERATIONS;
+  readonly unassigned = UNASSIGNED;
+
+  private readonly amounts = new Intl.NumberFormat("es-MX", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  private readonly counts = new Intl.NumberFormat("es-MX", {maximumFractionDigits: 0});
+  private readonly percents = new Intl.NumberFormat("es-MX", {maximumFractionDigits: 1});
+  private readonly short = new Intl.NumberFormat("es-MX", {notation: "compact", maximumFractionDigits: 1});
+  private readonly monthFormat = new Intl.DateTimeFormat("es-MX", {month: "long", year: "numeric", timeZone: "UTC"});
+  private readonly shortMonth = new Intl.DateTimeFormat("es-MX", {month: "short", year: "2-digit", timeZone: "UTC"});
+
+  readonly canReadBilling = computed(() => !!this.data()?.summary.billing);
+  readonly usesBilling = computed(() => this.canReadBilling() && this.dimension() !== "status");
+  readonly usesOperations = computed(() => this.dimension() !== "concept" && this.dimension() !== "supplier");
+  readonly tabs = computed(() => fields.filter(tab =>
+    this.canReadBilling() || (tab.id !== "concept" && tab.id !== "supplier"),
+  ));
+  readonly dimensionTitle = computed(() => ({
+    business_unit: "Unidad de negocio", operation: "Tipo de operación", concept: "Concepto",
+    supplier: "Proveedor", status: "Estado operativo",
+  })[this.dimension()]);
+  readonly unitCodes = computed(() => [...new Set([
+    ...Object.keys(this.catalogs.business_units ?? {}),
+    ...(this.data()?.breakdowns.business_unit ?? []).map(row => row.key).filter(key => key !== UNASSIGNED),
+  ])].sort());
+
+  readonly ranked = computed(() => this.ranking(this.dimension(),
+    this.usesBilling() && (!this.usesOperations() || this.sort() === "billing") ? "billing" : "operations",
+  ));
+  readonly visibleRows = computed(() => this.ranked().slice(this.page() * this.pageSize, (this.page() + 1) * this.pageSize));
+  readonly topUnit = computed(() => this.best("business_unit", "billing"));
+  readonly topConcept = computed(() => this.best("concept", "billing"));
+  readonly topSupplier = computed(() => this.best("supplier", "billing"));
+  readonly topOperation = computed(() => this.best("operation", "operations"));
+  readonly topOperationBilling = computed(() => this.best("operation", "billing"));
+  readonly hasActivity = computed(() => {
+    const d = this.data();
+    return d && (d.summary.operations > 0 || !!d.summary.billing?.invoices || d.provisions.live + d.provisions.settled > 0);
+  });
+
+  readonly activeTrend = computed(() => this.view() === "billing" && this.canReadBilling() ? "billing" : "operations");
+  readonly highlights = computed(() => {
+    const total = this.data()?.summary;
+    const rows: {dimension: Breakdown; title: string; row: MetricRow | undefined; mode: "billing" | "operations"}[] = [
+      { dimension: "business_unit", title: "BU con mayor gasto", row: this.topUnit(), mode: "billing" },
+      { dimension: "operation", title: "Operación más frecuente", row: this.topOperation(), mode: "operations" },
+      { dimension: "operation", title: "Operación con mayor gasto", row: this.topOperationBilling(), mode: "billing" },
+      { dimension: "concept", title: "Concepto con mayor gasto", row: this.topConcept(), mode: "billing" },
+      { dimension: "supplier", title: "Proveedor con mayor gasto", row: this.topSupplier(), mode: "billing" },
+    ];
+    return rows.filter(item => !!item.row).map(item => ({
+      ...item,
+      label: this.label(item.dimension, item.row!.key),
+      value: item.mode === "billing" ? this.money(this.metric(item.row!, "billing")) : this.count(item.row!.operations),
+      share: item.mode === "billing"
+        ? this.share(this.metric(item.row!, "billing"), this.metric(total, "billing"))
+        : this.share(item.row!.operations, total?.operations ?? 0),
+    }));
+  });
+  readonly chartMax = computed(() => {
+    const max = Math.max(0, ...(this.data()?.trend ?? []).map(row => this.metric(row, this.activeTrend())));
+    if (max === 0) return 0;
+    const raw = 10 ** Math.floor(Math.log10(max / 4));
+    const base = this.activeTrend() === "operations" ? Math.max(1, raw) : raw;
+    return Math.ceil((max / 4) / base) * base * 4;
+  });
+  readonly ticks = computed(() => [1, .75, .5, .25, 0].map(fraction => this.chartMax() * fraction));
+  readonly currentMonth = computed(() => {
+    const trend = this.data()?.trend ?? [];
+    return trend.find(row => row.key === this.selectedMonth())
+      ?? [...trend].reverse().find(row => this.metric(row, this.activeTrend()) > 0)
+      ?? trend.at(-1);
+  });
+
+  ngOnInit() { void this.load(true); }
+  ngOnDestroy() { this.controller?.abort(); }
+
+  async load(defaultPeriod = false) {
+    const values = this.filters.getRawValue();
+    if (!defaultPeriod && !this.validPeriod(values)) {
+      this.error.set("Selecciona un periodo válido de hasta 12 meses consecutivos.");
+      return;
+    }
+    this.controller?.abort();
+    const controller = new AbortController();
+    this.controller = controller;
+    this.loading.set(true);
+    this.error.set("");
+    const query = { ...values };
+    if (defaultPeriod) query.from_month = query.to_month = "";
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value) search.set(key, key.endsWith("_month") ? value + "-01" : value);
+    }
+    try {
+      const result = this.demo
+        ? (await import("./analytics-demo")).demoAnalytics(query)
+        : await this.api.request<AnalyticsOverview>(`/analytics/overview?${search}`, "GET", undefined, controller.signal);
+      if (controller.signal.aborted) return;
+      const firstLoad = !this.data();
+      this.data.set(result);
+      if (firstLoad && this.metric(result.summary, "billing") === 0 && result.summary.operations > 0) {
+        this.selectTrend("operations");
+        this.selectSort("operations");
+      }
+      this.filters.patchValue({
+        from_month: result.from_month.slice(0, 7), to_month: result.to_month.slice(0, 7),
+      });
+      if (!this.tabs().some(tab => tab.id === this.dimension())) this.selectDimension("business_unit");
+      this.page.set(0);
+      this.selectedMonth.set("");
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        this.data.set(null);
+        this.error.set(error instanceof Error ? error.message : "No se pudieron cargar las métricas.");
+      }
+    } finally {
+      if (!controller.signal.aborted) this.loading.set(false);
+    }
+  }
+
+  private validPeriod(values: AnalyticsQuery): boolean {
+    const monthIndex = (month: string) => {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return NaN;
+      return Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
+    };
+    const span = monthIndex(values.to_month) - monthIndex(values.from_month);
+    return span >= 0 && span < 12 && values.from_month >= "1900-01" && values.to_month <= "9998-12";
+  }
+  clear() { this.filters.reset(defaults); void this.load(true); }
+
+  selectDimension(dimension: Breakdown) {
+    this.dimension.set(dimension);
+    this.page.set(0);
+  }
+  selectSort(sort: "billing" | "operations") {
+    this.sort.set(sort);
+    this.page.set(0);
+  }
+  selectTrend(mode: "billing" | "operations") {
+    this.view.set(mode);
+    this.selectedMonth.set("");
+  }
+
+  focusBreakdown(dimension: Breakdown, mode: "billing" | "operations") {
+    this.selectDimension(dimension);
+    this.selectSort(mode);
+    const details = document.getElementById("analytics-details");
+    details?.focus();
+  }
+
+  drill(dimension: Breakdown, value: string) {
+    if (dimension !== "business_unit" && dimension !== "operation") return;
+    this.filters.patchValue(dimension === "business_unit" ? {business_unit: value} : {operation_code: value});
+    void this.load();
+    document.getElementById("analytics-filters")?.scrollIntoView({block: "nearest"});
+  }
+  filterMonth(month: string) {
+    this.filters.patchValue({from_month: month, to_month: month});
+    void this.load();
+  }
+  private ranking(dimension: Breakdown, mode: "billing" | "operations") {
+    return [...(this.data()?.breakdowns[dimension] ?? [])].sort((a, b) =>
+      this.metric(b, mode) - this.metric(a, mode) || this.label(dimension, a.key).localeCompare(this.label(dimension, b.key), "es-MX"),
+    );
+  }
+  private best(dimension: Breakdown, mode: "billing" | "operations") {
+    const [first] = this.ranking(dimension, mode);
+    return this.metric(first, mode) > 0 ? first : undefined;
+  }
+
+  label(dimension: Breakdown, key: string): string {
+    if (key === UNASSIGNED) return ({
+      business_unit: "Sin BU", operation: "Sin clasificar", concept: "Sin concepto",
+      supplier: "Sin proveedor", status: "Sin estado",
+    })[dimension];
+    if (dimension === "operation") return this.operations[key] ?? key;
+    if (dimension === "status") return STATUS[key] ?? key;
+    return key;
+  }
+  money(value: string | number, currency: Currency = this.data()?.currency ?? "USD") {
+    return `${this.amounts.format(Number(value))} ${currency}`;
+  }
+  count(value: number) { return this.counts.format(value); }
+  percentage(value: number) { return this.percents.format(value) + " %"; }
+  share(value: number, total: number) { return total > 0 ? (value / total) * 100 : 0; }
+  metric(row: MetricRow | undefined, mode: "billing" | "operations") {
+    return mode === "billing" ? Number(row?.billing?.billed ?? 0) : row?.operations ?? 0;
+  }
+  pending(row: MetricRow) { return Math.max(0, Number(row.billing?.billed ?? 0) - Number(row.billing?.applied ?? 0)); }
+  axisLabel(value: number) { return this.activeTrend() === "operations" ? this.percents.format(value) : this.short.format(value); }
+  trendValue(row: MetricRow) {
+    return this.activeTrend() === "billing" ? this.money(this.metric(row, "billing")) : this.count(row.operations) + " operaciones";
+  }
+  barSize(row: MetricRow) { return this.share(this.metric(row, this.activeTrend()), this.chartMax()); }
+  month(value: string, small = false) {
+    return (small ? this.shortMonth : this.monthFormat).format(new Date(value.slice(0, 7) + "-01T12:00:00Z"));
+  }
+
+  download() {
+    const d = this.data();
+    if (!d || !this.ranked().length) return;
+    const columns = [
+      this.dimensionTitle(), "Desde", "Hasta",
+      ...(this.usesOperations() ? ["Operaciones"] : []),
+      ...(this.usesBilling() ? ["Moneda", "Facturado", "% de lo facturado", "Facturas", "Aplicado", "Pendiente de aplicar"] : []),
+    ];
+    const rows = this.ranked().map(row => [
+      this.label(this.dimension(), row.key), d.from_month.slice(0, 7), d.to_month.slice(0, 7),
+      ...(this.usesOperations() ? [row.operations] : []),
+      ...(this.usesBilling() && row.billing ? [
+        d.currency, row.billing.billed,
+        this.share(Number(row.billing.billed), this.metric(d.summary, "billing")).toFixed(2),
+        row.billing.invoices, row.billing.applied, this.pending(row).toFixed(4),
+      ] : []),
+    ]);
+    const escaped = (cell: string | number) => {
+      const value = String(cell);
+      const safe = typeof cell === "string" && /^[\s]*[=+\-@\t\r\n]/.test(value) ? "'" + value : value;
+      return '"' + safe.replaceAll('"', '""') + '"';
+    };
+    const csv = "\ufeff" + [columns, ...rows].map(row => row.map(escaped).join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], {type: "text/csv;charset=utf-8"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `masterlogistica-${this.dimension()}-${d.to_month.slice(0, 7)}-${d.currency}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+}

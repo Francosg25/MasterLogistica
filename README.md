@@ -21,9 +21,18 @@ La propuesta basada en las tecnologías permitidas indicadas por el usuario es *
 
 ## Centro de referencias
 
-La navegación superior conecta Referencias, Consolidar, Provisiones, Facturas y Reporte mensual. Inicio es un índice de masters por responsable: permite buscar una hoja y abrir sus registros con un clic. **Ctrl + K** abre la búsqueda de referencias. La ficha reúne la operación, su familia de movimientos y las finanzas. Desde ella puedes crear un movimiento numerado o iniciar una provisión/factura con la referencia capturada.
+La navegación superior conecta Referencias, Métricas, Consolidar, Provisiones, Facturas y Reporte mensual. Inicio es un índice de masters por responsable: permite buscar una hoja y abrir sus registros con un clic. **Ctrl + K** abre la búsqueda de referencias. La ficha reúne la operación, su familia de movimientos y las finanzas. Desde ella puedes crear un movimiento numerado o iniciar una provisión/factura con la referencia capturada.
 
 Los cinco masters conservan sus columnas. La selección contiene únicamente MAG, ALEXA, DENI, ANDREA y NAT. El esquema local actual es **7**; la migración corporativa es **0011_reference_families**. Consulta [arquitectura y alcance](docs/centro-referencias.md).
+
+## Métricas de logística
+
+En **Métricas** puedes elegir hasta 12 meses, BU, tipo de operación, empresa y moneda. La selección inicial cubre los seis meses hasta la actividad más reciente visible para tu cuenta. El tablero muestra volumen operativo, facturación registrada, porcentaje conciliado y saldo de provisiones al cierre. Puedes cambiar el indicador de la tendencia, seleccionar un mes, filtrar desde una BU u operación en el desglose y descargar el desglose en CSV.
+
+- **Operaciones:** una fila por operación o movimiento con fecha de embarque, sin canceladas.
+- **Facturación:** se usa el periodo contable y el importe de cada línea en su moneda registrada. El total cuenta cada factura una vez, aun si contiene líneas de distintas BU. Las operaciones históricas reconocidas, como SEA IMPO, se agrupan con su código de catálogo.
+- **Conciliación:** aplicaciones en moneda de la factura hasta el mes final de la selección. El saldo de provisiones incluye arrastres anteriores y se muestra en la moneda de la provisión. Facturación y pago son indicadores distintos.
+- **Acceso:** el volumen conserva los permisos de cada master. Solo Finanzas, Gerencia y Administración ven facturación; las provisiones respetan el alcance del rol. La consulta no modifica las bases ni requiere migración.
 
 ## Inicio local con un comando
 

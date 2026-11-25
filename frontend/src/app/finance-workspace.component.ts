@@ -58,6 +58,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   @Output() navigated = new EventEmitter<Section>();
   @Input() captureTarget: {kind:"provision"|"invoice";reference:string;company:string}|null = null;
   @Input() startView: "list" | "import" | "report" = "list";
+  @Input() startMonth = "";
   @Output() suppliersChanged = new EventEmitter<Supplier[]>();
   private api = inject(ApiService);
   private fb = new FormBuilder().nonNullable;
@@ -189,6 +190,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     this.error.set("");
     this.notice.set("");
     if (this.demo) this.filters.controls.month.setValue("2026-10");
+    else if (this.startView === "report" && this.startMonth) this.filters.controls.month.setValue(this.startMonth);
     const requestedSection = this.section, requestedView = this.startView;
     void this.apply().then(() => {
       if (this.section !== requestedSection || this.startView !== requestedView) return;

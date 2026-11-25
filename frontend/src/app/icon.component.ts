@@ -1,6 +1,6 @@
 import { Component, input } from "@angular/core";
 
-export type IconName = "home" | "grid" | "wallet" | "document" | "history" | "arrow" | "plus" | "filter" | "expand" | "save" | "undo" | "download" | "upload" | "sign-out" | "keyboard" | "search" | "menu";
+export type IconName = "home" | "grid" | "wallet" | "document" | "history" | "arrow" | "plus" | "filter" | "expand" | "save" | "undo" | "download" | "upload" | "sign-out" | "keyboard" | "search" | "menu" | "analytics" | "check" | "target";
 
 // Small, local SVGs keep controls sharp at every scale without loading a font.
 @Component({
@@ -29,5 +29,8 @@ export class IconComponent {
     keyboard: "M3 6h18v13H3zM7 10h.01M11 10h.01M15 10h.01M18 10h.01M7 14h.01M10 15h7",
     search: "M10.5 3a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15m5.5 13 5 5",
     menu: "M4 8h16M4 16h16",
+    analytics: "M4 4v16h16M8 15v-3m5 3V7m5 8v-5",
+    check: "M20 11v1a8 8 0 1 1-5-7.4M10 11l3 3 7-8",
+    target: "M20 12a8 8 0 1 1-8-8m5 8a5 5 0 1 1-5-5m0 5 8-8m-4 0h4v4",
   };
 }

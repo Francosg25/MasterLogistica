@@ -15,6 +15,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.httpsredirect import HTTPSRedirectMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app.analytics import router as analytics_router
 from app.api import router
 from app.auth import EntraTokenValidator
 from app.config import Settings
@@ -69,6 +70,7 @@ def create_app(
         EntraTokenValidator(settings, key_resolver) if settings.auth_mode == "entra" else None
     )
     app.include_router(router)
+    app.include_router(analytics_router)
     app.include_router(families_router)
     app.include_router(finance_router)
     app.include_router(import_router)

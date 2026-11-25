@@ -9,7 +9,8 @@ import {
   signal,
 } from "@angular/core";
 import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
-import { IconComponent } from "./icon.component";
+import { IconComponent, IconName } from "./icon.component";
+import { AnalyticsComponent } from "./analytics.component";
 import { ownerLayout } from "./master-layout";
 import { ApiError, ApiService } from "./api.service";
 import { FinanceWorkspaceComponent } from "./finance-workspace.component";
@@ -47,12 +48,14 @@ import {
     MasterSheetComponent,
     FinanceWorkspaceComponent,
     ReferenceActivityComponent,
+    AnalyticsComponent,
   ],
   templateUrl: "./app.component.html",
 })
 export class AppComponent implements OnInit {
   activity = signal<Shipment | null>(null);
-  @ViewChild(FinanceWorkspaceComponent) finance?: FinanceWorkspaceComponent;
+  @ViewChild("financeWorkspace") finance?: FinanceWorkspaceComponent;
+  reportMonth = signal("");
   section = signal<Section>("home");
   mobileNav = signal(false);
   @ViewChild("navigationToggle") navigationToggle?: ElementRef<HTMLButtonElement>;
@@ -88,20 +91,26 @@ export class AppComponent implements OnInit {
   }
   movementCreated() { if (this.section() === "masters") void this.refresh(); }
 
-  readonly sections: { id: Section; label: string }[] = [
-    { id: "home", label: "Inicio" },
-    { id: "masters", label: "Referencias" },
-    { id: "consolidate", label: "Consolidar" },
-    { id: "provisions", label: "Provisiones" },
-    { id: "invoices", label: "Facturas" },
-    { id: "reports", label: "Reporte mensual" },
-    { id: "history", label: "Historial" },
+  readonly sections: { id: Section; label: string; icon: IconName }[] = [
+    { id: "home", label: "Inicio", icon: "home" },
+    { id: "masters", label: "Referencias", icon: "grid" },
+    { id: "analytics", label: "Métricas", icon: "analytics" },
+    { id: "consolidate", label: "Consolidar", icon: "upload" },
+    { id: "provisions", label: "Provisiones", icon: "wallet" },
+    { id: "invoices", label: "Facturas", icon: "document" },
+    { id: "reports", label: "Reporte mensual", icon: "document" },
+    { id: "history", label: "Historial", icon: "history" },
   ];
+  openAnalyticsReport(month: string) {
+    this.changeSection("reports");
+    if (this.section() === "reports") this.reportMonth.set(month.slice(0, 7));
+  }
   changeSection(section: Section) {
     if (section === this.section() || this.saving() || this.sheet?.saving())
       return;
     if (this.sheet && !this.sheet.canLeave()) return;
     if (this.finance && !this.finance.canLeave()) return;
+    this.reportMonth.set("");
     this.captureTarget.set(null);
     this.section.set(section);
     this.mobileNav.set(false);

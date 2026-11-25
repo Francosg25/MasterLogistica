@@ -5,6 +5,11 @@
   </main>
 } @else if (phase() === "login") {
   <main class="login-page">
+    <aside class="login-brand-panel" aria-label="Logística México">
+      <span class="section-kicker"><app-icon name="grid" /> Logística México</span>
+      <p>El control de tu operación, en una sola vista.</p>
+      <small>De la referencia al cierre mensual.</small>
+    </aside>
     <section class="login-card">
       <div class="wordmark">
         <span class="brand-mark">M</span><strong>MasterLogistica</strong>
@@ -35,9 +40,9 @@
   </main>
 } @else {
   <a class="skip-link" href="#main">Ir al contenido</a>
-  <div class="workspace workbench-shell" [class.archive-workspace]="section() === 'home'" [class.master-workspace]="section() === 'masters'" [class.compact-workspace]="section() !== 'home'" [class.finance-page]="section() !== 'home' && section() !== 'masters'" [class.sheet-focus]="focusedSheet() && section() === 'masters'">
+  <div class="workspace workbench-shell" [class.archive-workspace]="section() === 'home'" [class.master-workspace]="section() === 'masters'" [class.compact-workspace]="section() !== 'home'" [class.analytics-page]="section() === 'analytics'" [class.finance-page]="section() !== 'home' && section() !== 'masters' && section() !== 'analytics'" [class.sheet-focus]="focusedSheet() && section() === 'masters'">
     <header class="topbar">
-      <button class="wordmark brand-button" (click)="changeSection('home')" aria-label="Inicio de MasterLogistica"><span>Master<span class="brand-light">Logistica</span></span><small>MX</small></button>
+      <button class="wordmark brand-button" (click)="changeSection('home')" aria-label="Inicio de MasterLogistica"><span class="brand-mark" aria-hidden="true">M</span><span>Master<span class="brand-light">Logistica</span></span><small>MX</small></button>
       <button #navigationToggle class="icon-button mobile-menu" aria-label="Abrir navegación" aria-controls="workspace-navigation" [attr.aria-expanded]="mobileNav()" (click)="mobileNav.set(!mobileNav())"><app-icon name="menu" /></button>
       <nav id="workspace-navigation" class="workspace-nav" [class.mobile-open]="mobileNav()" aria-label="Secciones">
         @for (item of sections; track item.id) {
@@ -48,7 +53,7 @@
             (click)="changeSection(item.id)"
             [disabled]="saving() || sheet?.saving() || finance?.busy()"
           >
-            {{ item.label }}
+            <app-icon [name]="item.icon" /><span>{{ item.label }}</span>
           </button>
         }
       </nav>
@@ -70,6 +75,14 @@
         <workspace-home [demo]="demo()" [owners]="logisticsOwners()" [catalogs]="catalog()" [selectedOwner]="masterOwner()" (masterOpened)="openMasterFromHome($event)" (navigate)="changeSection($event)" (referenceOpened)="openReference($event)" />
         @if (auth.local && !demo()) {
           <div class="local-banner home-local">Guardado local · Los cambios se guardan en esta computadora.</div>
+        }
+      } @else if (section() === "analytics") {
+        @defer (on immediate) {
+          <logistics-analytics [catalogs]="catalog()!" [demo]="demo()" (reportOpened)="openAnalyticsReport($event)" />
+        } @loading (after 150ms) {
+          <p class="table-loading" role="status">Abriendo métricas…</p>
+        } @error {
+          <p class="error" role="alert">No se pudo abrir la sección de métricas. Recarga la página para reintentar.</p>
         }
       } @else if (section() === "masters") {
         <div class="workspace-heading master-toolbar">
@@ -303,17 +316,24 @@
           </section>
         }
       } @else {
-        <finance-workspace
-          (suppliersChanged)="suppliers.set($event)"
-          (navigated)="changeSection($event)"
-          [captureTarget]="captureTarget()"
-          [startView]="section() === 'reports' ? 'report' : section() === 'consolidate' ? 'import' : 'list'"
-          [section]="section() === 'reports' ? 'provisions' : section() === 'consolidate' ? 'invoices' : section()"
-          [user]="user()!"
-          [catalogs]="catalog()!"
-          [suppliers]="suppliers()"
-          [demo]="demo()"
-        />
+        @defer (on immediate) {
+          <finance-workspace #financeWorkspace
+            (suppliersChanged)="suppliers.set($event)"
+            (navigated)="changeSection($event)"
+            [captureTarget]="captureTarget()"
+            [startView]="section() === 'reports' ? 'report' : section() === 'consolidate' ? 'import' : 'list'"
+            [startMonth]="reportMonth()"
+            [section]="section() === 'history' ? 'history' : section() === 'reports' || section() === 'provisions' ? 'provisions' : 'invoices'"
+            [user]="user()!"
+            [catalogs]="catalog()!"
+            [suppliers]="suppliers()"
+            [demo]="demo()"
+          />
+        } @loading (after 150ms) {
+          <p class="table-loading" role="status">Abriendo sección…</p>
+        } @error {
+          <p class="error" role="alert">No se pudo abrir esta sección. Recarga la página para reintentar.</p>
+        }
       }
     </main>
   </div>
