@@ -18,6 +18,7 @@
       >
         <app-icon name="undo" />Deshacer
       </button>
+      <button class="button subtle sheet-redo" type="button" (click)="redo()" [disabled]="saving() || !canRedo" title="Rehacer · Ctrl+Y">Rehacer</button>
       <button
         class="button subtle"
         (click)="discard()"
@@ -40,11 +41,46 @@
       @for (size of zoomLevels; track size) { <option [value]="size">{{ size }}%</option> }
     </select>
   </label>
+  @if (selectionSize().rows * selectionSize().columns > 1) {
+    <span class="sheet-selection-size" title="Tamaño del rango elegido">{{ selectionSize().rows }} × {{ selectionSize().columns }}</span>
+  }
+  <div class="sheet-tools">
+    <button class="button secondary" type="button" (click)="toolsOpen.set(!toolsOpen())" [attr.aria-expanded]="toolsOpen()" aria-controls="sheet-tools-menu">Herramientas</button>
+    @if (toolsOpen()) {
+      <div id="sheet-tools-menu" class="sheet-tools-menu" (keydown.escape)="toolsOpen.set(false)">
+        <button type="button" (click)="openFind()">Buscar celdas <kbd>Ctrl+F</kbd></button>
+        <button type="button" (click)="selectPage()">Seleccionar página <kbd>Ctrl+A</kbd></button>
+        @if (!readOnly()) {
+          <button type="button" (click)="fill('down')">Rellenar hacia abajo <kbd>Ctrl+D</kbd></button>
+          <button type="button" (click)="fill('right')">Rellenar hacia la derecha <kbd>Ctrl+R</kbd></button>
+        }
+        <dl>
+          <div><dt>Fila / columna</dt><dd>Mayús+Espacio / Ctrl+Espacio</dd></div>
+          <div><dt>Seleccionar rango</dt><dd>Mayús+flechas</dd></div>
+          <div><dt>Copiar / pegar</dt><dd>Ctrl+C / Ctrl+V</dd></div>
+          <div><dt>Editar / guardar</dt><dd>F2 / Ctrl+S</dd></div>
+          <div><dt>Deshacer / rehacer</dt><dd>Ctrl+Z / Ctrl+Y</dd></div>
+          <div><dt>Detalle de referencia</dt><dd>Ctrl+Enter</dd></div>
+        </dl>
+      </div>
+    }
+  </div>
   <button class="button secondary" (click)="activity.emit(rows()[active().row])" [disabled]="saving() || !rows()[active().row]"><app-icon name="history" />Movimientos de referencia</button>
   <button class="button subtle" (click)="exportPage()" [disabled]="saving()">
     <app-icon name="download" />Exportar página CSV
   </button>
 </div>
+@if (findOpen()) {
+  <div class="sheet-find" role="search" aria-label="Buscar en las celdas visibles">
+    <app-icon name="search" />
+    <label class="sr-only" for="sheet-find-text">Buscar en esta página del master</label>
+    <input id="sheet-find-text" type="search" [value]="findText()" (input)="updateFind($any($event.target).value)" (keydown)="findKey($event)" placeholder="Buscar en esta página…" maxlength="160" />
+    <span role="status">{{ !findText().trim() ? 'Página actual' : found().length ? (foundIndex() + 1) + ' de ' + found().length : 'Sin coincidencias' }}</span>
+    <button class="button subtle" type="button" (click)="findNext(-1)" [disabled]="!found().length" aria-label="Coincidencia anterior">‹</button>
+    <button class="button subtle" type="button" (click)="findNext(1)" [disabled]="!found().length" aria-label="Coincidencia siguiente">›</button>
+    <button class="button subtle" type="button" (click)="closeFind()" aria-label="Cerrar búsqueda de celdas">×</button>
+  </div>
+}
 @if (readOnly()) {
   <p class="sheet-access-reason">{{ readOnlyReason() }}</p>
 }
@@ -115,7 +151,7 @@
           <th
             [class.active-column]="active().col === c"
           >
-            {{ letter(c) }}
+            <button type="button" class="sheet-header-select" tabindex="-1" (click)="selectColumn(c)" [attr.title]="'Seleccionar columna ' + letter(c)">{{ letter(c) }}</button>
           </th>
         }
       </tr>
@@ -137,7 +173,7 @@
             scope="row"
             [class.active-column]="active().row === r"
           >
-            {{ offset() + r + 1 }}
+            <button type="button" class="sheet-header-select" tabindex="-1" (click)="selectRow(r)" [attr.title]="'Seleccionar fila ' + (offset() + r + 1)">{{ offset() + r + 1 }}</button>
           </th>
           @for (column of columns(); track column.key; let c = $index) {
             <td
@@ -217,7 +253,7 @@
     </tbody>
   </table>
 </div>
-<p class="sr-only" id="master-edit-help">Selecciona una celda y empieza a escribir para reemplazar su contenido. Doble clic o F2 permite modificar el valor actual. Enter confirma y baja una fila; Tab avanza de columna; Escape cancela. Guarda con Ctrl+S o Guardar cambios. Ctrl+Enter abre el detalle del embarque.</p>
+<p class="sr-only" id="master-edit-help">Selecciona una celda y empieza a escribir para reemplazar su contenido. Doble clic o F2 permite modificar el valor actual. Enter confirma y baja una fila; Tab avanza de columna; Escape cancela. Guarda con Ctrl+S. Ctrl+F busca en las celdas de esta página. Mayús+Espacio selecciona la fila y Ctrl+Espacio la columna. Ctrl+Enter abre el detalle del embarque.</p>
 <datalist id="master-status-options">
   @for (code of statusCodes; track code) { <option [value]="status[code] || code">{{ code }}</option> }
 </datalist>

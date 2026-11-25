@@ -116,6 +116,9 @@
               <button class="button subtle filter-toggle" (click)="filtersVisible.set(!filtersVisible())" [attr.aria-expanded]="filtersVisible()" aria-controls="master-filters"><app-icon name="filter" />{{ filtersVisible() ? 'Ocultar filtros' : 'Mostrar filtros' }}</button>
             }
             <button class="button secondary" (click)="focusedSheet.set(!focusedSheet())"><app-icon name="expand" />{{ focusedSheet() ? 'Salir de vista ampliada' : 'Ampliar master' }}</button>
+            @if (canCreate()) {
+              <button class="button secondary" type="button" (click)="openMasterImport()" [disabled]="loading() || sheet?.saving()"><app-icon name="upload" /> Importar Excel</button>
+            }
             @if (canWrite()) {
               <button
                 class="button primary"
@@ -196,6 +199,15 @@
               <details class="more-filters">
                 <summary>Más filtros</summary>
                 <div class="filter-grid">
+                  <label>Ordenar por<select aria-label="Ordenar columna del master" formControlName="sort_by">
+                    <option value="">Registros recientes</option>
+                    @for (field of masterLayout()?.fields ?? []; track field.key) {
+                      <option [value]="field.key">{{ field.source_column ? field.source_column + ' · ' : '' }}{{ field.label }}</option>
+                    }
+                  </select></label>
+                  <label>Dirección<select aria-label="Dirección del orden" formControlName="sort_direction">
+                    <option value="asc">Ascendente</option><option value="desc">Descendente</option>
+                  </select></label>
                   <label>Tipo de operación<select aria-label="Tipo de operación" formControlName="operation_code"><option value="">Todas las operaciones</option>@for (code of catalog()!.operation_codes; track code) {<option [value]="code">{{ code }} · {{ operations[code] || code }}</option>}</select></label>
                   <label
                     >Business unit<select
@@ -284,6 +296,9 @@
                 >{{ total() ? offset() + 1 : 0 }}–{{ lastItem() }} de
                 {{ total() }} operaciones</span
               >
+              @if (ordering().key) {
+                <span class="master-order-label" [title]="sortLabel()">Orden: {{ sortLabel() }} · {{ ordering().direction === 'asc' ? 'ascendente' : 'descendente' }}</span>
+              }
               @if (notice()) {
                 <span class="master-notice" role="status" [title]="notice()">
                   <span>{{ notice() }}</span>
@@ -363,3 +378,11 @@
 }
 
 @if (commandOpen()) {<command-search [demo]="demo()" (selected)="openReference($event)" (closed)="commandOpen.set(false)" />}
+
+@if (masterImport(); as target) {
+  @defer (on immediate) {
+    <master-import [target]="target" (closed)="masterImport.set(null)" (imported)="masterImported($event)" />
+  } @error {
+    <div class="error" role="alert">No se pudo abrir la importación. <button class="button secondary" (click)="masterImport.set(null)">Cerrar</button></div>
+  }
+}

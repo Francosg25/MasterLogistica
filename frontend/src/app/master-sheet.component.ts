@@ -59,6 +59,27 @@ export class MasterSheetComponent implements OnDestroy {
   directEntry = signal(false);
   editValue = "";
   private history: Changes[] = [];
+  private forward: Changes[] = [];
+  readonly toolsOpen = signal(false);
+  readonly findOpen = signal(false);
+  readonly findText = signal("");
+  readonly foundIndex = signal(-1);
+  private searchKey(text: string) {
+    return text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es-MX");
+  }
+  readonly found = computed(() => {
+    const query = this.searchKey(this.findText().trim());
+    if (!this.findOpen() || !query) return [];
+    const matches: Position[] = [];
+    this.rows().forEach((shipment, row) => this.columns().forEach((column, col) => {
+      if (this.searchKey(this.display(shipment, column)).includes(query)) matches.push({ row, col });
+    }));
+    return matches;
+  });
+  readonly selectionSize = computed(() => {
+    const a = this.anchor(), b = this.active();
+    return {rows: Math.abs(a.row - b.row) + 1, columns: Math.abs(a.col - b.col) + 1};
+  });
   private focusFrame = 0;
   zoom = signal(this.loadZoom());
   readonly zoomLevels = [100, 115, 130];
@@ -150,6 +171,7 @@ export class MasterSheetComponent implements OnDestroy {
     const row = this.rows()[this.active().row];
     return row ? this.display(row, this.activeColumn()) : "";
   });
+  get canRedo(): boolean { return this.forward.length > 0; }
   get canUndo(): boolean {
     return this.history.length > 0;
   }
@@ -210,7 +232,7 @@ export class MasterSheetComponent implements OnDestroy {
       !this.blocked.has(this.rows()[row]?.id)
     );
   }
-  private focus(immediate = false): void {
+  private focus(immediate = false, preserveFocus = false): void {
     // Coalesce key repeats into one layout pass. Scroll only the sheet, accounting
     // for the sticky headers and row numbers. Data columns all scroll together;
     // focusing a cell must never scroll the document or hide it behind the gutter.
@@ -221,7 +243,7 @@ export class MasterSheetComponent implements OnDestroy {
       const cell = host.querySelector<HTMLElement>(`[data-row="${row}"][data-col="${col}"]`);
       const viewport = host.querySelector<HTMLElement>(".sheet-scroll");
       if (!cell || !viewport || this.editing()) return;
-      cell.focus({ preventScroll: true });
+      if (!preserveFocus) cell.focus({ preventScroll: true });
       const box = viewport.getBoundingClientRect();
       const target = cell.getBoundingClientRect();
       const headers = host.querySelector("thead")!.getBoundingClientRect().height;
@@ -352,6 +374,7 @@ export class MasterSheetComponent implements OnDestroy {
       }
       if (JSON.stringify(next) !== JSON.stringify(this.drafts())) {
         this.history.push(structuredClone(this.drafts()));
+        this.forward = [];
         if (this.history.length > 100) this.history.shift();
         this.drafts.set(next);
       }
@@ -440,9 +463,38 @@ export class MasterSheetComponent implements OnDestroy {
       void this.save();
       return;
     }
-    if (command && event.key.toLowerCase() === "z") {
+    const key = event.key.toLowerCase();
+    if (command && (key === "z" || key === "y")) {
       event.preventDefault();
-      this.undo();
+      if (key === "y" || event.shiftKey) this.redo();
+      else this.undo();
+      return;
+    }
+    if (command && key === "f") {
+      event.preventDefault();
+      this.openFind();
+      return;
+    }
+    if (event.key === "F3") {
+      event.preventDefault();
+      if (!this.findOpen()) this.openFind();
+      else this.findNext(event.shiftKey ? -1 : 1, false);
+      return;
+    }
+    if (command && key === "a") {
+      event.preventDefault();
+      this.selectPage();
+      return;
+    }
+    if (event.key === " " && (command || event.shiftKey)) {
+      event.preventDefault();
+      if (command) this.selectColumn(this.active().col);
+      else this.selectRow(this.active().row);
+      return;
+    }
+    if (command && (key === "d" || key === "r")) {
+      event.preventDefault();
+      this.fill(key === "d" ? "down" : "right");
       return;
     }
     const arrows: Record<string, number[]> = {
@@ -493,6 +545,84 @@ export class MasterSheetComponent implements OnDestroy {
     ) {
       event.preventDefault();
       this.begin(this.active().row, this.active().col, event.key);
+    }
+  }
+  private selectBlock(active: Position, anchor: Position) {
+    if (!this.commit() || !this.rows().length) return;
+    this.toolsOpen.set(false);
+    this.active.set(active);
+    this.anchor.set(anchor);
+    this.focus();
+  }
+  selectPage() {
+    this.selectBlock({row: 0, col: 0}, {row: this.rows().length - 1, col: this.columns().length - 1});
+  }
+  selectRow(row: number) {
+    this.selectBlock({row, col: 0}, {row, col: this.columns().length - 1});
+  }
+  selectColumn(col: number) {
+    this.selectBlock({row: 0, col}, {row: this.rows().length - 1, col});
+  }
+  fill(direction: "down" | "right") {
+    if (this.readOnly() || this.saving() || !this.commit()) return;
+    this.toolsOpen.set(false);
+    const {rows, columns} = this.selectionSize();
+    if (direction === "down" ? rows < 2 : columns < 2) {
+      this.notice.set(direction === "down" ? "Selecciona al menos dos filas para rellenar hacia abajo." : "Selecciona al menos dos columnas para rellenar hacia la derecha.");
+      this.focus();
+      return;
+    }
+    const minRow = Math.min(this.anchor().row, this.active().row);
+    const minCol = Math.min(this.anchor().col, this.active().col);
+    const canFill = (col: number) => this.columns()[col].kind !== "sequence" && this.columns()[col].key !== "reference_raw";
+    const cells = this.range().flatMap(cell => {
+      if (!canFill(cell.col)) return [];
+      const source = direction === "down" ? {row: minRow, col: cell.col} : {row: cell.row, col: minCol};
+      if (!canFill(source.col) || (source.row === cell.row && source.col === cell.col)) return [];
+      return [{...cell, value: this.value(this.rows()[source.row], this.columns()[source.col])}];
+    });
+    if (cells.length && this.stage(cells)) {
+      this.notice.set("Relleno aplicado al rango. Guarda los cambios para confirmarlo.");
+    } else if (!cells.length) {
+      this.notice.set("Para rellenar, selecciona columnas distintas de Referencia y SEC.");
+    }
+    this.focus();
+  }
+  openFind() {
+    if (!this.commit()) return;
+    this.toolsOpen.set(false);
+    this.findOpen.set(true);
+    this.changeDetector.detectChanges();
+    const input = this.element.nativeElement.querySelector<HTMLInputElement>(".sheet-find input");
+    input?.focus({preventScroll: true});
+    input?.select();
+  }
+  closeFind() {
+    this.findOpen.set(false);
+    this.foundIndex.set(-1);
+    this.focus();
+  }
+  updateFind(text: string) {
+    this.findText.set(text);
+    this.foundIndex.set(-1);
+    if (this.found().length) this.findNext(1);
+  }
+  findNext(direction: number, preserveFocus = true) {
+    const matches = this.found();
+    if (!matches.length) return;
+    const prior = this.foundIndex();
+    const index = prior < 0 ? (direction < 0 ? matches.length - 1 : 0) : (prior + direction + matches.length) % matches.length;
+    this.foundIndex.set(index);
+    this.active.set(matches[index]);
+    this.anchor.set(matches[index]);
+    this.focus(false, preserveFocus);
+  }
+  findKey(event: KeyboardEvent) {
+    if (event.key === "Escape" || event.key === "Enter" || event.key === "F3") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") this.closeFind();
+      else this.findNext(event.shiftKey ? -1 : 1);
     }
   }
   private range(): Position[] {
@@ -596,8 +726,23 @@ export class MasterSheetComponent implements OnDestroy {
     if (this.saving()) return;
     this.editing.set(null);
     const previous = this.history.pop();
-    if (previous) this.drafts.set(previous);
+    if (previous) {
+      this.forward.push(this.drafts());
+      this.drafts.set(previous);
+    }
     this.error.set("");
+    this.notice.set("");
+  }
+  redo(): void {
+    if (this.saving()) return;
+    this.editing.set(null);
+    const next = this.forward.pop();
+    if (next) {
+      this.history.push(this.drafts());
+      this.drafts.set(next);
+    }
+    this.error.set("");
+    this.notice.set("");
   }
   discard(): void {
     if (
@@ -610,6 +755,7 @@ export class MasterSheetComponent implements OnDestroy {
   private clear(): void {
     this.drafts.set({});
     this.history = [];
+    this.forward = [];
     this.editing.set(null);
     this.error.set("");
     this.notice.set("");
@@ -643,6 +789,7 @@ export class MasterSheetComponent implements OnDestroy {
     this.error.set("");
     this.notice.set("");
     this.history = [];
+    this.forward = [];
     let saved = 0;
     for (const [id, patch] of Object.entries(this.drafts())) {
       if (this.blocked.has(id)) continue;
@@ -717,6 +864,7 @@ export class MasterSheetComponent implements OnDestroy {
       });
       this.blocked.delete(row.id);
       this.history = [];
+      this.forward = [];
       this.error.set("");
     } catch (error) {
       this.error.set(

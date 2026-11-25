@@ -1,0 +1,48 @@
+.master-excel {
+  width: min(1100px, calc(100vw - 48px));
+  max-height: calc(100vh - 44px);
+  padding: 0; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 15px; box-shadow: 0 18px 60px #172e4d36;
+}
+.master-excel[open] { display: flex; flex-direction: column; }
+.master-excel::backdrop { background: #12253b80; }
+.excel-head, .excel-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex: 0 0 auto; }
+.excel-head { padding: 18px 22px; background: #eef4fa; border-bottom: 1px solid var(--border); }
+.excel-head h2 { margin: 0; font-size: 25px; line-height: 1.12; }
+.excel-head p { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.excel-body { min-height: 0; overflow: auto; padding: 16px 22px; }
+.excel-source { display: flex; align-items: end; flex-wrap: wrap; gap: 9px 14px; }
+.excel-source label { min-width: 150px; gap: 4px; font-weight: 620; }
+.excel-source input, .excel-source select { min-height: 36px; max-width: 100%; padding: 5px 9px; }
+.excel-file-action { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 5px 9px; border: 1px solid var(--border-strong); background: #e8f1ff; color: #194f94; border-radius: 7px; cursor: pointer; }
+.excel-file-action app-icon { width: 14px; height: 14px; }
+.excel-file:focus-within .excel-file-action { outline: 2px solid var(--accent); outline-offset: 2px; }
+.excel-file:has(input:disabled) .excel-file-action { opacity: .6; cursor: default; }
+.excel-source-caption, .excel-feedback { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+.excel-feedback { display: flex; align-items: center; gap: 7px; padding: 14px 0; }
+.excel-empty { margin-top: 14px; border: 1px dashed #b3c8dc; border-radius: 10px; background: #f2f7fb; padding: 24px 16px; text-align: center; }
+.excel-empty app-icon { color: var(--teal); width: 26px; height: 26px; }
+.excel-empty h3, .excel-review-header h3 { margin: 0; font-size: 17px; }
+.excel-empty p, .excel-review-header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.excel-review-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin: 14px 0 7px; }
+.excel-review-tabs { display: inline-flex; flex-wrap: wrap; gap: 3px; background: #eaf1f8; border-radius: 8px; padding: 3px; }
+.excel-review-tabs button { color: #304d65; background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 4px 8px; cursor: pointer; font: inherit; font-size: 12px; }
+.excel-review-tabs button[aria-pressed=true] { color: #134899; background: white; border-color: var(--border-strong); }
+.excel-inspection { display: flex; align-items: start; justify-content: space-between; gap: 12px; margin: 6px 0 9px; }
+.excel-mapping { font-size: 12px; color: var(--muted); margin: 3px 0; }
+.excel-mapping summary { color: var(--accent); cursor: pointer; width: fit-content; }
+.excel-mapping ul { columns: 2; padding-inline-start: 20px; }
+.excel-table-wrap { overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+.excel-table-wrap table { width: 100%; font-size: 12px; border-collapse: collapse; text-align: left; }
+.excel-table-wrap :is(td, th) { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+.excel-table-wrap thead { background: #e9f1fa; color: #304e68; }
+.excel-table-wrap td small { display: block; margin-top: 4px; color: var(--muted); }
+.excel-state { display: inline-block; padding: 2px 6px; border-radius: 5px; font-weight: 650; }
+.excel-state[data-state="READY"] { color: #14643e; background: #e8f5ed; }
+.excel-state[data-state="DUPLICATE"] { color: #3a5267; background: #e7eff6; }
+.excel-state[data-state="REVIEW"] { color: #875009; background: #fff3d6; }
+.excel-pages { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--muted); font-size: 12px; }
+.excel-pages .button { min-height: 28px; padding: 3px 8px; }
+.excel-footer { background: #f3f6fa; border-top: 1px solid var(--border); padding: 12px 22px; }
+.excel-footer > span { color: var(--muted); font-size: 12px; }
+.excel-footer .button { flex-shrink: 0; }

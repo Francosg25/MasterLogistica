@@ -1,6 +1,6 @@
 from dataclasses import asdict
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -378,6 +378,9 @@ def filtered_shipments(
                 Shipment.shipping_line_name.icontains(value, autoescape=True),
                 Shipment.master_data.cast(Text).icontains(value, autoescape=True),
                 Shipment.sender.icontains(value, autoescape=True),
+                Shipment.origin.icontains(value, autoescape=True),
+                Shipment.destination.icontains(value, autoescape=True),
+                Shipment.comments.icontains(value, autoescape=True),
                 Shipment.consignee.icontains(value, autoescape=True),
                 Shipment.id.in_(identifiers),
             )
@@ -453,11 +456,53 @@ def master_statement(
     )
 
 
+SORT_FIELDS = {
+    field["key"]: field["kind"] for layout in LAYOUTS.values() for field in layout["fields"]
+}
+
+
+def master_order(column, direction):
+    if column not in SORT_FIELDS:
+        raise HTTPException(422, "Selecciona una columna del master para ordenar")
+    if column == "master.sec":
+        value = Shipment.reference_sequence
+    elif column.startswith("master."):
+        value = func.lower(func.nullif(Shipment.master_data[column[7:]].as_string(), ""))
+    elif SORT_FIELDS[column] == "supplier":
+        prefix = column.removesuffix("_id")
+        supplier_name = (
+            select(Supplier.legal_name)
+            .where(Supplier.id == getattr(Shipment, column))
+            .scalar_subquery()
+        )
+        value = func.lower(func.coalesce(supplier_name, getattr(Shipment, prefix + "_name")))
+    else:
+        value = getattr(Shipment, column)
+        if SORT_FIELDS[column] != "date":
+            value = func.lower(func.nullif(value, ""))
+    return (value.asc() if direction == "asc" else value.desc()).nulls_last()
+
+
 @router.get("/masters/shipments", response_model=Page[ShipmentRead], tags=["Masters"])
 def master_shipments(
-    session: DB, limit: Limit = 50, offset: Offset = 0, statement=Depends(master_statement)
+    session: DB,
+    limit: Limit = 50,
+    offset: Offset = 0,
+    sort_by: Annotated[str, Query(max_length=64)] = "",
+    sort_direction: Literal["asc", "desc"] = "asc",
+    statement=Depends(master_statement),
 ):
-    return shipments(session, limit, offset, statement)
+    if sort_by:
+        statement = statement.order_by(master_order(sort_by, sort_direction))
+    return page(
+        session,
+        statement.order_by(
+            Shipment.created_at.desc(), Shipment.reference_sequence.asc().nulls_last(), Shipment.id
+        ),
+        ShipmentRead,
+        limit,
+        offset,
+    )
 
 
 @router.get("/masters/summary", tags=["Masters"])

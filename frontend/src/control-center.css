@@ -218,3 +218,32 @@ dialog.editor .editor-footer { background: #f4f7fb; }
   .login-page { padding: 16px; }
   .login-page .login-card { padding: 22px; }
 }
+
+/* Keep Excel actions beside the sheet without permanently taking another row. */
+.sheet-tools { position: relative; }
+.sheet-tools-menu {
+  position: absolute; inset: calc(100% + 5px) 0 auto auto; min-width: 280px; z-index: 30;
+  padding: 5px; border: 1px solid var(--border-strong); border-radius: 8px; background: #fff; box-shadow: var(--shadow-panel);
+}
+.sheet-tools-menu > button {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; background: #fff; border: 0; border-radius: 5px; padding: 6px 8px;
+  color: var(--text); font-size: 12px; font-weight: 600; text-align: left;
+}
+.sheet-tools-menu > button:hover { background: var(--accent-soft); }
+.sheet-tools-menu kbd { white-space: nowrap; }
+.sheet-tools-menu dl { margin: 4px 0 0; padding: 4px 8px 0; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; }
+.sheet-tools-menu dl > div { display: flex; justify-content: space-between; gap: 9px; padding: 2px 0; }
+.sheet-tools-menu dd { margin: 0; text-align: right; }
+.sheet-selection-size { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
+.sheet-find { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 5px 8px; background: #eef4fb; border-bottom: 1px solid var(--border); }
+.sheet-find app-icon { width: 15px; height: 15px; color: var(--teal); }
+.workspace .sheet-find input { width: min(270px, 100%); min-height: 29px; padding: 3px 8px; }
+.sheet-find span { min-width: 86px; color: var(--muted); font-size: 12px; }
+.workspace .sheet-find .button { min-height: 28px; padding: 3px 9px; }
+.sheet-header-select {
+  display: block; width: 100%; border: none; background: none; padding: 2px 0;
+  border-radius: 4px; color: inherit; font: inherit; cursor: pointer;
+}
+.sheet-header-select:hover { background: #dceafd; }
+.master-order-label { color: var(--teal); }

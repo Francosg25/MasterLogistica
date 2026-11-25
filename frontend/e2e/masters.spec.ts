@@ -108,6 +108,7 @@ async function mock(
     accessDenied?: boolean;
     suppliers?: Supplier[];
     profiles?: boolean;
+    masterImport?: boolean;
   } = {},
 ) {
   let rows = options.empty
@@ -220,11 +221,27 @@ async function mock(
       }
       return row ? json(row) : json({ detail: "Not found" }, 404);
     }
+    if (options.masterImport && path === "/masters/import/preview") {
+      return json({
+        sheet: "Master anual", sheets: ["Master anual"], header_row: 4,
+        columns: [{ column: "D", source: "Referencia", target: "Reference" }], ignored_columns: ["A · Nota"],
+        counts: { READY: 1, DUPLICATE: 1, REVIEW: 1 }, review_token: "a".repeat(64),
+        rows: [
+          { row: 5, reference: "RM3-0458SI26-M23-MAT", business_unit: "M23", operation_code: "SI", company: "MXG", status: "READY", issues: [], warnings: [] },
+          { row: 6, reference: "RM3-0459SI26-M23-MAT", business_unit: "M23", status: "DUPLICATE", issues: ["Ya existe; se conserva"], warnings: [] },
+          { row: 7, reference: "SIN EMPRESA", status: "REVIEW", issues: ["Empresa: indica MXG o MXT"], warnings: [] },
+        ],
+      });
+    }
+    if (options.masterImport && path === "/masters/import/confirm") {
+      rows = [{ ...demoShipments[0], id: "imported-1", owner_id: "owner-1", reference_raw: "RM3-0458SI26-M23-MAT" }, ...rows];
+      return json({ imported: 1, skipped: 2, sheet: "Master anual" }, 201);
+    }
     if (path === "/masters/shipments" || path === "/masters/summary") {
       if (options.failure) return json({ detail: "Unavailable" }, 503);
       const filtered = rows.filter((row) =>
         [...url.searchParams].every(([key, value]) => {
-          if (["offset", "limit"].includes(key)) return true;
+          if (["offset", "limit", "sort_by", "sort_direction"].includes(key)) return true;
           if (key === "q")
             return [row.reference_raw, row.sender, row.consignee].some((text) =>
               text?.toLowerCase().includes(value.toLowerCase()),
@@ -1098,4 +1115,89 @@ test("SEC stays automatic while choice cells support dropdown edits and validate
   const dialog = page.getByRole("dialog");
   await expect(dialog.locator('[data-field="master.currency"] select')).toHaveValue("USD");
   await expect(dialog.getByLabel("I/O", { exact: true })).toHaveValue("O");
+});
+
+test("a master can append reviewed Excel rows from an empty sheet", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const requests = await mock(page, { profiles: true, empty: true, masterImport: true, collapsed: true });
+  await expect(page.getByRole("heading", { name: "No hay embarques para mostrar" })).toBeVisible();
+  await page.getByRole("button", { name: "Importar Excel", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Importar registros de Excel" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Archivo del master").setInputFiles({
+    name: "Master anual.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from("Workbook decoding is covered by the API tests."),
+  });
+  await expect(dialog).toContainText("Encabezados en la fila 4");
+  await expect(dialog.getByRole("combobox", { name: "Hoja", exact: true })).toHaveValue("Master anual");
+  await expect(dialog.getByRole("button", { name: "Duplicadas 1" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Por corregir 1" }).click();
+  const table = dialog.getByRole("region", { name: "Vista previa de registros" });
+  await expect(table).toContainText("Empresa: indica MXG o MXT");
+  await expect(table).not.toContainText("RM3-0458");
+  expect(requests.filter(r => r.path === "/masters/import/confirm")).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Agregar 1 registro", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(cell(page, 0, "reference_raw")).toContainText("RM3-0458SI26-M23-MAT");
+  await expect(page.locator(".master-notice")).toContainText("1 registro agregado al master. 2 filas omitidas.");
+  const confirm = requests.find(r => r.path === "/masters/import/confirm")!.body;
+  expect(confirm.owner_id).toBe("owner-1");
+  expect(confirm.sheet).toBe("Master anual");
+  expect(confirm.review_token).toBe("a".repeat(64));
+});
+
+test("Excel shortcuts fill, undo, redo, find and select a row or column", async ({ page }) => {
+  const requests = await mock(page, { count: 3, collapsed: true, profiles: true });
+  const top = cell(page, 0, "origin");
+  const second = cell(page, 1, "origin");
+  const previous = await second.innerText();
+  expect(previous).not.toBe(await top.innerText());
+  await top.click();
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Control+d");
+  await expect(second).toHaveText(await top.innerText());
+  await expect(page.locator(".save-state")).toHaveText("1 celdas sin guardar");
+  await page.keyboard.press("Control+z");
+  await expect(second).toHaveText(previous);
+  await page.keyboard.press("Control+y");
+  await expect(second).toHaveText(await top.innerText());
+
+  await page.keyboard.press("Control+f");
+  const search = page.getByRole("searchbox", { name: "Buscar en esta página del master" });
+  await expect(search).toBeFocused();
+  await search.fill("shanghai");
+  await expect(page.locator(".sheet-find").getByRole("status")).toHaveText("1 de 2");
+  await search.press("Enter");
+  await expect(page.locator(".sheet-find").getByRole("status")).toHaveText("2 de 2");
+  await search.press("Escape");
+  await expect(second).toBeFocused();
+  await page.keyboard.press("Control+Space");
+  await expect(page.locator('td[data-field="origin"][aria-selected="true"]')).toHaveCount(3);
+  await second.click();
+  await page.keyboard.press("Shift+Space");
+  await expect(page.locator('td[data-row="1"][aria-selected="true"]')).toHaveCount(51);
+  await page.keyboard.press("Control+a");
+  await expect(page.locator('td[aria-selected="true"]')).toHaveCount(153);
+  await top.click();
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Control+r");
+  await expect(cell(page, 0, "destination")).toHaveText(await top.innerText());
+  expect(requests.filter(r => r.method === "PATCH")).toHaveLength(0);
+});
+
+test("sorting uses the entire filtered master rather than the visible page", async ({ page }) => {
+  await mock(page, { count: 65, profiles: true });
+  await page.getByText("Más filtros", { exact: true }).click();
+  await page.getByLabel("Ordenar columna del master").selectOption("master.sec");
+  await page.getByLabel("Dirección del orden").selectOption("desc");
+  const order = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname.endsWith("/masters/shipments") && url.searchParams.get("sort_by") === "master.sec";
+  });
+  await page.getByRole("button", { name: "Aplicar", exact: true }).click();
+  const url = new URL((await order).url());
+  expect(url.searchParams.get("sort_direction")).toBe("desc");
+  expect(url.searchParams.get("owner_id")).toBe("owner-1");
+  expect(url.searchParams.get("offset")).toBe("0");
+  await expect(page.locator(".master-order-label")).toContainText("descendente");
 });

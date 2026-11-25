@@ -64,7 +64,7 @@ export class ApiService {
               .join(", ")
           : "Los datos no cumplen las reglas de captura. Revisa los campos y los catálogos.";
       if (
-        path.startsWith("/finance/") &&
+        (path.startsWith("/finance/") || path.startsWith("/masters/import/")) &&
         [409, 422].includes(response.status) &&
         typeof data.detail === "string"
       )

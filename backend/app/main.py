@@ -22,6 +22,7 @@ from app.config import Settings
 from app.db import build_engine, build_session_factory
 from app.finance import router as finance_router
 from app.invoice_import import router as import_router
+from app.master_import import router as master_import_router
 from app.observability import RequestLoggingMiddleware, logger
 from app.reference_families import router as families_router
 
@@ -74,6 +75,7 @@ def create_app(
     app.include_router(families_router)
     app.include_router(finance_router)
     app.include_router(import_router)
+    app.include_router(master_import_router)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,

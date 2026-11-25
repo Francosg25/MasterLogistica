@@ -1,0 +1,100 @@
+<dialog #window class="master-excel" aria-labelledby="excel-master-title" (cancel)="close($event)">
+  <header class="excel-head">
+    <div><span class="section-kicker"><app-icon name="upload" /> Master de {{ target().name }}</span>
+      <h2 id="excel-master-title">Importar registros de Excel</h2>
+      <p>Revisa las filas y agrega las referencias nuevas a este master.</p>
+    </div>
+    <button class="button secondary" type="button" (click)="close()" [disabled]="posting()">Cerrar importación</button>
+  </header>
+  <div class="excel-body">
+    <section class="excel-source" aria-label="Archivo y hoja de origen">
+      <label for="master-excel-file" class="excel-file">Archivo del master
+        <span class="excel-file-action"><app-icon name="upload" />{{ file() ? 'Cambiar archivo' : 'Seleccionar Excel' }}</span>
+        <input id="master-excel-file" class="sr-only" type="file" accept=".xlsx" autofocus (change)="choose($event)" [disabled]="busy() || posting()" />
+      </label>
+      @if (sheets().length) {
+        <label for="master-excel-sheet">Hoja
+          <select id="master-excel-sheet" [ngModel]="sheet()" (ngModelChange)="sheet.set($event); optionsChanged()" [disabled]="busy() || posting()">
+            <option value="">Selecciona una hoja</option>
+            @for (name of sheets(); track name) { <option [value]="name">{{ name }}</option> }
+          </select>
+        </label>
+      }
+      <label for="master-excel-company">Empresa si está vacía
+        <select id="master-excel-company" [value]="fallback()" (change)="fallback.set($any($event.target).value); optionsChanged()" [disabled]="busy() || posting()">
+          <option value="">Solo usar la del Excel</option><option value="MXG">MXG</option><option value="MXT">MXT</option>
+        </select>
+      </label>
+      <button class="button secondary" type="button" (click)="analyze()" [disabled]="!file() || busy() || posting() || (sheets().length > 1 && !sheet())">Revisar Excel</button>
+    </section>
+    <p class="excel-source-caption">{{ file() || 'Formato .xlsx · Hasta 10 MB y 10,000 registros por hoja' }}</p>
+    @if (busy()) { <p class="excel-feedback" role="status"><span class="spinner"></span> Leyendo el Excel…</p> }
+    @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+    @if (review(); as result) {
+      @if (!result.sheet) {
+        <p class="notice">Encontramos varias hojas compatibles. Elige cuál quieres importar y pulsa <strong>Revisar Excel</strong>.</p>
+      } @else {
+        <div class="excel-review-header">
+          <div>
+            <h3>Revisión · {{ result.sheet }}</h3>
+            <p>Encabezados en la fila {{ result.header_row }} · SEC se asigna al guardar</p>
+          </div>
+          <div class="excel-review-tabs" role="group" aria-label="Filtrar filas del Excel">
+            <button type="button" [attr.aria-pressed]="status() === 'ALL'" (click)="selectStatus('ALL')">Todas <b>{{ result.rows.length }}</b></button>
+            @for (group of groups; track group) {
+              <button type="button" [attr.aria-pressed]="status() === group" (click)="selectStatus(group)">{{ labels[group] }} <b>{{ result.counts![group] }}</b></button>
+            }
+          </div>
+        </div>
+        <div class="excel-inspection">
+          <details class="excel-mapping">
+            <summary>{{ result.columns?.length }} columnas reconocidas@if (result.ignored_columns?.length) { · {{ result.ignored_columns!.length }} sin mapear }</summary>
+            <ul>@for (column of result.columns ?? []; track column.column) { <li><strong>{{ column.column }}</strong> {{ column.source }} → {{ column.target }}</li> }</ul>
+            @if (result.ignored_columns?.length) {
+              <p>Columnas omitidas: {{ result.ignored_columns!.join(', ') }}.</p>
+            }
+          </details>
+          @if (filtered().length > pageSize) {
+            <div class="excel-pages"><span>{{ page() * pageSize + 1 }}–{{ page() * pageSize + visible().length }} de {{ filtered().length }}</span>
+              <button class="button secondary" type="button" (click)="step(-1)" [disabled]="page() === 0">Anterior</button>
+              <button class="button secondary" type="button" (click)="step(1)" [disabled]="(page() + 1) * pageSize >= filtered().length">Siguiente</button>
+            </div>
+          }
+        </div>
+        @if (visible().length) {
+          <div class="excel-table-wrap" role="region" aria-label="Vista previa de registros" tabindex="0">
+            <table>
+              <thead><tr><th scope="col">Fila</th><th scope="col">Referencia</th><th scope="col">Empresa / BU</th><th scope="col">Operación</th><th scope="col">Fecha</th><th scope="col">Resultado</th></tr></thead>
+              <tbody>
+                @for (row of visible(); track $index) {
+                  <tr>
+                    <td>{{ row.row }}</td><th scope="row">{{ row.reference || 'Sin referencia' }}</th>
+                    <td>{{ row.company || '—' }} @if (row.business_unit) { · {{ row.business_unit }} }</td>
+                    <td>{{ operations[row.operation_code] || row.operation_code || '—' }}</td>
+                    <td>{{ row.ship_date ? row.ship_date.split('-').reverse().join('/') : '—' }}</td>
+                    <td><span class="excel-state" [attr.data-state]="row.status">{{ row.status === 'READY' ? 'Lista para agregar' : row.status === 'DUPLICATE' ? 'Duplicada' : 'Por corregir' }}</span>
+                      @for (issue of row.issues; track $index) { <small>{{ issue }}</small> }
+                      @for (warning of row.warnings; track $index) { <small>{{ warning }}</small> }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+        } @else { <p class="excel-feedback">No hay filas en esta categoría.</p> }
+      }
+    } @else if (!busy() && !error() && !file()) {
+      <div class="excel-empty">
+        <app-icon name="grid" /><h3>Selecciona el master que ya usas en Excel</h3>
+        <p>Reconocemos los encabezados de la hoja aunque las columnas estén en otro orden. Las fórmulas se leen por su último valor guardado.</p>
+      </div>
+    }
+  </div>
+  <footer class="excel-footer">
+    <span aria-live="polite">{{ posting() ? 'Agregando registros al master…' : 'Las referencias existentes y las filas por corregir se omiten.' }}</span>
+    <button class="button primary" type="button" (click)="confirm()" [disabled]="busy() || posting() || !review()?.counts?.READY">
+      <app-icon name="plus" /> {{ (review()?.counts?.READY ?? 0) === 1 ? 'Agregar 1 registro' : review()?.counts?.READY ? 'Agregar ' + review()?.counts?.READY + ' registros' : 'Agregar al master' }}
+    </button>
+  </footer>
+</dialog>

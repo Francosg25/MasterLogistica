@@ -11,7 +11,8 @@ import {
 import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
 import { IconComponent, IconName } from "./icon.component";
 import { AnalyticsComponent } from "./analytics.component";
-import { ownerLayout } from "./master-layout";
+import { masterValue, ownerLayout } from "./master-layout";
+import { MasterImportComponent, MasterImportTarget } from "./master-import.component";
 import { ApiError, ApiService } from "./api.service";
 import { FinanceWorkspaceComponent } from "./finance-workspace.component";
 import { Section } from "./finance.types";
@@ -49,6 +50,7 @@ import {
     FinanceWorkspaceComponent,
     ReferenceActivityComponent,
     AnalyticsComponent,
+    MasterImportComponent,
   ],
   templateUrl: "./app.component.html",
 })
@@ -60,6 +62,7 @@ export class AppComponent implements OnInit {
   mobileNav = signal(false);
   @ViewChild("navigationToggle") navigationToggle?: ElementRef<HTMLButtonElement>;
   commandOpen = signal(false);
+  masterImport = signal<MasterImportTarget | null>(null);
   @HostListener("window:keydown", ["$event"])
   keyboard(event: KeyboardEvent) {
     if (event.key === "Escape" && this.mobileNav()) {
@@ -67,7 +70,7 @@ export class AppComponent implements OnInit {
       this.closeNavigation();
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && this.phase() === "workspace" && !this.modal() && !this.activity()) { event.preventDefault(); this.commandOpen.set(!this.commandOpen()); }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && this.phase() === "workspace" && !this.modal() && !this.activity() && !this.masterImport()) { event.preventDefault(); this.commandOpen.set(!this.commandOpen()); }
   }
   closeNavigation() {
     this.mobileNav.set(false);
@@ -221,6 +224,7 @@ export class AppComponent implements OnInit {
     this.filters.reset();
     this.applied = {};
     this.activeStatus.set("");
+    this.ordering.set({ key: "", direction: "asc" });
     return true;
   }
   async chooseMaster(): Promise<void> {
@@ -268,8 +272,12 @@ export class AppComponent implements OnInit {
     operation_code: [""],
     ship_date_from: [""],
     ship_date_to: [""],
+    sort_by: [""],
+    sort_direction: ["asc"],
   });
   private applied: Record<string, string> = {};
+  readonly ordering = signal({ key: "", direction: "asc" });
+  readonly sortLabel = computed(() => this.masterLayout()?.fields.find(field => field.key === this.ordering().key)?.label ?? "Columna seleccionada");
   private abort?: AbortController;
   private detailRequest = 0;
   private listRequest = 0;
@@ -393,7 +401,7 @@ export class AppComponent implements OnInit {
   }
   async apply(): Promise<void> {
     if (!this.masterReady()) return;
-    const values = this.filters.getRawValue();
+    const { sort_by, sort_direction, ...values } = this.filters.getRawValue();
     if (
       values.ship_date_from &&
       values.ship_date_to &&
@@ -404,6 +412,7 @@ export class AppComponent implements OnInit {
     }
     if (this.sheet && !this.sheet.canLeave()) return;
     this.activeStatus.set(values.status);
+    this.ordering.set({ key: sort_by, direction: sort_direction });
     this.applied = Object.fromEntries(
       Object.entries(values)
         .map(([key, value]) => [key, value.trim()])
@@ -448,6 +457,13 @@ export class AppComponent implements OnInit {
             return row[key as keyof Shipment] === value;
           }),
         );
+        const order = this.ordering();
+        if (order.key) rows.sort((a, b) => {
+          const left = masterValue(a, order.key), right = masterValue(b, order.key);
+          if (!left || !right) return Number(!left) - Number(!right);
+          const comparison = order.key === "master.sec" ? Number(left) - Number(right) : left.localeCompare(right, "es-MX", { sensitivity: "base" });
+          return order.direction === "desc" ? -comparison : comparison;
+        });
         this.total.set(rows.length);
         this.rows.set(rows.slice(this.offset(), this.offset() + this.limit));
         const by_status: Record<string, number> = {};
@@ -457,9 +473,15 @@ export class AppComponent implements OnInit {
         this.summary.set({ total: rows.length, by_status });
       } else {
         const query = new URLSearchParams(this.applied);
+        const order = this.ordering();
+        const listQuery = new URLSearchParams(query);
+        if (order.key) {
+          listQuery.set("sort_by", order.key);
+          listQuery.set("sort_direction", order.direction);
+        }
         const [page, summary] = await Promise.all([
           this.api.request<Page<Shipment>>(
-            `/masters/shipments?${query}&limit=${this.limit}&offset=${this.offset()}`,
+            `/masters/shipments?${listQuery}&limit=${this.limit}&offset=${this.offset()}`,
             "GET",
             undefined,
             controller.signal,
@@ -500,6 +522,23 @@ export class AppComponent implements OnInit {
     return this.summary()
       ? String(this.summary()!.by_status[status] ?? 0)
       : "—";
+  }
+  openMasterImport(): void {
+    if (!this.canCreate() || this.loading() || this.sheet?.saving()) return;
+    if (this.sheet?.dirtyCount() || this.sheet?.editing()) {
+      this.notice.set("Guarda o descarta las celdas pendientes antes de importar un Excel.");
+      return;
+    }
+    const id = this.masterOwner();
+    this.masterImport.set({ id, name: this.ownerName(id) });
+  }
+  async masterImported(result: { imported: number; skipped: number }): Promise<void> {
+    this.masterImport.set(null);
+    this.notice.set(
+      `${result.imported} ${result.imported === 1 ? "registro agregado" : "registros agregados"} al master.`
+      + (result.skipped ? ` ${result.skipped} ${result.skipped === 1 ? "fila omitida" : "filas omitidas"}.` : ""),
+    );
+    await this.clear();
   }
   openCreate(): void {
     if (!this.canCreate()) return;

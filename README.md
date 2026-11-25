@@ -358,13 +358,27 @@ El esquema local 6 y `0010_automatic_sec` completan SEC vacíos en registros ant
 - Cada fila se guarda con control de versión. Si una fila falla, se conservan sus cambios y los de las filas aún no enviadas. Los conflictos y los guardados sin confirmación requieren **Recargar fila** antes de volver a editar esa fila. El conjunto de filas no es una transacción única.
 - Cada columna se modifica de manera independiente. La BU ofrece los ocho códigos de la nomenclatura; la empresa ofrece MXG/MXT y la referencia admite captura manual. Corregir la referencia conserva el mismo embarque, sus documentos, provisiones, facturas e historial. Las referencias anteriores siguen localizándolo; la clasificación de transporte se actualiza al cambiar la operación. Todas las columnas de datos se desplazan juntas: Referencia/D no queda congelada. Las flechas avanzan una sola celda y mantienen visibles la selección y su encabezado, conservando las letras de origen de cada master.
 - **Nuevo embarque** genera la referencia mediante el servidor. Abrir una referencia permite consultar o editar su detalle, incidencias y documentos.
-- **Exportar página CSV** descarga las filas de la página visible, incluidos los cambios pendientes; no exporta el master completo ni un archivo XLSX. Se neutralizan valores que Excel podría interpretar como fórmulas. No se implementa cálculo de fórmulas ni importación de libros como masters; la carga del consolidado de facturación se realiza en su sección dedicada.
+- **Exportar página CSV** descarga las filas de la página visible, incluidos los cambios pendientes; no exporta el master completo ni un archivo XLSX. Se neutralizan valores que Excel podría interpretar como fórmulas. La carga del consolidado de facturación se realiza en su sección dedicada.
+
+- **Ctrl+F** abre la búsqueda de celdas de la página actual, incluidos los cambios pendientes. Enter o F3 avanza, Mayús+Enter o Mayús+F3 retrocede y Escape devuelve el foco a la hoja. Para buscar en todo el master, usa el filtro de arriba.
+- Haz clic en el número de fila o en la letra de columna para seleccionar todo el rango visible. Desde una celda, **Mayús+Espacio** selecciona su fila, **Ctrl+Espacio** su columna y **Ctrl+A** toda la página.
+- **Ctrl+D** rellena con la primera fila del rango; **Ctrl+R**, con su primera columna. El relleno valida el bloque completo y omite Referencia y SEC; **Ctrl+Z** deshace y **Ctrl+Y** (o Ctrl+Mayús+Z) rehace antes de guardar. **Herramientas** muestra las acciones y sus atajos.
+- En **Más filtros → Ordenar por**, elige una columna y la dirección. El orden se aplica al master filtrado completo antes de paginar. SEC y fechas se ordenan por su valor; los campos de captura libre, como texto.
 
 Los registros modificados permanecen visibles hasta actualizar o volver a aplicar los filtros.
 
 ![Master por responsable con datos de prueba locales](frontend/docs/masters-preview.png)
 
 Los tipos de operación y estados se guardan aunque no pertenezcan a una lista; también se conservan los nombres de transportista y naviera escritos a mano. Elegir después un proveedor conocido restablece su vínculo de catálogo.
+
+## Agregar registros desde un master en Excel
+
+1. En **Referencias**, selecciona el master de destino y pulsa **Importar Excel**. La opción está disponible para los perfiles que pueden crear embarques en ese master.
+2. Carga un libro **.xlsx** de hasta **10 MB y 10,000 registros por hoja**. Si hay varias hojas compatibles, selecciona una y pulsa **Revisar Excel**. Se detectan los encabezados (Referencia y otras columnas del master) en las primeras 40 filas presentes. Reconoce los nombres habituales en español e inglés, aunque cambie el orden. Para encabezados repetidos como BL, conserva las posiciones T y AE del formato original o usa nombres distintos, como **BL de transporte** y **BL marítimo**.
+3. Comprueba las columnas reconocidas y los avisos por fila. Usa las categorías **Nuevas**, **Duplicadas** y **Por corregir**. Si el archivo no trae empresa, puedes asignar MXG o MXT solo a las celdas vacías. BU, operación y año se pueden obtener de referencias que siguen la nomenclatura; si faltan en una referencia histórica, complétalos en el Excel. Los identificadores con ceros a la izquierda deben venir como texto.
+4. Pulsa **Agregar registros**. El lote guarda solo las filas listas en una transacción. Una referencia o un alias ya registrado no se sobrescribe; las referencias repetidas en el libro quedan fuera para revisión. El sistema asigna SEC y guarda el origen en el historial. Un movimiento numerado conserva su vínculo si su referencia principal está en el mismo lote o ya existe en ese master.
+
+Se importan datos del master, no facturas ni provisiones. Las fórmulas se leen por el valor que Excel guardó en la celda; no se recalculan. Corrige las filas pendientes en el libro y vuelve a cargarlo: las que ya ingresaron se reconocen como duplicadas.
 
 ## Provisiones, facturas e historial
 
