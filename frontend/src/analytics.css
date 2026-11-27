@@ -13,7 +13,7 @@
 }
 .analytics-months { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .workspace .analytics-filters label, .workspace .breakdown-tools label { color: #3d536a; font-size: 12px; font-weight: 650; gap: 4px; min-width: 0; }
-.workspace .analytics-filters :is(input,select), .workspace .breakdown-tools select {
+.workspace .analytics-filters :is(input,select), .workspace .breakdown-tools :is(input,select) {
   width: 100%; min-width: 0; min-height: 36px; padding: 6px 8px;
   border-radius: 7px; background: #f8fafc; color: var(--text); font-size: 12px;
 }
@@ -47,6 +47,7 @@
 .metric-billing > strong { color: #f9fcff; }
 .metric-billing > div, .metric-billing > small { color: #d2e4f7; }
 .metric-billing > div > app-icon { color: #c3e5fb; background: #284866; }
+.metric-billing .text-action { color: inherit; }
 
 .analytics-story { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); gap: 13px; margin-block: 13px; }
 .analytics-panel { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-panel); }
@@ -135,7 +136,7 @@
   padding: 0 16px 10px;
 }
 .workspace .breakdown-tools label { flex-direction: row; align-items: center; gap: 7px; }
-.workspace .breakdown-tools select { min-height: 31px; width: auto; }
+.workspace .breakdown-tools :is(input,select) { min-height: 31px; width: auto; }
 .analytics-table-scroll { overflow: auto; min-width: 0; }
 .analytics-table {
   width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; text-align: left;

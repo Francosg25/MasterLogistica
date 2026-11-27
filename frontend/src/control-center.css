@@ -124,6 +124,12 @@
 }
 .workspace .finance-filters input, .workspace .finance-filters select { border-radius: 8px; }
 .workspace .finance-filters label { font-weight: 550; }
+.finance-selection {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
+  margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: #fff; box-shadow: var(--shadow-panel); overflow-wrap: anywhere;
+}
+.finance-selection .hint { margin: 2px 0 0; }
 @media (min-width: 1100px) {
   .workspace .finance-filters.money-filters {
     grid-template-columns: 140px minmax(150px, 1.45fr) repeat(2, minmax(130px, 1fr)) 94px minmax(116px, .7fr) auto;

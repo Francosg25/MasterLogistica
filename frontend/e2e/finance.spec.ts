@@ -404,6 +404,13 @@ test("production demo finance never calls operational endpoints", async ({
   await expect(page.locator(".history-table")).toContainText(
     "Finanzas · Demostración",
   );
+  await section(page, "Métricas");
+  await page.getByRole("button", { name: "Ver facturas de la selección", exact: true }).click();
+  const invoices = page.locator(".finance-table tbody tr");
+  await expect(invoices).toHaveCount(2);
+  await expect(invoices.first()).toContainText("DEMO-001");
+  await page.getByRole("button", { name: "Ordenar por Importe de la selección", exact: true }).click();
+  await expect(invoices.first()).toContainText("DEMO-002");
   expect(paths).toEqual(["/api/v1/auth/config"]);
 });
 

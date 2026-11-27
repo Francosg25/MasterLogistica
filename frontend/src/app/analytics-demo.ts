@@ -1,13 +1,55 @@
-import type { AnalyticsOverview, AnalyticsQuery, Breakdown, MetricRow } from "./analytics.types";
+import type { AnalyticsOverview, AnalyticsQuery, Breakdown, InvoiceSelection, MetricRow } from "./analytics.types";
 import { UNASSIGNED } from "./analytics.types";
 import { masterDemoShipments } from "./demo";
 import { demoInvoices, demoReport } from "./finance-demo";
+import { conceptLabel, InvoiceRow } from "./finance.types";
+
+function referenceData(reference: string | null) {
+  const shipment = masterDemoShipments.find(row => row.reference_raw === reference);
+  const provision = demoReport.balances.find(row => row.reference === reference);
+  // The report fixture encodes its BU in the reference when there is no master row.
+  return {
+    bu: shipment?.business_unit ?? reference?.split("-")[2] ?? UNASSIGNED,
+    operation: shipment?.operation_code ?? provision?.operation_code ?? UNASSIGNED,
+    status: shipment?.status ?? UNASSIGNED,
+    company: shipment?.company_code ?? "MXG",
+  };
+}
+
+function demoInvoiceLines(invoice: InvoiceRow, query: AnalyticsQuery) {
+  const month = invoice.accounting_period.slice(0, 7);
+  if (month < query.from_month || month > query.to_month || invoice.currency !== query.currency
+      || (query.company && invoice.company_code !== query.company)) return [];
+  return invoice.lines.map(line => {
+    const { bu, operation, status } = referenceData(line.reference);
+    const keys: Record<Breakdown, string> = {
+      business_unit: bu, operation, status, reference: line.reference || UNASSIGNED,
+      concept: line.charge_code ? conceptLabel(line.charge_code) : UNASSIGNED,
+      supplier: invoice.supplier_name || UNASSIGNED,
+    };
+    return { line, keys };
+  }).filter(({ keys }) => (!query.business_unit || keys.business_unit === query.business_unit)
+    && (!query.operation_code || keys.operation === query.operation_code));
+}
+
+export function demoAnalyticsInvoices({ query, category }: InvoiceSelection): InvoiceRow[] {
+  return demoInvoices.flatMap(invoice => {
+    const matches = demoInvoiceLines(invoice, query).filter(({ keys }) => !category || keys[category.dimension] === category.key);
+    if (!matches.length) return [];
+    const net = matches.reduce((sum, { line }) => sum + Number(line.net_amount), 0);
+    const applied = matches.reduce((sum, { line }) => sum + Number(line.applied_amount), 0);
+    return [{ ...invoice, selection: {
+      net_amount: String(net), applied_amount: String(applied), pending_amount: String(Math.max(0, net - applied)),
+      line_ids: matches.map(({ line }) => line.id),
+    } }];
+  });
+}
 
 export function demoAnalytics(query: AnalyticsQuery): AnalyticsOverview {
   const from = query.from_month || "2026-05";
   const to = query.to_month || "2026-10";
   const groups: Record<Breakdown, Map<string, MetricRow>> = {
-    business_unit: new Map(), operation: new Map(), concept: new Map(), supplier: new Map(), status: new Map(),
+    business_unit: new Map(), operation: new Map(), reference: new Map(), concept: new Map(), supplier: new Map(), status: new Map(),
   };
   const empty = (key = ""): MetricRow => ({key, operations: 0, billing: {billed: "0", applied: "0", invoices: 0}});
   const summary = empty();
@@ -32,25 +74,12 @@ export function demoAnalytics(query: AnalyticsQuery): AnalyticsOverview {
     if (!month || shipment.status === "CANCELLED" || !matches(bu, operation, shipment.company_code)) continue;
     for (const row of [summary, month, group("business_unit", bu), group("operation", operation), group("status", shipment.status)]) row.operations++;
   }
-  const referenceData = (reference: string | null) => {
-    const shipment = masterDemoShipments.find(row => row.reference_raw === reference);
-    const provision = demoReport.balances.find(row => row.reference === reference);
-    // The report fixture encodes its BU in the reference when there is no master row.
-    return {
-      bu: shipment?.business_unit ?? reference?.split("-")[2] ?? UNASSIGNED,
-      operation: shipment?.operation_code ?? provision?.operation_code ?? UNASSIGNED,
-      company: shipment?.company_code ?? "MXG",
-    };
-  };
   for (const invoice of demoInvoices) {
-    const month = trend.get(invoice.accounting_period?.slice(0, 7) ?? "");
-    if (!month || invoice.currency !== query.currency) continue;
+    const month = trend.get(invoice.accounting_period.slice(0, 7));
+    if (!month) continue;
     const affected = new Set<MetricRow>();
-    for (const line of invoice.lines) {
-      const {bu, operation, company} = referenceData(line.reference);
-      if (!matches(bu, operation, company)) continue;
-      for (const row of [summary, month, group("business_unit", bu), group("operation", operation),
-                        group("concept", line.charge_code ?? UNASSIGNED), group("supplier", invoice.supplier_name)]) {
+    for (const { line, keys } of demoInvoiceLines(invoice, { ...query, from_month: from, to_month: to })) {
+      for (const row of [summary, month, ...Object.entries(keys).map(([kind, key]) => group(kind as Breakdown, key))]) {
         const bill = row.billing!;
         bill.billed = String(Number(bill.billed) + Number(line.net_amount));
         bill.applied = String(Number(bill.applied) + Number(line.applied_amount));
@@ -75,6 +104,7 @@ export function demoAnalytics(query: AnalyticsQuery): AnalyticsOverview {
     operations_scope: "all", provisions_scope: "all", summary, trend: [...trend.values()],
     provisions: {balance: String(balance), live, partial, settled},
     breakdowns: {business_unit: [...groups.business_unit.values()], operation: [...groups.operation.values()],
-      concept: [...groups.concept.values()], supplier: [...groups.supplier.values()], status: [...groups.status.values()]},
+      reference: [...groups.reference.values()], concept: [...groups.concept.values()],
+      supplier: [...groups.supplier.values()], status: [...groups.status.values()]},
   };
 }

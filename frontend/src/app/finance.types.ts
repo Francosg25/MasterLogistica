@@ -41,7 +41,13 @@ export interface CurrencyTotal {
   adjustment_amount: string;
   closing_amount: string;
 }
-export interface InvoiceRow {
+interface InvoiceAmounts {
+  net_amount: string;
+  applied_amount: string;
+  pending_amount: string;
+}
+export interface InvoiceRow extends InvoiceAmounts {
+  selection?: InvoiceAmounts & { line_ids: string[] };
   fx?: SettlementFx | null;
   fx_required?: boolean;
   amount_basis?: string;
@@ -55,15 +61,12 @@ export interface InvoiceRow {
   issue_date: string;
   accounting_period: string;
   status: string;
-  net_amount: string;
   tax_amount: string;
   gross_amount: string;
-  applied_amount: string;
-  pending_amount: string;
   lines: {
     shipment_id?: string;
     id: string;
-    reference: string;
+    reference: string | null;
     charge_code: string;
     net_amount: string;
     tax_amount: string;

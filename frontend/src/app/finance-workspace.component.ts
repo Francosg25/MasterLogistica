@@ -15,6 +15,7 @@ import {
   ViewChild,
 } from "@angular/core";
 import { FormBuilder, ReactiveFormsModule, Validators } from "@angular/forms";
+import { InvoiceSelection, UNASSIGNED, analyticsParams } from "./analytics.types";
 import { ApiError, ApiService } from "./api.service";
 import { InvoiceImportComponent } from "./invoice-import.component";
 import { ReferenceActivityComponent } from "./reference-activity.component";
@@ -67,6 +68,8 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   @Input() captureTarget: {kind:"provision"|"invoice";reference:string;company:string}|null = null;
   @Input() startView: "list" | "import" | "report" = "list";
   @Input() startMonth = "";
+  @Input() invoiceSelection: InvoiceSelection | null = null;
+  @Output() invoiceSelectionCleared = new EventEmitter<void>();
   @Output() suppliersChanged = new EventEmitter<Supplier[]>();
   private api = inject(ApiService);
   private host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -101,7 +104,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   eventCodes = Object.keys(EVENTS);
   // API enforces these same roles; demo never sends operational requests.
   get canWrite() {
-    return !this.demo && ["FINANCE", "SUPER_ADMIN"].includes(this.user.role);
+    return !this.demo && !this.invoiceSelection && ["FINANCE", "SUPER_ADMIN"].includes(this.user.role);
   }
   get canReadInvoices() {
     return (
@@ -115,6 +118,18 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       : this.section === "invoices"
         ? "Facturas"
         : "Historial de cambios";
+  }
+  get invoiceContext() {
+    if (!this.invoiceSelection) return "";
+    const { query, category } = this.invoiceSelection;
+    const { from_month: from, to_month: to, currency, company, business_unit: bu, operation_code: operation } = query;
+    return [
+      from === to ? from : `${from} a ${to}`,
+      currency,
+      company,
+      category?.dimension !== "business_unit" && bu && (bu === UNASSIGNED ? "Sin BU" : `BU ${bu}`),
+      category?.dimension !== "operation" && operation && (operation === UNASSIGNED ? "Sin clasificar" : this.operations[operation] ?? operation),
+    ].filter(Boolean).join(" · ");
   }
   get month() {
     return this.filters.controls.month.value + "-01";
@@ -192,7 +207,14 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   }
   ngOnChanges(changes: SimpleChanges) {
     if (Object.keys(changes).every(key => key === "suppliers")) return;
-    if (changes["section"]) this.ordering.set({ key: "", direction: "desc" });
+    if (changes["section"] || changes["invoiceSelection"]) {
+      this.ordering.set({ key: this.invoiceSelection ? "net_amount" : "", direction: "desc" });
+    }
+    if (changes["invoiceSelection"] && this.invoiceSelection) {
+      afterNextRender(() => {
+        this.host.nativeElement.querySelector<HTMLElement>(".finance-heading h1")?.focus();
+      }, { injector: this.injector });
+    }
     this.expandedInvoice.set("");
     this.importOpen.set(false);
     this.formOpen.set(false);
@@ -202,8 +224,12 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     this.filters.controls.status.setValue("");
     this.error.set("");
     this.notice.set("");
+    const previousSelection: InvoiceSelection | null = changes["invoiceSelection"]?.previousValue ?? null;
     if (this.demo) this.filters.controls.month.setValue("2026-10");
     else if (this.startView === "report" && this.startMonth) this.filters.controls.month.setValue(this.startMonth);
+    else if (previousSelection && !this.invoiceSelection && this.section === "invoices" && this.startView === "list") {
+      this.filters.controls.month.setValue(previousSelection.query.to_month);
+    }
     const requestedSection = this.section, requestedView = this.startView;
     void this.apply().then(() => {
       if (this.section !== requestedSection || this.startView !== requestedView) return;
@@ -215,7 +241,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
         else {this.lines.at(0).controls.reference.setValue(this.captureTarget.reference);this.invoiceForm.controls.company_code.setValue(this.captureTarget.company || this.catalogs.company_codes[0] || "");}
       }
     });
-    if (!this.demo) void this.loadOwners();
+    if (!this.demo && !this.invoiceSelection) void this.loadOwners();
   }
   ngOnDestroy() {
     this.controller?.abort();
@@ -336,11 +362,20 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   }
   private listQuery() {
     const order = this.ordering();
-    return this.query({
+    const pageParams = {
       limit: String(this.limit),
       offset: String(this.offset()),
       ...(order.key ? { sort_by: order.key, sort_direction: order.direction } : {}),
-    });
+    };
+    if (!this.invoiceSelection) return this.query(pageParams);
+    const { query, category } = this.invoiceSelection;
+    const params = analyticsParams(query);
+    for (const [key, value] of Object.entries(pageParams)) params.set(key, value);
+    if (category) {
+      params.set("category", category.dimension);
+      params.set("category_key", category.key);
+    }
+    return params.toString();
   }
   async load() {
     this.controller?.abort();
@@ -369,7 +404,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       let result = await this.api.request<
         Page<Balance & InvoiceRow & HistoryRow> & { totals?: CurrencyTotal[] }
       >(
-        `/finance/${route}?${this.listQuery()}`,
+        `${this.invoiceSelection ? "/analytics" : "/finance"}/${route}?${this.listQuery()}`,
         "GET",
         undefined,
         controller.signal,
@@ -643,9 +678,13 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   private orderDemoRows<T extends Balance | InvoiceRow>(rows: T[]): T[] {
     const { key, direction } = this.ordering();
     if (!key) return rows;
-    const value = (row: T) => key === "provision_date" && "month_accrued" in row
-      ? row.provision_date || row.month_accrued
-      : String(row[key as keyof T] ?? "");
+    const value = (row: T) => {
+      if (key === "provision_date" && "month_accrued" in row) return row.provision_date || row.month_accrued;
+      if ("selection" in row && row.selection && key in row.selection) {
+        return String(row.selection[key as keyof typeof row.selection]);
+      }
+      return String(row[key as keyof T] ?? "");
+    };
     return rows.sort((a, b) => {
       const comparison = key.endsWith("_amount")
         ? Number(value(a)) - Number(value(b))
@@ -692,13 +731,17 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       );
       this.total.set(rows.length);
     } else if (this.section === "invoices") {
-      const rows = demoInvoices.filter(
-        (r) =>
-          (r.invoice_number.toLowerCase().includes(q) ||
-            r.lines.some((l) => l.reference.toLowerCase().includes(q))) &&
-          (!status || r.status === status) &&
-          (!currency || r.currency === currency),
-      );
+      const selection = this.invoiceSelection;
+      const rows = selection
+        ? (await import("./analytics-demo")).demoAnalyticsInvoices(selection)
+        : demoInvoices.filter(
+          (r) =>
+            (r.invoice_number.toLowerCase().includes(q) ||
+              r.lines.some((l) => l.reference?.toLowerCase().includes(q))) &&
+            (!status || r.status === status) &&
+            (!currency || r.currency === currency),
+        );
+      if (generation !== this.requestNumber) return;
       this.invoices.set(this.orderDemoRows(rows).slice(this.offset(), this.offset() + this.limit));
       this.total.set(rows.length);
     } else {

@@ -203,7 +203,7 @@ test("metrics exposes spend shares, filters the dashboard, and exports the selec
   await expect(insights.getByRole("button", { name: /BU con mayor gasto.*M23/ })).toContainText("75 % de lo facturado");
   await insights.getByRole("button", { name: /Operación más frecuente/ }).click();
   await expect(page.getByRole("button", { name: "Por operación", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByLabel("Ordenar por")).toHaveValue("operations");
+  await expect(page.getByRole("combobox", { name: "Ordenar por", exact: true })).toHaveValue("operations");
   await expect(page.getByRole("region", { name: "Tabla de desglose" }).getByRole("row").nth(1)).toContainText("Terrestre");
 
   await page.getByRole("button", { name: "Por proveedor", exact: true }).click();

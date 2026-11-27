@@ -4,7 +4,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy.orm import Session
 
-from app.models import Shipment
+from app.models import InvoiceLine, Shipment
 from tests.test_finance import api, invoice, provision
 from tests.test_integration import create_shipment
 from tests.test_integration import database as database
@@ -30,6 +30,16 @@ def overview(env, role="manager", start="2026-10-01", end="2026-10-01", expected
 
 def by(data, dimension):
     return {row["key"]: row for row in data["breakdowns"][dimension]}
+
+
+def invoice_details(env, role="finance", expected=200, **filters):
+    response = env["client"].get(
+        "/api/v1/analytics/invoices",
+        headers=env["headers"](role),
+        params={"from_month": "2026-10-01", "to_month": "2026-10-01", **filters},
+    )
+    assert response.status_code == expected, response.text
+    return response.json()
 
 
 def split_invoice_case(env):
@@ -91,6 +101,35 @@ def split_invoice_case(env):
     assert units["M01"]["billing"]["invoices"] == units["M23"]["billing"]["invoices"] == 1
     assert set(by(data, "operation")) == {"SI", "AI", "LI"}
     assert by(data, "status")["DELIVERED"]["operations"] == 1
+    assert Decimal(by(data, "reference")[air["reference_raw"]]["billing"]["billed"]) == 100
+
+    for category, key in [
+        ("reference", air["reference_raw"]),
+        ("business_unit", "M23"),
+        ("operation", "SI"),
+        ("concept", "FREIGHT"),
+        ("supplier", registered["supplier_name"]),
+        ("status", air["status"]),
+    ]:
+        detail = invoice_details(env, category=category, category_key=key, company="MXG")
+        assert detail["total"] == 1
+        item = detail["items"][0]
+        assert item["id"] == registered["id"]
+        assert Decimal(item["net_amount"]) == 325
+        billing = by(data, category)[key]["billing"]
+        assert Decimal(item["selection"]["net_amount"]) == Decimal(billing["billed"])
+        assert Decimal(item["selection"]["applied_amount"]) == Decimal(billing["applied"])
+    detail = invoice_details(env, category="reference", category_key=air["reference_raw"])
+    assert set(detail["items"][0]["selection"]["line_ids"]) == {
+        line["id"] for line in registered["lines"] if line["reference"] == air["reference_raw"]
+    }
+    assert (
+        invoice_details(env, business_unit="M23", category="operation", category_key="SI")["total"]
+        == 0
+    )
+    assert invoice_details(env, currency="MXN")["total"] == 0
+    invoice_details(env, role="one", expected=403)
+    invoice_details(env, category="reference", expected=422)
 
     filtered = overview(env, business_unit="M01", company="MXG", operation_code="SEA IMPO")
     assert filtered["summary"]["operations"] == 1
@@ -124,8 +163,10 @@ def split_invoice_case(env):
     october = overview(env)
     assert Decimal(october["summary"]["billing"]["billed"]) == 325
     assert Decimal(october["provisions"]["balance"]) == 50
+    assert Decimal(invoice_details(env)["items"][0]["selection"]["applied_amount"]) == 300
     november = overview(env, end="2026-11-01")
     assert november["summary"]["billing"]["invoices"] == 0
+    assert invoice_details(env, to_month="2026-11-01")["total"] == 0
     assert Decimal(november["provisions"]["balance"]) == 350
     assert november["provisions"]["live"] == 2
 
@@ -157,3 +198,23 @@ def test_analytics_validates_periods_and_returns_zero_for_empty_selection(
     empty = overview(env, company="MXT")
     assert empty["summary"]["operations"] == empty["summary"]["billing"]["invoices"] == 0
     assert Decimal(empty["provisions"]["balance"]) == 0
+
+
+def test_invoice_details_sort_across_pages_and_include_legacy_reference(
+    local_financial_environment,
+):
+    env = local_financial_environment
+    shipment = create_shipment(env, company_code="MXG")
+    legacy = invoice(env, shipment, number="LEGACY-2", company_code="MXG", amount="2.1250")
+    current = invoice(env, shipment, number="CURRENT-10", company_code="MXG", amount="10.0001")
+    with Session(env["admin_engine"]) as session, session.begin():
+        session.get(InvoiceLine, UUID(legacy["lines"][0]["id"])).shipment_id = None
+
+    filters = {"category": "reference", "category_key": shipment["reference_raw"], "limit": 1}
+    descending = invoice_details(env, **filters)
+    assert descending["total"] == 2 and descending["items"][0]["id"] == current["id"]
+    ascending = invoice_details(env, sort_direction="asc", **filters)["items"][0]
+    assert ascending["id"] == legacy["id"]
+    assert ascending["lines"][0]["reference"] == shipment["reference_raw"]
+    assert Decimal(ascending["selection"]["pending_amount"]) == Decimal("2.1250")
+    assert invoice_details(env, offset=1, **filters)["items"][0]["id"] == legacy["id"]

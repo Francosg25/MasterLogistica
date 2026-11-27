@@ -71,18 +71,21 @@
           <button class="button subtle" (click)="resetPractice()" [disabled]="sheet?.saving()">Restablecer práctica</button>
         </div>
       }
+      @if (section() === 'analytics' || (section() === 'invoices' && invoiceSelection())) {
+        <div [hidden]="section() !== 'analytics'">
+          @defer (on immediate) {
+            <logistics-analytics [catalogs]="catalog()!" [demo]="demo()" (reportOpened)="openAnalyticsReport($event)" (invoicesOpened)="openAnalyticsInvoices($event)" />
+          } @loading (after 150ms) {
+            <p class="table-loading" role="status">Abriendo métricas…</p>
+          } @error {
+            <p class="error" role="alert">No se pudo abrir la sección de métricas. Recarga la página para reintentar.</p>
+          }
+        </div>
+      }
       @if (section() === "home") {
         <workspace-home [demo]="demo()" [owners]="logisticsOwners()" [catalogs]="catalog()" [selectedOwner]="masterOwner()" (masterOpened)="openMasterFromHome($event)" (navigate)="changeSection($event)" (referenceOpened)="openReference($event)" />
         @if (auth.local && !demo()) {
           <div class="local-banner home-local">Guardado local · Los cambios se guardan en esta computadora.</div>
-        }
-      } @else if (section() === "analytics") {
-        @defer (on immediate) {
-          <logistics-analytics [catalogs]="catalog()!" [demo]="demo()" (reportOpened)="openAnalyticsReport($event)" />
-        } @loading (after 150ms) {
-          <p class="table-loading" role="status">Abriendo métricas…</p>
-        } @error {
-          <p class="error" role="alert">No se pudo abrir la sección de métricas. Recarga la página para reintentar.</p>
         }
       } @else if (section() === "masters") {
         <div class="workspace-heading master-toolbar">
@@ -334,12 +337,14 @@
             </footer>
           </section>
         }
-      } @else {
+      } @else if (section() !== 'analytics') {
         @defer (on immediate) {
           <finance-workspace #financeWorkspace
             (suppliersChanged)="suppliers.set($event)"
             (navigated)="changeSection($event)"
+            (invoiceSelectionCleared)="invoiceSelection.set(null)"
             [captureTarget]="captureTarget()"
+            [invoiceSelection]="invoiceSelection()"
             [startView]="section() === 'reports' ? 'report' : section() === 'consolidate' ? 'import' : 'list'"
             [startMonth]="reportMonth()"
             [section]="section() === 'history' ? 'history' : section() === 'reports' || section() === 'provisions' ? 'provisions' : 'invoices'"

@@ -2,7 +2,7 @@
   <header class="analytics-heading">
     <div>
       <p class="section-kicker"><app-icon name="analytics" /> Control operativo <span>·</span> México</p>
-      <h1 id="analytics-title">Métricas de logística</h1>
+      <h1 id="analytics-title" tabindex="-1">Métricas de logística</h1>
       <p>Identifica dónde se concentra el gasto y qué operaciones predominan.</p>
     </div>
     <button class="button secondary" [disabled]="loading()" (click)="reportOpened.emit(data()?.to_month ?? '')"><app-icon name="document" /> Ir al reporte mensual</button>
@@ -58,7 +58,13 @@
         <article class="metric-card metric-billing">
           <div><span>Facturación registrada</span><app-icon name="document" /></div>
           <strong>{{ money(billing.billed) }}</strong>
-          <small>{{ count(billing.invoices) }} {{ billing.invoices === 1 ? 'factura' : 'facturas' }} en {{ d.currency }}</small>
+          <small>
+            @if (billing.invoices) {
+              <button class="text-action" type="button" (click)="openInvoices()" aria-label="Ver facturas de la selección">
+                Ver {{ count(billing.invoices) }} {{ billing.invoices === 1 ? 'factura' : 'facturas' }} <app-icon name="arrow" />
+              </button>
+            } @else { 0 facturas en {{ d.currency }} }
+          </small>
         </article>
         <article class="metric-card metric-matched">
           <div><span>Conciliación de facturas</span><app-icon name="check" /></div>
@@ -129,14 +135,17 @@
 
       <section class="analytics-panel breakdown-panel" id="analytics-details" tabindex="-1" aria-labelledby="analytics-breakdown-title">
         <header class="analytics-panel-head">
-          <div><h2 id="analytics-breakdown-title">Desglose del periodo</h2><p>Compara categorías y abre una BU u operación para filtrar toda la vista.</p></div>
+          <div><h2 id="analytics-breakdown-title">Desglose del periodo</h2><p>{{ canReadBilling() ? 'Abre las facturas de cada categoría y pulsa un encabezado para cambiar el orden.' : 'Compara categorías y pulsa Operaciones para cambiar el orden.' }}</p></div>
           <button class="button secondary" type="button" (click)="download()" [disabled]="!ranked().length"><app-icon name="download" /> Descargar CSV</button>
         </header>
         <div class="breakdown-tools">
           <div class="analytics-segments breakdown-tabs" role="group" aria-label="Desglosar por">
             @for (tab of tabs(); track tab.id) { <button type="button" [attr.aria-pressed]="dimension() === tab.id" (click)="selectDimension(tab.id)">{{ tab.title }}</button> }
           </div>
-          @if (usesBilling() && usesOperations()) {
+          @if (dimension() === 'reference') {
+            <label>Buscar referencia<input type="search" [value]="referenceSearch()" (input)="searchReferences($any($event.target).value)" maxlength="200" /></label>
+          }
+          @if (canReadBilling() && usesOperations()) {
             <label>Ordenar por<select [value]="sort()" (change)="selectSort($any($event.target).value)"><option value="billing">Facturación</option><option value="operations">Operaciones</option></select></label>
           }
         </div>
@@ -145,14 +154,16 @@
             <table class="analytics-table">
               <thead><tr>
                 <th scope="col">{{ dimensionTitle() }}</th>
-                @if (usesOperations()) { <th scope="col" class="metric-number">Operaciones</th> }
-                @if (usesBilling()) {
-                  <th scope="col" class="metric-number">Facturado ({{ d.currency }})</th>
+                @if (usesOperations()) {
+                  <th class="number metric-number" sortHeader="Operaciones" first="desc" [direction]="sortMode() === 'operations' ? sortDirection() : ''" (sorted)="selectSort('operations', $event)"></th>
+                }
+                @if (canReadBilling()) {
+                  <th class="number metric-number" [sortHeader]="'Facturado (' + d.currency + ')'" first="desc" [direction]="sortMode() === 'billing' ? sortDirection() : ''" (sorted)="selectSort('billing', $event)"></th>
                   <th scope="col">Participación del gasto</th>
                   <th scope="col" class="metric-number">Facturas</th>
                   <th scope="col" class="metric-number">Por aplicar ({{ d.currency }})</th>
                 }
-                @if (!usesBilling()) { <th scope="col">Participación de operaciones</th> }
+                @if (!canReadBilling()) { <th scope="col">Participación de operaciones</th> }
               </tr></thead>
               <tbody>
                 @for (row of visibleRows(); track row.key) {
@@ -163,13 +174,19 @@
                       } @else { {{ label(dimension(), row.key) }} }
                     </th>
                     @if (usesOperations()) { <td class="metric-number">{{ count(row.operations) }}</td> }
-                    @if (usesBilling() && row.billing; as billed) {
+                    @if (canReadBilling() && row.billing; as billed) {
                       <td class="metric-number">{{ money(billed.billed) }}</td>
                       <td><span class="share-cell"><span aria-hidden="true"><i [style.width.%]="share(+billed.billed, metric(d.summary, 'billing'))"></i></span>{{ percentage(share(+billed.billed, metric(d.summary, 'billing'))) }}</span></td>
-                      <td class="metric-number">{{ count(billed.invoices) }}</td>
+                      <td class="metric-number">
+                        @if (billed.invoices) {
+                          <button class="text-action" type="button" (click)="openInvoices(row)" [attr.aria-label]="'Ver facturas de ' + label(dimension(), row.key)">
+                            Ver {{ count(billed.invoices) }} {{ billed.invoices === 1 ? 'factura' : 'facturas' }} <app-icon name="arrow" />
+                          </button>
+                        } @else { 0 }
+                      </td>
                       <td class="metric-number" [class.has-pending]="pending(row) > 0">{{ money(pending(row)) }}</td>
                     }
-                    @if (!usesBilling()) {
+                    @if (!canReadBilling()) {
                       <td><span class="share-cell volume-share"><span aria-hidden="true"><i [style.width.%]="share(row.operations, d.summary.operations)"></i></span>{{ percentage(share(row.operations, d.summary.operations)) }}</span></td>
                     }
                   </tr>
@@ -178,13 +195,13 @@
               <tfoot><tr>
                 <th scope="row">Total de la selección</th>
                 @if (usesOperations()) { <td class="metric-number">{{ count(d.summary.operations) }}</td> }
-                @if (usesBilling() && d.summary.billing; as total) {
+                @if (canReadBilling() && d.summary.billing; as total) {
                   <td class="metric-number">{{ money(total.billed) }}</td>
                   <td>{{ metric(d.summary, 'billing') > 0 ? '100 %' : '—' }}</td>
                   <td class="metric-number">{{ count(total.invoices) }}</td>
                   <td class="metric-number">{{ money(pending(d.summary)) }}</td>
                 }
-                @if (!usesBilling()) { <td>{{ d.summary.operations > 0 ? '100 %' : '—' }}</td> }
+                @if (!canReadBilling()) { <td>{{ d.summary.operations > 0 ? '100 %' : '—' }}</td> }
               </tr></tfoot>
             </table>
           </div>

@@ -1,5 +1,5 @@
 export type Currency = "USD" | "MXN";
-export type Breakdown = "business_unit" | "operation" | "concept" | "supplier" | "status";
+export type Breakdown = "business_unit" | "operation" | "reference" | "concept" | "supplier" | "status";
 export const UNASSIGNED = "__unassigned__";
 
 export interface Billing {
@@ -19,6 +19,17 @@ export interface AnalyticsQuery {
   operation_code: string;
   company: string;
   currency: Currency;
+}
+export function analyticsParams(query: AnalyticsQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value) params.set(key, key.endsWith("_month") ? value + "-01" : value);
+  }
+  return params;
+}
+export interface InvoiceSelection {
+  query: AnalyticsQuery;
+  category?: { dimension: Breakdown; key: string; label: string };
 }
 export interface AnalyticsOverview {
   from_month: string;

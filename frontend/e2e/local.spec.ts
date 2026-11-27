@@ -417,6 +417,72 @@ test("peso invoices apply to dollar provisions with a recorded rate and reversal
   await page.screenshot({ path: "test-results/local/cross-currency-reconciliation.png", fullPage: true });
 });
 
+test("metrics opens and sorts the matching invoice lines and restores the breakdown", async ({ page }) => {
+  const ref = "TEST-METRICS-REFERENCE-M01";
+  const otherRef = "TEST-METRICS-REFERENCE-M23";
+  for (const [reference, unit, operation] of [[ref, "M01", "LI"], [otherRef, "M23", "AI"]]) {
+    const response = await page.request.post("/api/v1/shipments", { data: {
+      company_code: "MXG", process_code: "RM", operation_code: operation, reference_year: 2025,
+      business_unit: unit, reference_raw: reference,
+    } });
+    expect(response.status()).toBe(201);
+  }
+  const register = async (number: string, month: string, lines: [string, string][], currency = "USD") => {
+    const response = await page.request.post("/api/v1/finance/invoices", { data: {
+      supplier_id: "f0000000-0000-0000-0000-000000000003", company_code: "MXG", currency,
+      invoice_number: number, issue_date: month + "-14", accounting_period: month + "-01",
+      lines: lines.map(([reference, net_amount]) => ({ reference, charge_code: "FREIGHT", net_amount })),
+    } });
+    expect(response.status()).toBe(201);
+  };
+  await register("METRICS-SPLIT", "2025-04", [[ref, "125"], [otherRef, "900"]]);
+  await register("METRICS-HIGH", "2025-05", [[ref, "600"]]);
+  await register("METRICS-PESOS", "2025-05", [[ref, "20000"]], "MXN");
+
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Métricas", exact: true }).click();
+  await expect(page.locator(".analytics-context")).toBeVisible();
+  await page.getByLabel("Mes inicial").fill("2025-04");
+  await page.getByLabel("Mes final").fill("2025-05");
+  await page.getByRole("combobox", { name: "Empresa", exact: true }).selectOption("MXG");
+  await page.getByRole("button", { name: "Aplicar", exact: true }).click();
+  const breakdown = page.getByRole("region", { name: "Tabla de desglose" });
+  const firstCategory = breakdown.locator("tbody tr").first();
+  await expect(firstCategory).toContainText("M23");
+  await breakdown.getByRole("button", { name: "Ordenar por Facturado (USD)", exact: true }).click();
+  await expect(firstCategory).toContainText("M01");
+  await firstCategory.getByRole("button", { name: "Ver facturas de M01", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Facturas", exact: true })).toBeVisible();
+  await expect(page.locator(".finance-selection")).toContainText("2025-04 a 2025-05 · USD · MXG");
+
+  const invoices = page.locator(".finance-table tbody tr");
+  await expect(invoices).toHaveCount(2);
+  await expect(invoices.first()).toContainText("METRICS-HIGH");
+  await expect(invoices.last()).toContainText("125.00");
+  await expect(invoices.last().getByRole("button", { name: otherRef, exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Ordenar por Importe de la selección", exact: true }).click();
+  await expect(invoices.first()).toContainText("METRICS-SPLIT");
+  await invoices.first().getByRole("button", { name: "Detalle", exact: true }).click();
+  await expect(page.locator(".invoice-detail")).toContainText("1,025.00 USD");
+  await expect(page.locator(".invoice-detail")).toContainText(otherRef);
+  await page.getByRole("button", { name: "Ordenar por Importe de la selección", exact: true }).click();
+  await expect(invoices.first()).toContainText("METRICS-HIGH");
+
+  await page.getByRole("button", { name: "Volver a métricas", exact: true }).click();
+  await expect(page.getByLabel("Mes inicial")).toHaveValue("2025-04");
+  await expect(page.getByLabel("Mes final")).toHaveValue("2025-05");
+  await expect(firstCategory).toContainText("M01");
+  await page.getByRole("button", { name: "Por referencia", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Buscar referencia", exact: true }).fill("reference-m23");
+  await expect(breakdown.locator("tbody tr")).toHaveCount(1);
+  await firstCategory.getByRole("button", { name: `Ver facturas de ${otherRef}`, exact: true }).click();
+  await expect(invoices).toHaveCount(1);
+  await expect(invoices.first()).toContainText("900.00");
+  await page.getByRole("button", { name: "Ver listado mensual", exact: true }).click();
+  await expect(page.getByLabel("Mes", { exact: true })).toHaveValue("2025-05");
+  await expect(page.getByRole("button", { name: "Volver a métricas", exact: true })).toHaveCount(0);
+});
+
 test("Excel upload finds a registered column G reference even when October is selected for a September invoice", async ({ page }) => {
   const reference = "TEST-EXCEL-REFERENCE-DETECTION";
   const created = await page.request.post("/api/v1/shipments", { data: {

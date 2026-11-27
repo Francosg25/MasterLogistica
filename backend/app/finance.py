@@ -199,9 +199,22 @@ def lock_shipments(session, ids):
     ).all()
 
 
+def invoice_line_reference():
+    registered = (
+        select(func.min(func.nullif(func.trim(InvoiceLineIdentifier.raw_value), "")))
+        .where(
+            InvoiceLineIdentifier.invoice_line_id == InvoiceLine.id,
+            InvoiceLineIdentifier.kind == "REFERENCE",
+        )
+        .correlate(InvoiceLine)
+        .scalar_subquery()
+    )
+    return func.coalesce(func.nullif(func.trim(Shipment.reference_raw), ""), registered)
+
+
 def invoice_snapshot(session, row):
     lines = session.execute(
-        select(InvoiceLine, Shipment.reference_raw)
+        select(InvoiceLine, invoice_line_reference())
         .outerjoin(Shipment, Shipment.id == InvoiceLine.shipment_id)
         .where(InvoiceLine.invoice_id == row.id)
         .order_by(InvoiceLine.line_no)

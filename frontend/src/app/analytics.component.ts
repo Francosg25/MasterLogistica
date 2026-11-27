@@ -1,13 +1,15 @@
 import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, ViewEncapsulation, computed, inject, signal } from "@angular/core";
 import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
 import { ApiService } from "./api.service";
-import { AnalyticsOverview, AnalyticsQuery, Breakdown, Currency, MetricRow, UNASSIGNED } from "./analytics.types";
+import { AnalyticsOverview, AnalyticsQuery, Breakdown, Currency, InvoiceSelection, MetricRow, UNASSIGNED, analyticsParams } from "./analytics.types";
 import { IconComponent } from "./icon.component";
+import { SortDirection, SortHeaderComponent } from "./sort-header.component";
 import { Catalogs, OPERATIONS, STATUS } from "./types";
 
 const fields = [
   { id: "business_unit", title: "Por BU" },
   { id: "operation", title: "Por operación" },
+  { id: "reference", title: "Por referencia" },
   { id: "concept", title: "Por concepto" },
   { id: "supplier", title: "Por proveedor" },
   { id: "status", title: "Por estado" },
@@ -19,7 +21,7 @@ const defaults: AnalyticsQuery = {
 @Component({
   selector: "logistics-analytics",
   standalone: true,
-  imports: [ReactiveFormsModule, IconComponent],
+  imports: [ReactiveFormsModule, IconComponent, SortHeaderComponent],
   templateUrl: "./analytics.component.html",
   styleUrl: "../analytics.css",
   encapsulation: ViewEncapsulation.None,
@@ -28,9 +30,11 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   @Input({ required: true }) catalogs!: Catalogs;
   @Input() demo = false;
   @Output() reportOpened = new EventEmitter<string>();
+  @Output() invoicesOpened = new EventEmitter<InvoiceSelection>();
 
   private readonly api = inject(ApiService);
   readonly filters = inject(FormBuilder).nonNullable.group(defaults);
+  private applied: AnalyticsQuery = defaults;
   private controller?: AbortController;
   readonly data = signal<AnalyticsOverview | null>(null);
   readonly loading = signal(true);
@@ -38,6 +42,8 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   readonly dimension = signal<Breakdown>("business_unit");
   readonly view = signal<"billing" | "operations">("billing");
   readonly sort = signal<"billing" | "operations">("billing");
+  readonly sortDirection = signal<SortDirection>("desc");
+  readonly referenceSearch = signal("");
   readonly selectedMonth = signal("");
   readonly page = signal(0);
   readonly pageSize = 12;
@@ -54,13 +60,12 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   private readonly shortMonth = new Intl.DateTimeFormat("es-MX", {month: "short", year: "2-digit", timeZone: "UTC"});
 
   readonly canReadBilling = computed(() => !!this.data()?.summary.billing);
-  readonly usesBilling = computed(() => this.canReadBilling() && this.dimension() !== "status");
-  readonly usesOperations = computed(() => this.dimension() !== "concept" && this.dimension() !== "supplier");
+  readonly usesOperations = computed(() => !["concept", "supplier", "reference"].includes(this.dimension()));
   readonly tabs = computed(() => fields.filter(tab =>
-    this.canReadBilling() || (tab.id !== "concept" && tab.id !== "supplier"),
+    this.canReadBilling() || !["concept", "supplier", "reference"].includes(tab.id),
   ));
   readonly dimensionTitle = computed(() => ({
-    business_unit: "Unidad de negocio", operation: "Tipo de operación", concept: "Concepto",
+    business_unit: "Unidad de negocio", operation: "Tipo de operación", reference: "Referencia", concept: "Concepto",
     supplier: "Proveedor", status: "Estado operativo",
   })[this.dimension()]);
   readonly unitCodes = computed(() => [...new Set([
@@ -68,9 +73,16 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     ...(this.data()?.breakdowns.business_unit ?? []).map(row => row.key).filter(key => key !== UNASSIGNED),
   ])].sort());
 
-  readonly ranked = computed(() => this.ranking(this.dimension(),
-    this.usesBilling() && (!this.usesOperations() || this.sort() === "billing") ? "billing" : "operations",
-  ));
+  readonly sortMode = computed(() =>
+    this.canReadBilling() && (!this.usesOperations() || this.sort() === "billing") ? "billing" : "operations",
+  );
+  readonly ranked = computed(() => {
+    const rows = this.ranking(this.dimension(), this.sortMode(), this.sortDirection());
+    const query = this.referenceSearch().trim().toLocaleLowerCase("es-MX");
+    return this.dimension() === "reference" && query
+      ? rows.filter(row => this.label("reference", row.key).toLocaleLowerCase("es-MX").includes(query))
+      : rows;
+  });
   readonly visibleRows = computed(() => this.ranked().slice(this.page() * this.pageSize, (this.page() + 1) * this.pageSize));
   readonly topUnit = computed(() => this.best("business_unit", "billing"));
   readonly topConcept = computed(() => this.best("concept", "billing"));
@@ -132,23 +144,23 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     this.error.set("");
     const query = { ...values };
     if (defaultPeriod) query.from_month = query.to_month = "";
-    const search = new URLSearchParams();
-    for (const [key, value] of Object.entries(query)) {
-      if (value) search.set(key, key.endsWith("_month") ? value + "-01" : value);
-    }
     try {
       const result = this.demo
         ? (await import("./analytics-demo")).demoAnalytics(query)
-        : await this.api.request<AnalyticsOverview>(`/analytics/overview?${search}`, "GET", undefined, controller.signal);
+        : await this.api.request<AnalyticsOverview>(`/analytics/overview?${analyticsParams(query)}`, "GET", undefined, controller.signal);
       if (controller.signal.aborted) return;
       const firstLoad = !this.data();
+      this.applied = {
+        ...query,
+        from_month: result.from_month.slice(0, 7), to_month: result.to_month.slice(0, 7),
+        currency: result.currency,
+      };
       this.data.set(result);
       if (firstLoad && this.metric(result.summary, "billing") === 0 && result.summary.operations > 0) {
         this.selectTrend("operations");
-        this.selectSort("operations");
       }
       this.filters.patchValue({
-        from_month: result.from_month.slice(0, 7), to_month: result.to_month.slice(0, 7),
+        from_month: this.applied.from_month, to_month: this.applied.to_month,
       });
       if (!this.tabs().some(tab => tab.id === this.dimension())) this.selectDimension("business_unit");
       this.page.set(0);
@@ -171,14 +183,24 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     const span = monthIndex(values.to_month) - monthIndex(values.from_month);
     return span >= 0 && span < 12 && values.from_month >= "1900-01" && values.to_month <= "9998-12";
   }
-  clear() { this.filters.reset(defaults); void this.load(true); }
+  clear() {
+    this.filters.reset(defaults);
+    this.searchReferences("");
+    this.selectSort("billing");
+    void this.load(true);
+  }
 
   selectDimension(dimension: Breakdown) {
     this.dimension.set(dimension);
     this.page.set(0);
   }
-  selectSort(sort: "billing" | "operations") {
+  selectSort(sort: "billing" | "operations", direction: SortDirection = "desc") {
     this.sort.set(sort);
+    this.sortDirection.set(direction);
+    this.page.set(0);
+  }
+  searchReferences(query: string) {
+    this.referenceSearch.set(query);
     this.page.set(0);
   }
   selectTrend(mode: "billing" | "operations") {
@@ -203,10 +225,27 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     this.filters.patchValue({from_month: month, to_month: month});
     void this.load();
   }
-  private ranking(dimension: Breakdown, mode: "billing" | "operations") {
-    return [...(this.data()?.breakdowns[dimension] ?? [])].sort((a, b) =>
-      this.metric(b, mode) - this.metric(a, mode) || this.label(dimension, a.key).localeCompare(this.label(dimension, b.key), "es-MX"),
-    );
+  openInvoices(row?: MetricRow) {
+    if (!(row ?? this.data()?.summary)?.billing?.invoices) return;
+    const dimension = this.dimension();
+    this.invoicesOpened.emit({
+      query: this.applied,
+      ...(row ? {
+        category: { dimension, key: row.key, label: `${this.dimensionTitle()} · ${this.label(dimension, row.key)}` },
+      } : {}),
+    });
+  }
+  private ranking(dimension: Breakdown, mode: "billing" | "operations", direction: SortDirection = "desc") {
+    const rows = this.data()?.breakdowns[dimension] ?? [];
+    const values = rows.map(row => {
+      if (mode === "operations") return { row, value: BigInt(row.operations) };
+      const [whole, fraction = ""] = (row.billing?.billed ?? "0").split(".");
+      return { row, value: BigInt(whole + fraction.padEnd(4, "0").slice(0, 4)) };
+    });
+    return values.sort((a, b) => {
+      if (a.value === b.value) return this.label(dimension, a.row.key).localeCompare(this.label(dimension, b.row.key), "es-MX");
+      return (a.value < b.value ? -1 : 1) * (direction === "asc" ? 1 : -1);
+    }).map(item => item.row);
   }
   private best(dimension: Breakdown, mode: "billing" | "operations") {
     const [first] = this.ranking(dimension, mode);
@@ -216,7 +255,7 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   label(dimension: Breakdown, key: string): string {
     if (key === UNASSIGNED) return ({
       business_unit: "Sin BU", operation: "Sin clasificar", concept: "Sin concepto",
-      supplier: "Sin proveedor", status: "Sin estado",
+      supplier: "Sin proveedor", status: "Sin estado", reference: "Sin referencia",
     })[dimension];
     if (dimension === "operation") return this.operations[key] ?? key;
     if (dimension === "status") return STATUS[key] ?? key;
@@ -247,12 +286,12 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     const columns = [
       this.dimensionTitle(), "Desde", "Hasta",
       ...(this.usesOperations() ? ["Operaciones"] : []),
-      ...(this.usesBilling() ? ["Moneda", "Facturado", "% de lo facturado", "Facturas", "Aplicado", "Pendiente de aplicar"] : []),
+      ...(this.canReadBilling() ? ["Moneda", "Facturado", "% de lo facturado", "Facturas", "Aplicado", "Pendiente de aplicar"] : []),
     ];
     const rows = this.ranked().map(row => [
       this.label(this.dimension(), row.key), d.from_month.slice(0, 7), d.to_month.slice(0, 7),
       ...(this.usesOperations() ? [row.operations] : []),
-      ...(this.usesBilling() && row.billing ? [
+      ...(this.canReadBilling() && row.billing ? [
         d.currency, row.billing.billed,
         this.share(Number(row.billing.billed), this.metric(d.summary, "billing")).toFixed(2),
         row.billing.invoices, row.billing.applied, this.pending(row).toFixed(4),

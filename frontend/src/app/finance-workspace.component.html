@@ -2,8 +2,8 @@
   @if (!importOpen()) {
   <div class="workspace-heading finance-heading">
     <div>
-      <h1>{{ reportOpen() ? "Reporte mensual" : title }}</h1>
-      <p class="hint">{{ reportOpen() ? 'Consulta qué se facturó y cuánto queda pendiente en el mes.' : section === 'history' ? 'Quién cambió cada dato y cuándo.' : section === 'provisions' ? 'Revisa qué referencias siguen con saldo y cuáles están liquidadas.' : 'Facturas registradas y su aplicación a las provisiones.' }}</p>
+      <h1 tabindex="-1">{{ reportOpen() ? "Reporte mensual" : title }}</h1>
+      <p class="hint">{{ invoiceSelection ? 'Importes de las líneas seleccionadas al cierre del periodo.' : reportOpen() ? 'Consulta qué se facturó y cuánto queda pendiente en el mes.' : section === 'history' ? 'Quién cambió cada dato y cuándo.' : section === 'provisions' ? 'Revisa qué referencias siguen con saldo y cuáles están liquidadas.' : 'Facturas registradas y su aplicación a las provisiones.' }}</p>
     </div>
     <div class="finance-buttons">
       @if (canWrite && section === 'provisions' && !reportOpen()) {
@@ -13,7 +13,7 @@
         <button class="button primary" (click)="importOpen.set(true)" [disabled]="busy() || formOpen() || importOpen() || cancelTarget()"><app-icon name="upload" />Cargar Excel</button>
         <button class="button secondary" (click)="openForm()" [disabled]="busy() || formOpen() || importOpen() || cancelTarget()"><app-icon name="plus" />Agregar factura</button>
       }
-      @if (section !== 'history') {
+      @if (section !== 'history' && !invoiceSelection) {
         @if (reportOpen()) {<button class="button subtle" (click)="closeReport()" [disabled]="busy()">Volver a {{ section === 'provisions' ? 'provisiones' : 'facturas' }}</button>}
         @else {<button class="button secondary" (click)="showReport()" [disabled]="loading() || busy() || formOpen() || cancelTarget()">Ver reporte de este mes</button>}
       }
@@ -34,6 +34,18 @@
   @if (notice()) {
     <div class="success" role="status">{{ notice() }}</div>
   }
+  @if (invoiceSelection; as selection) {
+    <div class="finance-selection">
+      <div>
+        <strong>{{ selection.category?.label || 'Facturas de la selección' }}</strong>
+        <p class="hint">{{ invoiceContext }}</p>
+      </div>
+      <div class="finance-buttons">
+        <button type="button" class="button subtle" (click)="invoiceSelectionCleared.emit()">Ver listado mensual</button>
+        <button type="button" class="button secondary" (click)="navigated.emit('analytics')">Volver a métricas</button>
+      </div>
+    </div>
+  } @else {
   <form class="finance-filters" [hidden]="importOpen()" [class.history-filters]="section === 'history'" [class.money-filters]="section !== 'history' && !reportOpen()" [class.demo-filters]="demo" [formGroup]="filters" (ngSubmit)="apply()">
     @if (section !== "history") {
       <label
@@ -110,6 +122,7 @@
       Consultar
     </button>
   </form>
+  }
   @if (section === "provisions" && totals().length) {
     <div class="finance-summary balance-strip">
       <span class="balance-caption">Saldo pendiente</span>
@@ -400,7 +413,7 @@
   } @else if (!error() && !total()) {
     <div class="empty-state">
       <h2>No hay movimientos para esta consulta</h2>
-      <p>Cambia los filtros o registra el primer movimiento.</p>
+      <p>{{ invoiceSelection ? 'Vuelve a Métricas para elegir otra categoría o periodo.' : 'Cambia los filtros o registra el primer movimiento.' }}</p>
     </div>
   } @else if (total() && !formOpen() && !cancelTarget()) {
     @let sortDisabled = busy() || reportOpen();
@@ -459,10 +472,10 @@
               <th>Referencia</th>
               <th sortHeader="Fecha" data-sort-key="issue_date" first="desc" [direction]="sortDirection('issue_date')" [disabled]="sortDisabled" (sorted)="sortBy('issue_date', $event)"></th>
               <th>Moneda</th>
-              <th class="number" sortHeader="Importe" data-sort-key="net_amount" first="desc" [direction]="sortDirection('net_amount')" [disabled]="sortDisabled" (sorted)="sortBy('net_amount', $event)"></th>
+              <th class="number" [sortHeader]="invoiceSelection ? 'Importe de la selección' : 'Importe'" data-sort-key="net_amount" first="desc" [direction]="sortDirection('net_amount')" [disabled]="sortDisabled" (sorted)="sortBy('net_amount', $event)"></th>
               <th class="number" sortHeader="Aplicado" data-sort-key="applied_amount" first="desc" [direction]="sortDirection('applied_amount')" [disabled]="sortDisabled" (sorted)="sortBy('applied_amount', $event)"></th>
               <th class="number" sortHeader="Pendiente" data-sort-key="pending_amount" first="desc" [direction]="sortDirection('pending_amount')" [disabled]="sortDisabled" (sorted)="sortBy('pending_amount', $event)"></th>
-              <th>Estado</th>
+              <th>{{ invoiceSelection ? 'Estado actual' : 'Estado' }}</th>
               <th>Acciones</th>
             </tr>
           </thead>
@@ -475,19 +488,29 @@
                     >{{ row.supplier_name }} · {{ row.company_code }}</small
                   >
                 </td>
-                <td>@for (line of row.lines; track line.id) {<button class="reference-link" [disabled]="!demo && !line.shipment_id" (click)="activity.set({id: line.shipment_id || line.id, reference: line.reference})">{{ line.reference }}</button><small>{{ conceptLabel(line.charge_code) }}</small>}</td>
-                <td>{{ row.issue_date.split('-').reverse().join('/') }}</td>
+                <td>
+                  @for (line of row.lines; track line.id) {
+                    @if (!row.selection || row.selection.line_ids.includes(line.id)) {
+                      <button class="reference-link" [disabled]="!line.reference || (!demo && !line.shipment_id)" (click)="activity.set({id: line.shipment_id || line.id, reference: line.reference || ''})">{{ line.reference || '—' }}</button>
+                      <small>{{ conceptLabel(line.charge_code) }}</small>
+                    }
+                  }
+                </td>
+                <td>
+                  {{ calendarDate(row.issue_date) }}
+                  @if (invoiceSelection) { <small>Periodo {{ row.accounting_period.slice(0, 7) }}</small> }
+                </td>
                 <td>{{ row.currency }}</td>
-                <td class="number">{{ money(row.net_amount) }}</td>
-                <td class="number">{{ money(row.applied_amount) }}</td>
-                <td class="number">{{ money(row.pending_amount) }}</td>
+                <td class="number">{{ money((row.selection || row).net_amount) }}</td>
+                <td class="number">{{ money((row.selection || row).applied_amount) }}</td>
+                <td class="number">{{ money((row.selection || row).pending_amount) }}</td>
                 <td>
                   <span
                     class="finance-status" [attr.data-status]="row.status"
                     [class.settled]="row.status === 'APPROVED'"
                     >{{ row.status === "APPROVED" ? "Aplicada" : row.status === "UNDER_REVIEW" ? "Pendiente" : labels[row.status] }}</span
                   >
-                  @if (row.fx_required) { <small>Falta tipo de cambio · Completar en Detalle</small> }
+                  @if (row.fx_required) { <small>{{ invoiceSelection ? 'Falta tipo de cambio' : 'Falta tipo de cambio · Completar en Detalle' }}</small> }
                 </td>
                 <td>
                   <div class="finance-buttons">
@@ -505,10 +528,11 @@
                   <td colspan="9">
                     <div class="invoice-detail">
                       <h3>Referencias de {{ row.invoice_number }}</h3>
+                      @if (row.selection) { <p><strong>Importe total de la factura</strong> {{ money(row.net_amount) }} {{ row.currency }}</p> }
                       @if (row.amount_basis === 'USD_AMOUNT') {<p>Base de conciliación: USD AMOUNT completo. Importes originales conservados en el registro de importación.</p><p>{{ row.source_data?.filename }} · {{ row.source_data?.sheet }} · Filas {{ row.source_data?.row_numbers?.join(', ') }}</p>}
                       @for (line of row.lines; track line.id) {
                         <p>
-                          <button class="reference-link" [disabled]="!demo && !line.shipment_id" (click)="activity.set({id: line.shipment_id || line.id, reference: line.reference})">{{ line.reference }}</button> ·
+                          <button class="reference-link" [disabled]="!line.reference || (!demo && !line.shipment_id)" (click)="activity.set({id: line.shipment_id || line.id, reference: line.reference || ''})">{{ line.reference || '—' }}</button> ·
                           {{ conceptLabel(line.charge_code) }} · Importe
                           {{ money(line.net_amount) }} {{ row.currency }} ·
                           Aplicado {{ money(line.applied_amount) }} · Pendiente

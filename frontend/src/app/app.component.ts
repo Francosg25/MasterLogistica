@@ -13,6 +13,7 @@ import {
 import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
 import { IconComponent, IconName } from "./icon.component";
 import { AnalyticsComponent } from "./analytics.component";
+import { InvoiceSelection } from "./analytics.types";
 import { masterValue, ownerLayout } from "./master-layout";
 import { MasterImportComponent, MasterImportTarget } from "./master-import.component";
 import { ApiError, ApiService } from "./api.service";
@@ -61,6 +62,7 @@ export class AppComponent implements OnInit {
   activity = signal<Shipment | null>(null);
   @ViewChild("financeWorkspace") finance?: FinanceWorkspaceComponent;
   reportMonth = signal("");
+  readonly invoiceSelection = signal<InvoiceSelection | null>(null);
   section = signal<Section>("home");
   mobileNav = signal(false);
   @ViewChild("navigationToggle") navigationToggle?: ElementRef<HTMLButtonElement>;
@@ -111,15 +113,27 @@ export class AppComponent implements OnInit {
     this.changeSection("reports");
     if (this.section() === "reports") this.reportMonth.set(month.slice(0, 7));
   }
+  openAnalyticsInvoices(selection: InvoiceSelection) {
+    this.changeSection("invoices");
+    if (this.section() === "invoices") this.invoiceSelection.set(selection);
+  }
   changeSection(section: Section) {
     if (section === this.section() || this.saving() || this.sheet?.saving())
       return;
     if (this.sheet && !this.sheet.canLeave()) return;
     if (this.finance && !this.finance.canLeave()) return;
+    const returningToMetrics = section === "analytics" ? this.invoiceSelection() : null;
     this.reportMonth.set("");
+    this.invoiceSelection.set(null);
     this.captureTarget.set(null);
     this.section.set(section);
     this.mobileNav.set(false);
+    if (returningToMetrics) {
+      afterNextRender(() => {
+        const target = returningToMetrics.category ? "#analytics-details" : "#analytics-title";
+        this.host.nativeElement.querySelector<HTMLElement>(target)?.focus();
+      }, { injector: this.injector });
+    }
     if (section === "masters" && !this.masterReady() && this.masterSelection.controls.owner_id.value) void this.chooseMaster();
   }
   @ViewChild(ShipmentEditorComponent) editor?: ShipmentEditorComponent;
@@ -318,6 +332,7 @@ export class AppComponent implements OnInit {
       this.user.set(null);
       this.catalog.set(null);
       this.rows.set([]);
+      this.invoiceSelection.set(null);
       this.section.set("home");
       this.phase.set("login");
       return;
@@ -383,6 +398,7 @@ export class AppComponent implements OnInit {
   }
   async enablePractice(): Promise<void> {
     if (!this.demo() || (this.sheet && !this.sheet.canLeave())) return;
+    this.invoiceSelection.set(null);
     this.section.set("masters");
     try {
       this.demoRows = this.practiceStore.start(this.demoRows);

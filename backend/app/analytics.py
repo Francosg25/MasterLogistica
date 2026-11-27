@@ -3,13 +3,36 @@
 from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import Integer, String, case, cast, extract, func, literal, or_, select, union_all
+from sqlalchemy import (
+    BigInteger,
+    Integer,
+    String,
+    case,
+    cast,
+    extract,
+    func,
+    literal,
+    or_,
+    select,
+    union_all,
+)
 
-from app.api import DB, Actor, owned
+from app.api import DB, Actor, Limit, Offset, owned
 from app.auth import consolidated
-from app.finance import finance_scope, financial_json
+from app.finance import (
+    Currency,
+    InvoiceSort,
+    SortDirection,
+    finance_reader,
+    finance_scope,
+    financial_json,
+    invoice_line_reference,
+    invoice_order,
+    invoice_snapshot,
+)
 from app.models import Invoice, InvoiceLine, Provision, ReconciliationLog, Shipment, Supplier
 from app.models import ReconciliationAllocation as Allocation
 from app.references import EXCEL_OPERATIONS, OPERATIONS, canonical_operation
@@ -18,6 +41,9 @@ router = APIRouter(prefix="/api/v1/analytics", tags=["Analytics"])
 UNASSIGNED = "__unassigned__"
 FINANCE_ROLES = {"FINANCE", "MANAGER", "SUPER_ADMIN"}
 ZERO = Decimal("0")
+InvoiceBreakdown = Literal[
+    "reference", "business_unit", "operation", "concept", "supplier", "status"
+]
 
 
 def move_month(month: date, offset: int) -> date:
@@ -32,6 +58,31 @@ def dimensions():
         {**{key: key for key in OPERATIONS}, **EXCEL_OPERATIONS}, value=code, else_=UNASSIGNED
     )
     return unit, operation
+
+
+def master_filters(unit, operation, business_unit, operation_code):
+    scope = []
+    if business_unit:
+        key = UNASSIGNED if business_unit == UNASSIGNED else business_unit.strip().upper()
+        scope.append(unit == key)
+    if operation_code:
+        key = canonical_operation(operation_code)
+        if key != UNASSIGNED and key not in OPERATIONS:
+            raise HTTPException(422, "Selecciona un tipo de operación del catálogo.")
+        scope.append(operation == key)
+    return scope
+
+
+def check_period(start: date, end: date):
+    if (
+        start.day != 1
+        or end.day != 1
+        or start > end
+        or start.year < 1900
+        or end.year > 9998
+        or (end.year - start.year) * 12 + end.month - start.month >= 12
+    ):
+        raise HTTPException(422, "Selecciona un periodo de hasta 12 meses consecutivos.")
 
 
 def month_key(column):
@@ -108,7 +159,7 @@ def operations(session, user, start, stop, unit, operation, scope, company):
     )
 
 
-def invoice_groups(session, start, end, currency, unit, operation, scope, company):
+def selected_invoice_lines(start, end, currency, unit, operation, scope, company):
     cancelled_in = (
         select(func.min(ReconciliationLog.after_values["period_month"].as_string()))
         .where(
@@ -122,10 +173,12 @@ def invoice_groups(session, start, end, currency, unit, operation, scope, compan
         select(
             InvoiceLine.id.label("line_id"),
             Invoice.id.label("invoice_id"),
+            func.coalesce(invoice_line_reference(), UNASSIGNED).label("reference"),
             unit.label("business_unit"),
             operation.label("operation"),
             month_key(Invoice.accounting_period).label("month"),
-            Supplier.legal_name.label("supplier"),
+            func.coalesce(func.nullif(Supplier.legal_name, ""), UNASSIGNED).label("supplier"),
+            func.coalesce(func.nullif(Shipment.status, ""), UNASSIGNED).label("status"),
             case(
                 (InvoiceLine.charge_code == "OTHER", "OTROS"),
                 else_=func.coalesce(func.nullif(InvoiceLine.charge_code, ""), UNASSIGNED),
@@ -146,6 +199,10 @@ def invoice_groups(session, start, end, currency, unit, operation, scope, compan
     )
     if company:
         lines = lines.where(Invoice.company_code == company)
+    return lines
+
+
+def invoice_facts(lines, end):
     selected = lines.cte("selected_invoice_lines")
     allocations = (
         select(
@@ -157,20 +214,10 @@ def invoice_groups(session, start, end, currency, unit, operation, scope, compan
         .group_by(Allocation.invoice_line_id)
         .subquery()
     )
-    facts = (
+    return (
         select(selected, func.coalesce(allocations.c.amount, 0).label("applied"))
         .outerjoin(allocations, allocations.c.invoice_line_id == selected.c.line_id)
         .cte("invoice_facts")
-    )
-    return grouped(
-        session,
-        facts,
-        ("month", "business_unit", "operation", "concept", "supplier"),
-        [
-            func.count(facts.c.invoice_id.distinct()).label("invoices"),
-            func.sum(facts.c.billed).label("billed"),
-            func.sum(facts.c.applied).label("applied"),
-        ],
     )
 
 
@@ -228,7 +275,7 @@ def analytics_overview(
     user: Actor,
     from_month: date | None = None,
     to_month: date | None = None,
-    currency: Literal["USD", "MXN"] = "USD",
+    currency: Currency = "USD",
     business_unit: Annotated[str, Query(max_length=32)] = "",
     operation_code: Annotated[str, Query(max_length=100)] = "",
     company: Literal["", "MXG", "MXT"] = "",
@@ -237,35 +284,29 @@ def analytics_overview(
     if from_month is None and to_month is None:
         to_month = latest_month(session, user, with_invoices)
         from_month = move_month(to_month, -5)
-    if (
-        not from_month
-        or not to_month
-        or from_month.day != 1
-        or to_month.day != 1
-        or from_month > to_month
-        or from_month.year < 1900
-        or to_month.year > 9998
-        or (to_month.year - from_month.year) * 12 + to_month.month - from_month.month >= 12
-    ):
+    if not from_month or not to_month:
         raise HTTPException(422, "Selecciona un periodo de hasta 12 meses consecutivos.")
+    check_period(from_month, to_month)
     unit, operation = dimensions()
-    scope = []
-    if business_unit:
-        scope.append(
-            unit == (UNASSIGNED if business_unit == UNASSIGNED else business_unit.strip().upper())
-        )
-    if operation_code:
-        key = canonical_operation(operation_code)
-        if key != UNASSIGNED and key not in OPERATIONS:
-            raise HTTPException(422, "Selecciona un tipo de operación del catálogo.")
-        scope.append(operation == key)
+    scope = master_filters(unit, operation, business_unit, operation_code)
     stop = move_month(to_month, 1)
     operational = operations(session, user, from_month, stop, unit, operation, scope, company)
-    financial = (
-        invoice_groups(session, from_month, to_month, currency, unit, operation, scope, company)
-        if with_invoices
-        else {}
-    )
+    financial = {}
+    if with_invoices:
+        lines = selected_invoice_lines(
+            from_month, to_month, currency, unit, operation, scope, company
+        )
+        facts = invoice_facts(lines, to_month)
+        financial = grouped(
+            session,
+            facts,
+            ("month", "business_unit", "operation", "concept", "supplier", "status", "reference"),
+            [
+                func.count(facts.c.invoice_id.distinct()).label("invoices"),
+                func.sum(facts.c.billed).label("billed"),
+                func.sum(facts.c.applied).label("applied"),
+            ],
+        )
 
     def line(kind, key):
         volume = operational.get(kind, {}).get(key, {}).get("operations", 0)
@@ -279,7 +320,7 @@ def analytics_overview(
         }
 
     detail = {}
-    for kind in ("business_unit", "operation", "concept", "supplier", "status"):
+    for kind in ("business_unit", "operation", "concept", "supplier", "status", "reference"):
         keys = operational.get(kind, {}).keys() | financial.get(kind, {}).keys()
         detail[kind] = [line(kind, key) for key in sorted(keys)]
 
@@ -307,3 +348,77 @@ def analytics_overview(
             "breakdowns": detail,
         }
     )
+
+
+@router.get("/invoices")
+def analytics_invoices(
+    session: DB,
+    user: Actor,
+    from_month: date,
+    to_month: date,
+    currency: Currency = "USD",
+    business_unit: Annotated[str, Query(max_length=32)] = "",
+    operation_code: Annotated[str, Query(max_length=100)] = "",
+    company: Literal["", "MXG", "MXT"] = "",
+    category: InvoiceBreakdown | None = None,
+    category_key: Annotated[str, Query(max_length=250)] = "",
+    sort_by: InvoiceSort = "net_amount",
+    sort_direction: SortDirection = "desc",
+    limit: Limit = 20,
+    offset: Offset = 0,
+):
+    finance_reader(user)
+    check_period(from_month, to_month)
+    if bool(category) != bool(category_key):
+        raise HTTPException(422, "Selecciona una categoría y un valor del desglose.")
+    unit, operation = dimensions()
+    scope = master_filters(unit, operation, business_unit, operation_code)
+    lines = selected_invoice_lines(from_month, to_month, currency, unit, operation, scope, company)
+    if category:
+        lines = lines.where(lines.selected_columns[category] == category_key)
+    selected = lines.subquery()
+    total = session.scalar(select(func.count(selected.c.invoice_id.distinct())))
+    if not total:
+        return dict(items=[], total=0, limit=limit, offset=offset)
+
+    facts = invoice_facts(lines, to_month)
+    subtotals = (
+        select(
+            facts.c.invoice_id,
+            func.sum(facts.c.billed).label("net_amount"),
+            func.sum(facts.c.applied).label("applied_amount"),
+            func.aggregate_strings(cast(facts.c.line_id, String), ",").label("line_ids"),
+        )
+        .group_by(facts.c.invoice_id)
+        .subquery()
+    )
+    net, applied = subtotals.c.net_amount, subtotals.c.applied_amount
+    if session.get_bind().dialect.name == "sqlite":
+        # Per-invoice subtotals fit in the scaled integer range. The exact SUM returns text.
+        net, applied = cast(net, BigInteger), cast(applied, BigInteger)
+    if sort_by == "pending_amount":
+        order = case((net > applied, net - applied), else_=0)
+    elif sort_by in ("net_amount", "applied_amount"):
+        order = net if sort_by == "net_amount" else applied
+    else:
+        order = invoice_order(session, sort_by)
+    rows = session.execute(
+        select(Invoice, subtotals.c.net_amount, subtotals.c.applied_amount, subtotals.c.line_ids)
+        .join(subtotals, Invoice.id == subtotals.c.invoice_id)
+        .order_by(order.asc() if sort_direction == "asc" else order.desc(), Invoice.id)
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    items = [
+        {
+            **invoice_snapshot(session, invoice),
+            "selection": {
+                "net_amount": billed,
+                "applied_amount": allocated,
+                "pending_amount": max(billed - allocated, ZERO),
+                "line_ids": [UUID(line_id) for line_id in line_ids.split(",")],
+            },
+        }
+        for invoice, billed, allocated, line_ids in rows
+    ]
+    return financial_json(dict(items=items, total=total, limit=limit, offset=offset))

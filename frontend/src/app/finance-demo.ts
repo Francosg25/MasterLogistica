@@ -102,7 +102,7 @@ export const demoInvoices: InvoiceRow[] = demoReport.movements.map((m, i) => ({
   row_version: 1,
   invoice_number: m.invoice_number,
   supplier_name: m.supplier_name,
-  company_code: "DEMO",
+  company_code: "MXG",
   currency: "USD",
   issue_date: "2026-10-08",
   accounting_period: "2026-10-01",
