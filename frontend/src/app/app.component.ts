@@ -75,7 +75,18 @@ export class AppComponent implements OnInit {
       this.closeNavigation();
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && this.phase() === "workspace" && !this.modal() && !this.activity() && !this.masterImport()) { event.preventDefault(); this.commandOpen.set(!this.commandOpen()); }
+    if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || this.phase() !== "workspace"
+      || this.modal() || this.activity() || this.masterImport()) return;
+    const key = event.key.toLowerCase();
+    if (key === "k") {
+      event.preventDefault();
+      this.commandOpen.set(!this.commandOpen());
+    } else if ((key === "f" || key === "g") && this.section() === "masters" && this.sheet
+      && !this.commandOpen() && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      if (key === "f") this.sheet.openFind();
+      else this.sheet.openGoTo();
+    }
   }
   closeNavigation() {
     this.mobileNav.set(false);
@@ -130,7 +141,8 @@ export class AppComponent implements OnInit {
     this.mobileNav.set(false);
     if (returningToMetrics) {
       afterNextRender(() => {
-        const target = returningToMetrics.category ? "#analytics-details" : "#analytics-title";
+        const target = returningToMetrics.returnTo === "suppliers" ? "#analytics-suppliers"
+          : returningToMetrics.category ? "#analytics-details" : "#analytics-title";
         this.host.nativeElement.querySelector<HTMLElement>(target)?.focus();
       }, { injector: this.injector });
     }
@@ -152,10 +164,13 @@ export class AppComponent implements OnInit {
   suppliers = signal<Supplier[]>([]);
   owners = signal<Owner[]>([]);
   rows = signal<Shipment[]>([]);
-  summary = signal<Summary | null>(null);
-  total = signal(0);
-  offset = signal(0);
-  limit = 50;
+  summary = computed<Summary | null>(() => {
+    if (this.loading() || this.error()) return null;
+    const rows = this.rows();
+    const by_status: Record<string, number> = Object.create(null);
+    for (const { status } of rows) by_status[status] = (by_status[status] ?? 0) + 1;
+    return { total: rows.length, by_status };
+  });
   focusedSheet = signal(false);
   loading = signal(false);
   error = signal("");
@@ -229,9 +244,6 @@ export class AppComponent implements OnInit {
     this.detailRequest++;
     this.masterOwner.set("");
     this.rows.set([]);
-    this.summary.set(null);
-    this.total.set(0);
-    this.offset.set(0);
     this.loading.set(false);
     this.detailLoading.set(false);
     this.modal.set(false);
@@ -271,7 +283,6 @@ export class AppComponent implements OnInit {
     ["MANAGER", "SUPER_ADMIN"].includes(this.user()?.role ?? ""),
   );
   unitCodes = computed(() => Object.keys(this.catalog()?.business_units ?? {}));
-  lastItem = computed(() => Math.min(this.offset() + this.limit, this.total()));
   roleName = computed(
     () =>
       ({
@@ -388,7 +399,6 @@ export class AppComponent implements OnInit {
     this.filters.reset();
     this.applied = {};
     this.activeStatus.set("");
-    this.offset.set(0);
     this.error.set("");
     this.notice.set("");
     this.resetMaster();
@@ -440,20 +450,13 @@ export class AppComponent implements OnInit {
         .filter(([, value]) => value !== ""),
     );
     if (this.masterOwner()) this.applied["owner_id"] = this.masterOwner();
-    this.offset.set(0);
     await this.refresh();
   }
   async sortMaster(order: TableOrder) {
     if (!this.masterReady() || this.loading() || (this.sheet && !this.sheet.canLeave())) return;
     this.ordering.set(order);
     this.filters.patchValue({ sort_by: order.key, sort_direction: order.direction });
-    this.offset.set(0);
     await this.refreshAndFocusMaster(sheet => sheet.focusColumn(order.key));
-  }
-  async goToMasterCell({ index, col }: { index: number; col: number }) {
-    if (!this.masterReady() || this.loading() || index >= this.total() || (this.sheet && !this.sheet.canLeave())) return;
-    this.offset.set(index - (index % this.limit));
-    await this.refreshAndFocusMaster(sheet => sheet.pick(index - this.offset(), col));
   }
   private async refreshAndFocusMaster(focus: (sheet: MasterSheetComponent) => void) {
     const request = this.listRequest + 1;
@@ -468,11 +471,6 @@ export class AppComponent implements OnInit {
     this.filters.reset();
     await this.apply();
   }
-  async changePage(direction: number): Promise<void> {
-    if (this.sheet && !this.sheet.canLeave()) return;
-    this.offset.update((value) => Math.max(0, value + direction * this.limit));
-    await this.refresh();
-  }
   async refresh(): Promise<void> {
     if (!this.masterReady()) return;
     if (this.sheet && !this.sheet.canLeave()) return;
@@ -482,7 +480,6 @@ export class AppComponent implements OnInit {
     const request = ++this.listRequest;
     this.loading.set(true);
     this.error.set("");
-    this.summary.set(null);
     try {
       if (this.demo()) {
         if (this.practice()) this.demoRows = this.practiceStore.refresh();
@@ -506,50 +503,30 @@ export class AppComponent implements OnInit {
           const comparison = order.key === "master.sec" ? Number(left) - Number(right) : left.localeCompare(right, "es-MX", { sensitivity: "base" });
           return order.direction === "desc" ? -comparison : comparison;
         });
-        this.total.set(rows.length);
-        this.rows.set(rows.slice(this.offset(), this.offset() + this.limit));
-        const by_status: Record<string, number> = {};
-        rows.forEach(
-          (row) => (by_status[row.status] = (by_status[row.status] ?? 0) + 1),
-        );
-        this.summary.set({ total: rows.length, by_status });
+        this.rows.set(rows);
       } else {
-        const query = new URLSearchParams(this.applied);
+        const query = new URLSearchParams({ ...this.applied, sheet: "true" });
         const order = this.ordering();
-        const listQuery = new URLSearchParams(query);
         if (order.key) {
-          listQuery.set("sort_by", order.key);
-          listQuery.set("sort_direction", order.direction);
+          query.set("sort_by", order.key);
+          query.set("sort_direction", order.direction);
         }
-        const [page, summary] = await Promise.all([
-          this.api.request<Page<Shipment>>(
-            `/masters/shipments?${listQuery}&limit=${this.limit}&offset=${this.offset()}`,
-            "GET",
-            undefined,
-            controller.signal,
-          ),
-          this.api.request<Summary>(
-            `/masters/summary?${query}`,
-            "GET",
-            undefined,
-            controller.signal,
-          ),
-        ]);
+        const sheet = await this.api.request<Page<Shipment>>(
+          `/masters/shipments?${query}`,
+          "GET",
+          undefined,
+          controller.signal,
+        );
         if (request !== this.listRequest) return;
-        if (this.offset() > 0 && this.offset() >= page.total) {
-          this.offset.set(0);
-          await this.refresh();
-          return;
+        if (sheet.items.length !== sheet.total) {
+          throw new Error("El servidor entregó una hoja incompleta. Actualiza el servidor y vuelve a intentar.");
         }
-        this.rows.set(page.items);
-        this.total.set(page.total);
-        this.summary.set(summary);
+        this.rows.set(sheet.items);
       }
     } catch (error) {
       if (request !== this.listRequest) return;
       if (error instanceof DOMException && error.name === "AbortError") return;
       this.rows.set([]);
-      this.total.set(0);
       this.error.set(this.message(error));
     } finally {
       if (request === this.listRequest) this.loading.set(false);
@@ -625,26 +602,10 @@ export class AppComponent implements OnInit {
   }
   updateSheetRow(row: Shipment): void {
     if (this.demo() && this.practice()) this.demoRows = this.practiceStore.rows;
-    const previous = this.rows().find((item) => item.id === row.id);
-    if (
-      !previous ||
-      row.owner_id !== this.masterOwner()
-    )
-      return;
+    if (row.owner_id !== this.masterOwner()) return;
     this.rows.update((items) =>
       items.map((item) => (item.id === row.id ? row : item)),
     );
-    if (previous.status !== row.status)
-      this.summary.update((summary) => {
-        if (!summary) return summary;
-        const by_status = { ...summary.by_status };
-        by_status[previous.status] = Math.max(
-          0,
-          (by_status[previous.status] ?? 0) - 1,
-        );
-        by_status[row.status] = (by_status[row.status] ?? 0) + 1;
-        return { ...summary, by_status };
-      });
   }
   async reloadDetail(): Promise<void> {
     const row = this.selected();

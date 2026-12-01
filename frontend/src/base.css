@@ -482,6 +482,11 @@ kbd { display: inline-block; background: white; border: 1px solid #d6dfeb; borde
   cursor: cell;
   outline: none;
 }
+.spreadsheet .sheet-spacer td {
+  padding: 0;
+  border: 0;
+  cursor: default;
+}
 .spreadsheet td.selected-cell {
   background: var(--accent-soft);
 }

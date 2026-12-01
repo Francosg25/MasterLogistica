@@ -21,7 +21,7 @@ test("profile columns past Z paste and export with their real headers", async ({
     { expected_version: 1, master_data: { weight: "200 kg", container_type: "20 DC" } },
   ]);
   const pending = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Exportar página CSV" }).click();
+  await page.getByRole("button", { name: "Exportar hoja CSV" }).click();
   const download = await pending, stream = await download.createReadStream();
   let csv = "";
   for await (const chunk of stream!) csv += chunk.toString();
@@ -241,7 +241,7 @@ async function mock(
       if (options.failure) return json({ detail: "Unavailable" }, 503);
       const filtered = rows.filter((row) =>
         [...url.searchParams].every(([key, value]) => {
-          if (["offset", "limit", "sort_by", "sort_direction"].includes(key)) return true;
+          if (["offset", "limit", "sheet", "sort_by", "sort_direction"].includes(key)) return true;
           if (key === "q")
             return [row.reference_raw, row.sender, row.consignee].some((text) =>
               text?.toLowerCase().includes(value.toLowerCase()),
@@ -260,8 +260,9 @@ async function mock(
         );
         return json({ total: filtered.length, by_status });
       }
-      const offset = Number(url.searchParams.get("offset") ?? 0),
-        limit = Number(url.searchParams.get("limit") ?? 20);
+      const sheet = url.searchParams.get("sheet") === "true";
+      const offset = sheet ? 0 : Number(url.searchParams.get("offset") ?? 0);
+      const limit = sheet ? filtered.length : Number(url.searchParams.get("limit") ?? 50);
       return json({
         items: filtered.slice(offset, offset + limit),
         total: filtered.length,
@@ -275,11 +276,10 @@ async function mock(
   const menu = page.getByRole("button", {name:"Abrir navegación",exact:true});
   if((page.viewportSize()?.width ?? 1000) <= 760) await menu.click();
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
-  await expect(page.getByLabel("Responsable del master", { exact: true })).toBeVisible();
+  const master = page.getByLabel("Responsable del master", { exact: true });
+  await expect(master).toBeVisible();
   if (!options.noMaster) {
-    await page
-      .getByLabel("Responsable del master", { exact: true })
-      .selectOption("owner-1");
+    if (await master.inputValue() !== "owner-1") await master.selectOption("owner-1");
     if (!options.collapsed) await page.getByRole("button", { name: "Mostrar filtros", exact: true }).click();
   }
   return requests;
@@ -435,14 +435,41 @@ test("administrator can edit the consolidated master", async ({ page }) => {
   await page.locator(".reference-link").last().click();
   await expect(page.getByRole("dialog").getByLabel("Comentarios")).toBeEnabled();
 });
-test("pagination retains filters", async ({ page }) => {
-  await mock(page, { count: 55 });
-  await expect(page.locator("tbody tr")).toHaveCount(50);
-  await page.getByRole("button", { name: "Página siguiente" }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(5);
-  await expect(page.locator(".table-footer")).toContainText("51–55 de 55");
-  await page.getByRole("button", { name: "Página anterior" }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(50);
+test("a large master scrolls, searches and edits as one continuous sheet", async ({ page }) => {
+  const requests = await mock(page, { count: 1731, profiles: true, collapsed: true });
+  const grid = page.getByRole("grid", { name: "Embarques del master" });
+  await expect(grid).toHaveAttribute("aria-rowcount", "1732");
+  await expect(page.locator(".table-footer")).toContainText("1731 operaciones");
+  await expect(page.locator(".table-footer .pagination")).toHaveCount(0);
+  expect(await grid.locator("tbody tr[aria-rowindex]").count()).toBeLessThan(60);
+  const viewport = page.getByRole("region", { name: "Hoja del master" });
+  await viewport.evaluate(el => { el.scrollTop = 48 * 40; });
+  const before = cell(page, 49, "reference_raw"), after = cell(page, 50, "reference_raw");
+  await expect(before).toBeInViewport();
+  await before.click();
+  await page.keyboard.press("ArrowDown");
+  await expect(after).toBeFocused();
+  await expect(page.locator(".cell-address")).toHaveText("D51");
+
+  await page.keyboard.press("Control+f");
+  const search = page.getByRole("searchbox", { name: "Buscar en toda la hoja" });
+  await search.fill("RM1-1700SI26-M01-MAT");
+  await expect(page.locator(".sheet-find").getByRole("status")).toHaveText("1 de 1");
+  await search.press("Escape");
+  await expect(cell(page, 1699, "reference_raw")).toBeFocused();
+  await expect(cell(page, 1699, "reference_raw")).toBeInViewport();
+  await pasteCells(page, 1699, "origin", "Origen de la fila 1700");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  expect(requests.find(req => req.method === "PATCH")).toMatchObject({ path: "/shipments/shipment-1699", body: { origin: "Origen de la fila 1700" } });
+
+  await page.getByLabel("Tamaño del master").selectOption("130");
+  await expect(cell(page, 1699, "origin")).toBeFocused();
+  await page.keyboard.press("Control+End");
+  await expect(grid.locator('td[data-row="1730"][tabindex="0"]')).toBeFocused();
+  await page.keyboard.press("Control+Home");
+  await expect(cell(page, 0, "master.sec")).toBeFocused();
+  expect(requests.filter(req => req.path === "/masters/shipments")).toHaveLength(1);
 });
 test("database errors do not masquerade as empty success", async ({ page }) => {
   await mock(page, { failure: true });
@@ -808,13 +835,16 @@ test("unconfirmed network writes are retained and not submitted twice", async ({
   ).toBeVisible();
 });
 
-test("pending edits survive a canceled master switch, refresh and page change", async ({
+test("pending edits survive scrolling, a canceled refresh and a canceled master switch", async ({
   page,
 }) => {
   await mock(page, { role: "SUPER_ADMIN", count: 55, mixed: true });
   await pasteCells(page, 0, "origin", "Cambio pendiente");
   page.on("dialog", (dialog) => dialog.dismiss());
-  await page.getByRole("button", { name: "Página siguiente" }).click();
+  await page.getByRole("region", { name: "Hoja del master" }).evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(cell(page, 54, "origin")).toBeInViewport();
+  await expect(page.locator(".save-state")).toHaveText("1 celdas sin guardar");
+  await page.keyboard.press("Control+Home");
   await expect(cell(page, 0, "origin")).toHaveText("Cambio pendiente");
   await page.getByRole("button", { name: "Actualizar", exact: true }).click();
   await expect(cell(page, 0, "origin")).toHaveText("Cambio pendiente");
@@ -844,21 +874,22 @@ test("read-only roles cannot stage or submit spreadsheet changes", async ({
   expect(requests.filter((r) => r.method === "PATCH")).toHaveLength(0);
 });
 
-test("CSV exports the displayed page and neutralizes spreadsheet formulas", async ({
+test("CSV exports every row of the sheet and neutralizes spreadsheet formulas", async ({
   page,
 }) => {
-  await mock(page);
+  await mock(page, { count: 65 });
   await pasteCells(page, 0, "sender", '=HYPERLINK("https://example.com")');
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Exportar página CSV" }).click();
+  await page.getByRole("button", { name: "Exportar hoja CSV" }).click();
   const download = await downloadPromise;
   const stream = await download.createReadStream();
   let csv = "";
   for await (const chunk of stream!) csv += chunk.toString();
-  expect(download.suggestedFilename()).toBe("master-Analista de prueba-pagina-1.csv");
+  expect(download.suggestedFilename()).toBe("master-Analista de prueba.csv");
   expect(csv).toContain("'" + '=HYPERLINK(""https://example.com"")');
   expect(csv).toContain("Referencia,Estado,BU,Tipo de operación,Empresa,Fecha de embarque");
-  expect(csv.split("\r\n")).toHaveLength(9);
+  expect(csv).toContain("RM1-0065SI26-M01-MAT");
+  expect(csv.split("\r\n")).toHaveLength(66);
 });
 
 test("cell actions support touch editing, Escape and save without leaving the editor", async ({
@@ -915,7 +946,7 @@ test("rapid arrow navigation scrolls within the grid and keeps the active cell v
   await page.keyboard.press("ArrowRight");
   await expect(cell(page, 45, "status")).toBeFocused();
   const left = await cell(page, 45, "status").boundingBox();
-  const gutter = await page.locator("tbody .row-number").nth(45).boundingBox();
+  const gutter = await cell(page, 45, "status").locator("..").locator(".row-number").boundingBox();
   expect(left!.x).toBeGreaterThanOrEqual(gutter!.x + gutter!.width - 1);
   await page.keyboard.press("Control+Home");
   await expect(cell(page, 0, "reference_raw")).toBeFocused();
@@ -1234,7 +1265,7 @@ test("Excel shortcuts fill, undo, redo, find and select a row or column", async 
   await expect(second).toHaveText(await top.innerText());
 
   await page.keyboard.press("Control+f");
-  const search = page.getByRole("searchbox", { name: "Buscar en esta página del master" });
+  const search = page.getByRole("searchbox", { name: "Buscar en toda la hoja" });
   await expect(search).toBeFocused();
   await search.fill("shanghai");
   await expect(page.locator(".sheet-find").getByRole("status")).toHaveText("1 de 2");
@@ -1295,7 +1326,7 @@ test("dragging at the edge keeps selecting as the master scrolls horizontally", 
   expect(await page.locator('td[data-row="0"][aria-selected="true"]').count()).toBeGreaterThan(5);
 });
 
-test("Go to cell uses the source letter and jumps to a row on another page", async ({ page }) => {
+test("Go to cell uses the source letter and jumps to a distant row", async ({ page }) => {
   const requests = await mock(page, { count: 65, collapsed: true, profiles: true });
   await cell(page, 0, "reference_raw").click();
   await page.keyboard.press("Control+g");
@@ -1307,15 +1338,14 @@ test("Go to cell uses the source letter and jumps to a row on another page", asy
   await expect(address).toBeFocused();
   await address.fill("$AF$55");
   await address.press("Enter");
-  await expect(cell(page, 4, "master.vessel")).toBeFocused();
+  await expect(cell(page, 54, "master.vessel")).toBeFocused();
   await expect(page.locator(".cell-address")).toHaveText("AF55");
-  await expect(page.locator(".pagination")).toContainText("Página 2");
-  expect(requests.filter(r => r.path === "/masters/shipments").at(-1)?.query.get("offset")).toBe("50");
+  expect(requests.filter(r => r.path === "/masters/shipments")).toHaveLength(1);
 
   await page.getByRole("button", { name: "Ir a celda. Celda actual: AF55", exact: true }).click();
   await expect(address).toBeFocused();
   await address.press("Escape");
-  await expect(cell(page, 4, "master.vessel")).toBeFocused();
+  await expect(cell(page, 54, "master.vessel")).toBeFocused();
 });
 
 test("sorting from a master header respects pending edits and the current filter", async ({ page }) => {
@@ -1331,10 +1361,10 @@ test("sorting from a master header respects pending edits and the current filter
   await expect(sort.locator("..")).toHaveAttribute("aria-sort", "ascending");
   await expect(cell(page, 0, "origin")).toBeFocused();
   const query = requests.filter(r => r.path === "/masters/shipments").at(-1)!.query;
-  expect(Object.fromEntries(query)).toMatchObject({ owner_id: "owner-1", offset: "0", sort_by: "origin", sort_direction: "asc" });
+  expect(Object.fromEntries(query)).toMatchObject({ owner_id: "owner-1", sheet: "true", sort_by: "origin", sort_direction: "asc" });
 });
 
-test("sorting uses the entire filtered master rather than the visible page", async ({ page }) => {
+test("sorting requests the entire filtered master", async ({ page }) => {
   await mock(page, { count: 65, profiles: true });
   await page.getByText("Más filtros", { exact: true }).click();
   await page.getByLabel("Ordenar columna del master").selectOption("master.sec");
@@ -1347,6 +1377,6 @@ test("sorting uses the entire filtered master rather than the visible page", asy
   const url = new URL((await order).url());
   expect(url.searchParams.get("sort_direction")).toBe("desc");
   expect(url.searchParams.get("owner_id")).toBe("owner-1");
-  expect(url.searchParams.get("offset")).toBe("0");
+  expect(url.searchParams.get("sheet")).toBe("true");
   await expect(page.locator(".master-order-label")).toContainText("descendente");
 });

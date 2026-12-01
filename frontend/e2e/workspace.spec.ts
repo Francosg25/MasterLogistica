@@ -183,7 +183,9 @@ function setupMetrics(page: Page) {
           business_unit: unit === "M23" ? [m23] : [m01, m23],
           operation: [row("LI", 7, 500), row("SI", 3, 500, 425)],
           concept: [row("FREIGHT", 0, 1000, 925)],
-          supplier: [row("=Proveedor de prueba", 0, 1000, 925)],
+          supplier: unit === "M23" || currency === "MXN"
+            ? [row("Agencia Norte", 0, +m23.billing.billed, +m23.billing.applied)]
+            : [row("=Proveedor de prueba", 0, 450, 375), row("Agencia Norte", 0, 425), row("Carga Express", 0, 125)],
           status: [row("IN_TRANSIT", 10, 0)],
         },
       },
@@ -232,6 +234,42 @@ test("metrics exposes spend shares, filters the dashboard, and exports the selec
   await page.getByLabel("Mes inicial").fill("2026-12");
   await page.getByRole("button", { name: "Aplicar", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("hasta 12 meses");
+});
+
+test("supplier charts compare billed, applied and pending amounts and open the filtered invoices", async ({ page }) => {
+  await setup(page);
+  await setupMetrics(page);
+  await page.route("**/api/v1/analytics/invoices?*", route => route.fulfill({
+    json: { items: [demoInvoices[0]], total: 1, limit: 20, offset: 0 },
+  }));
+  await navigate(page, "Métricas");
+  const comparison = page.getByRole("region", { name: "Comparación por proveedor" });
+  const high = comparison.getByRole("region", { name: "Mayores importes" });
+  const low = comparison.getByRole("region", { name: "Menores importes" });
+  await expect(high.getByRole("button").first()).toHaveText(/Proveedor de prueba.*450.00 USD/);
+  await expect(low.getByRole("button").first()).toHaveText(/Carga Express.*125.00 USD/);
+  await comparison.getByRole("button", { name: "Aplicado a provisiones" }).click();
+  await expect(high.getByRole("button").first()).toHaveText(/Agencia Norte.*425.00 USD/);
+  await comparison.getByRole("button", { name: "Pendiente de aplicar" }).click();
+  await expect(high.getByRole("button").first()).toHaveText(/Proveedor de prueba.*75.00 USD/);
+  await expect(low.getByRole("button").first()).toContainText("0.00 USD");
+
+  const invoices = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/analytics/invoices"));
+  await high.getByRole("button").first().click();
+  const params = new URL((await invoices).url()).searchParams;
+  expect(Object.fromEntries(params)).toMatchObject({
+    category: "supplier", category_key: "=Proveedor de prueba", currency: "USD",
+    from_month: "2026-06-01", to_month: "2026-11-01",
+  });
+  await expect(page.locator(".finance-table")).toBeVisible();
+  await page.getByRole("button", { name: "Volver a métricas" }).click();
+  await expect(comparison).toBeFocused();
+  await expect(comparison.getByRole("button", { name: "Pendiente de aplicar" })).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByLabel("Moneda", { exact: true }).selectOption("MXN");
+  await page.getByRole("button", { name: "Aplicar", exact: true }).click();
+  await comparison.getByRole("button", { name: "Facturado", exact: true }).click();
+  await expect(comparison.getByRole("region", { name: "Importe del proveedor" })).toContainText("10,000.00 MXN");
 });
 
 test("metrics stays within a desktop viewport and opens the selected monthly report", async ({ page }) => {

@@ -48,7 +48,7 @@
         <button type="button" (click)="openFind()">Buscar celdas <kbd>Ctrl+F</kbd></button>
         <button type="button" (click)="openGoTo()">Ir a celda <kbd>Ctrl+G</kbd></button>
         <button type="button" (click)="sortActiveColumn()" [disabled]="saving()">Ordenar la columna seleccionada</button>
-        <button type="button" (click)="selectPage()">Seleccionar página <kbd>Ctrl+A</kbd></button>
+        <button type="button" (click)="selectSheet()">Seleccionar toda la hoja <kbd>Ctrl+A</kbd></button>
         @if (!readOnly()) {
           <button type="button" (click)="fill('down')">Rellenar hacia abajo <kbd>Ctrl+D</kbd></button>
           <button type="button" (click)="fill('right')">Rellenar hacia la derecha <kbd>Ctrl+R</kbd></button>
@@ -56,6 +56,7 @@
         <dl>
           <div><dt>Fila / columna</dt><dd>Mayús+Espacio / Ctrl+Espacio</dd></div>
           <div><dt>Saltar entre datos</dt><dd>Ctrl+flecha</dd></div>
+          <div><dt>Inicio / fin de la hoja</dt><dd>Ctrl+Inicio / Ctrl+Fin</dd></div>
           <div><dt>Ampliar rango una celda</dt><dd>Mayús+flecha</dd></div>
           <div><dt>Ampliar rango por bloques</dt><dd>Ctrl+Mayús+flecha</dd></div>
           <div><dt>Copiar / pegar</dt><dd>Ctrl+C / Ctrl+V</dd></div>
@@ -67,16 +68,16 @@
     }
   </div>
   <button class="button secondary" (click)="activity.emit(rows()[active().row])" [disabled]="saving() || !rows()[active().row]"><app-icon name="history" />Movimientos de referencia</button>
-  <button class="button subtle" (click)="exportPage()" [disabled]="saving()">
-    <app-icon name="download" />Exportar página CSV
+  <button class="button subtle" (click)="exportSheet()" [disabled]="saving()">
+    <app-icon name="download" />Exportar hoja CSV
   </button>
 </div>
 @if (findOpen()) {
-  <div class="sheet-find" role="search" aria-label="Buscar en las celdas visibles">
+  <div class="sheet-find" role="search" aria-label="Buscar celdas del master">
     <app-icon name="search" />
-    <label class="sr-only" for="sheet-find-text">Buscar en esta página del master</label>
-    <input id="sheet-find-text" type="search" [value]="findText()" (input)="updateFind($any($event.target).value)" (keydown)="findKey($event)" placeholder="Buscar en esta página…" maxlength="160" />
-    <span role="status">{{ !findText().trim() ? 'Página actual' : found().length ? (foundIndex() + 1) + ' de ' + found().length : 'Sin coincidencias' }}</span>
+    <label class="sr-only" for="sheet-find-text">Buscar en toda la hoja</label>
+    <input id="sheet-find-text" type="search" [value]="findText()" (input)="updateFind($any($event.target).value)" (keydown)="findKey($event)" placeholder="Buscar en toda la hoja…" maxlength="160" />
+    <span role="status">{{ !findText().trim() ? 'Toda la hoja' : found().length ? (foundIndex() + 1) + ' de ' + found().length : 'Sin coincidencias' }}</span>
     <button class="button subtle" type="button" (click)="findNext(-1)" [disabled]="!found().length" aria-label="Coincidencia anterior">‹</button>
     <button class="button subtle" type="button" (click)="findNext(1)" [disabled]="!found().length" aria-label="Coincidencia siguiente">›</button>
     <button class="button subtle" type="button" (click)="closeFind()" aria-label="Cerrar búsqueda de celdas">×</button>
@@ -88,8 +89,7 @@
 @if (error()) {
   <p class="error sheet-message" role="alert">{{ error() }}</p>
 }
-@for (row of rows(); track row.id) {
-  @if (issues()[row.id]) {
+@for (row of problemRows(); track row.id) {
     <div class="row-issue">
       <span>{{ row.reference_raw }} · {{ issues()[row.id] }}</span
       ><button
@@ -100,7 +100,6 @@
         Recargar fila
       </button>
     </div>
-  }
 }
 <div class="formula-bar">
   <div class="cell-location">
@@ -145,13 +144,15 @@
   }
 </div>
 <div
+  #sheetViewport
   class="sheet-scroll"
   [style.--sheet-font-size]="14 * zoom() / 100 + 'px'"
-  [style.--sheet-row-height]="40 * zoom() / 100 + 'px'"
+  [style.--sheet-row-height]="rowHeight() + 'px'"
   role="region"
   aria-label="Hoja del master"
   (copy)="copy($event)"
   (paste)="paste($event)"
+  (scroll)="onScroll()"
 >
   <table
     class="spreadsheet"
@@ -160,6 +161,7 @@
     aria-label="Embarques del master"
     aria-describedby="master-edit-help"
     [attr.aria-readonly]="readOnly()"
+    [attr.aria-rowcount]="rows().length + 1"
     [attr.aria-busy]="saving()"
     aria-multiselectable="true"
   >
@@ -180,7 +182,7 @@
           </th>
         }
       </tr>
-      <tr>
+      <tr aria-rowindex="1">
         <th class="row-number" scope="col">#</th>
         @for (column of columns(); track column.key; let c = $index) {
           <th [sortHeader]="column.label" [direction]="columnOrder(column.key)" [first]="firstOrder(column)"
@@ -189,8 +191,14 @@
       </tr>
     </thead>
     <tbody>
-      @for (row of rows(); track row.id; let r = $index) {
+      @for (entry of renderedRows(); track entry.row.id) {
+        @let row = entry.row;
+        @let r = entry.index;
+        @if (entry.gap) {
+          <tr class="sheet-spacer" aria-hidden="true"><td [attr.colspan]="columns().length + 1" [style.height.px]="entry.gap * rowHeight()"></td></tr>
+        }
         <tr
+          [attr.aria-rowindex]="r + 2"
           [class.row-pending]="drafts()[row.id]"
           [class.row-failed]="issues()[row.id]"
         >
@@ -199,7 +207,7 @@
             scope="row"
             [class.active-column]="active().row === r"
           >
-            <button type="button" class="sheet-header-select" tabindex="-1" (click)="selectRow(r)" [attr.title]="'Seleccionar fila ' + (offset() + r + 1)">{{ offset() + r + 1 }}</button>
+            <button type="button" class="sheet-header-select" tabindex="-1" (click)="selectRow(r)" [attr.title]="'Seleccionar fila ' + (r + 1)">{{ r + 1 }}</button>
           </th>
           @for (column of columns(); track column.key; let c = $index) {
             <td
@@ -208,7 +216,7 @@
               [attr.data-col]="c"
               [attr.data-field]="column.key"
               [attr.tabindex]="isActive(r, c) ? 0 : -1"
-              [attr.aria-label]="column.label + ', fila ' + (offset() + r + 1)"
+              [attr.aria-label]="column.label + ', fila ' + (r + 1)"
               [attr.aria-description]="column.key === 'reference_raw' ? 'Ctrl+Enter abre el detalle del embarque.' : null"
               [attr.aria-selected]="isSelected(r, c)"
               [attr.aria-readonly]="!editable(r, c)"
@@ -277,12 +285,15 @@
           }
         </tr>
       }
+      @if (trailingRows()) {
+        <tr class="sheet-spacer" aria-hidden="true"><td [attr.colspan]="columns().length + 1" [style.height.px]="trailingRows() * rowHeight()"></td></tr>
+      }
     </tbody>
   </table>
 </div>
-<p class="sr-only" id="master-edit-help">Escribe en una celda seleccionada y pulsa una flecha para confirmar y moverte. Usa F2 o doble clic para editar el valor actual con el cursor. Enter confirma y baja una fila; Tab avanza de columna; Escape cancela. Arrastra para seleccionar un rango. En esta página, Ctrl+flecha salta entre datos, Mayús+flecha amplía la selección una celda y Ctrl+Mayús+flecha la amplía por bloques. Ctrl+G va a una dirección de celda del master. Ctrl+S guarda, Ctrl+F busca y Ctrl+Enter abre el detalle del embarque.</p>
+<p class="sr-only" id="master-edit-help">Escribe en una celda seleccionada y pulsa una flecha para confirmar y moverte. Usa F2 o doble clic para editar el valor actual con el cursor. Enter confirma y baja una fila, Tab avanza de columna y Escape cancela. Arrastra para seleccionar un rango. Ctrl+flecha salta entre datos, Mayús+flecha amplía la selección una celda y Ctrl+Mayús+flecha la amplía por bloques. Ctrl+G va a una celda y Ctrl+F busca en toda la hoja. Ctrl+S guarda y Ctrl+Enter abre el detalle del embarque.</p>
 <datalist id="master-status-options">
-  @for (code of statusCodes; track code) { <option [value]="status[code] || code">{{ code }}</option> }
+  @for (code of statusCodes(); track code) { <option [value]="status[code] || code">{{ code }}</option> }
 </datalist>
 <datalist id="master-unit-options">
   @for (code of businessUnits(); track code) { <option [value]="code"></option> }

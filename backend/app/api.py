@@ -492,21 +492,24 @@ def master_shipments(
     session: DB,
     limit: Limit = 50,
     offset: Offset = 0,
+    sheet: bool = False,
+    owner_id: UUID | None = None,
     sort_by: Annotated[str, Query(max_length=64)] = "",
     sort_direction: Literal["asc", "desc"] = "asc",
     statement=Depends(master_statement),
 ):
     if sort_by:
         statement = statement.order_by(master_order(sort_by, sort_direction))
-    return page(
-        session,
-        statement.order_by(
-            Shipment.created_at.desc(), Shipment.reference_sequence.asc().nulls_last(), Shipment.id
-        ),
-        ShipmentRead,
-        limit,
-        offset,
+    statement = statement.order_by(
+        Shipment.created_at.desc(), Shipment.reference_sequence.asc().nulls_last(), Shipment.id
     )
+    if sheet:
+        if owner_id is None:
+            raise HTTPException(422, "Selecciona un responsable para cargar la hoja completa")
+        # One ordered result keeps the counts and spreadsheet indexes consistent.
+        rows = session.scalars(statement).all()
+        return {"items": rows, "total": len(rows), "limit": len(rows), "offset": 0}
+    return page(session, statement, ShipmentRead, limit, offset)
 
 
 @router.get("/masters/summary", tags=["Masters"])

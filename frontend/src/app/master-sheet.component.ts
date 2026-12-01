@@ -4,11 +4,13 @@ import {
   ElementRef,
   HostListener,
   OnDestroy,
+  afterNextRender,
   computed,
   inject,
   input,
   output,
   signal,
+  viewChild,
 } from "@angular/core";
 import { ApiError, ApiService } from "./api.service";
 import { Shipment, STATUS, Supplier, OPERATIONS, masterOperationValue, masterStatusValue, supplierValues } from "./types";
@@ -43,6 +45,7 @@ const ARROW_STEPS = new Map<string, readonly [number, number]>([
   ["ArrowLeft", [0, -1]],
   ["ArrowRight", [0, 1]],
 ]);
+const ROW_OVERSCAN = 6;
 
 @Component({
   selector: "master-sheet",
@@ -61,8 +64,6 @@ export class MasterSheetComponent implements OnDestroy {
   readOnly = input(true);
   readOnlyReason = input("Tu perfil permite consultar esta hoja. La edición requiere permisos de Operaciones o Administración.");
   practice = input(false);
-  offset = input(0);
-  totalRows = input(0);
   suppliers = input<Supplier[]>([]);
   businessUnits = input<string[]>([]);
   masterName = input("");
@@ -70,7 +71,6 @@ export class MasterSheetComponent implements OnDestroy {
   activity = output<Shipment>();
   updated = output<Shipment>();
   sorted = output<TableOrder>();
-  goToPage = output<{ index: number; col: number }>();
   drafts = signal<Changes>({});
   saving = signal(false);
   error = signal("");
@@ -126,11 +126,62 @@ export class MasterSheetComponent implements OnDestroy {
   readonly goToOpen = signal(false);
   readonly goToError = signal("");
   private focusFrame = 0;
+  private readonly viewport = viewChild.required<ElementRef<HTMLDivElement>>("sheetViewport");
+  private readonly scrollTop = signal(0);
+  private readonly viewportHeight = signal(0);
+  private resizeObserver?: ResizeObserver;
   private rangeDrag?: RangeDrag;
   private dragFrame = 0;
   private ignoreDragClick = false;
   zoom = signal(this.loadZoom());
   readonly zoomLevels = [100, 115, 130];
+  readonly rowHeight = computed(() => 40 * this.zoom() / 100);
+  private readonly firstVisibleRow = computed(() => Math.floor(this.scrollTop() / this.rowHeight()));
+  private readonly activeRow = computed(() => this.active().row);
+  readonly renderedRows = computed(() => {
+    const rows = this.rows();
+    const first = this.firstVisibleRow();
+    const start = Math.max(0, first - ROW_OVERSCAN);
+    const end = Math.min(rows.length, first + Math.ceil(this.viewportHeight() / this.rowHeight()) + ROW_OVERSCAN + 1);
+    const indexes: number[] = [];
+    const active = this.activeRow();
+    // Keep the focused row mounted while scrolling so editing and keystrokes still go to the selected cell.
+    if (active < start && rows[active]) indexes.push(active);
+    for (let index = start; index < end; index++) indexes.push(index);
+    if (active >= end && rows[active]) indexes.push(active);
+    let previous = -1;
+    return indexes.map(index => {
+      const gap = index - previous - 1;
+      previous = index;
+      return { row: rows[index], index, gap };
+    });
+  });
+  readonly trailingRows = computed(() => this.rows().length - (this.renderedRows().at(-1)?.index ?? -1) - 1);
+  readonly problemRows = computed(() => {
+    const issues = this.issues();
+    return Object.keys(issues).length ? this.rows().filter(row => issues[row.id]) : [];
+  });
+  constructor() {
+    afterNextRender(() => {
+      const viewport = this.viewport().nativeElement;
+      this.viewportHeight.set(viewport.clientHeight);
+      this.resizeObserver = new ResizeObserver(() => this.viewportHeight.set(viewport.clientHeight));
+      this.resizeObserver.observe(viewport);
+    });
+  }
+  onScroll(): void {
+    const viewport = this.viewport().nativeElement;
+    const first = this.firstVisibleRow();
+    this.scrollTop.set(viewport.scrollTop);
+    if (this.firstVisibleRow() === first) return;
+    const document = viewport.ownerDocument;
+    const focused = document.activeElement;
+    this.changeDetector.detectChanges();
+    // Moving a retained table row can drop DOM focus even though its cell still exists.
+    if (document.activeElement === document.body && focused instanceof HTMLElement && viewport.contains(focused)) {
+      focused.focus({ preventScroll: true });
+    }
+  }
   private loadZoom(): number {
     try {
       const value = Number(localStorage.getItem("masterlogistica.sheet-zoom"));
@@ -146,11 +197,12 @@ export class MasterSheetComponent implements OnDestroy {
   }
   tableWidth = computed(() => 44 + this.columns().reduce((sum, column) => sum + column.width * this.zoom() / 100, 0));
   ngOnDestroy(): void {
+    this.resizeObserver?.disconnect();
     cancelAnimationFrame(this.focusFrame);
     this.stopDrag();
   }
   readonly status = STATUS;
-  get statusCodes(): string[] { return [...new Set([...Object.keys(STATUS), ...this.rows().map(row => row.status).filter(Boolean)])]; }
+  readonly statusCodes = computed(() => [...new Set([...Object.keys(STATUS), ...this.rows().map(row => row.status).filter(Boolean)])]);
   readonly operations = OPERATIONS;
   readonly operationCodes = Object.keys(OPERATIONS);
   private supplierNames = computed(() => new Map(this.suppliers().map(s => [s.id, s.legal_name])));
@@ -213,10 +265,7 @@ export class MasterSheetComponent implements OnDestroy {
       0,
     ),
   );
-  address = computed(
-    () =>
-      this.letter(this.active().col) + (this.offset() + this.active().row + 1),
-  );
+  address = computed(() => this.letter(this.active().col) + (this.active().row + 1));
   activeColumn = computed(() => this.columns()[this.active().col]);
   activeValue = computed(() => {
     const row = this.rows()[this.active().row];
@@ -292,9 +341,8 @@ export class MasterSheetComponent implements OnDestroy {
       const { row, col } = this.active();
       const host = this.element.nativeElement;
       const cell = host.querySelector<HTMLElement>(`[data-row="${row}"][data-col="${col}"]`);
-      const viewport = host.querySelector<HTMLElement>(".sheet-scroll");
-      if (!cell || !viewport || this.editing()) return;
-      if (!preserveFocus) cell.focus({ preventScroll: true });
+      const viewport = this.viewport().nativeElement;
+      if (!cell || (this.editing() && !preserveFocus)) return;
       const box = viewport.getBoundingClientRect();
       const target = cell.getBoundingClientRect();
       const headers = host.querySelector("thead")!.getBoundingClientRect().height;
@@ -309,6 +357,8 @@ export class MasterSheetComponent implements OnDestroy {
       if (target.height > bottom - top) viewport.scrollTop += target.top - top;
       else if (target.top < top) viewport.scrollTop -= top - target.top;
       else if (target.bottom > bottom) viewport.scrollTop += target.bottom - bottom;
+      this.onScroll();
+      if (!preserveFocus) cell.focus({ preventScroll: true });
     };
     if (immediate) reveal();
     else this.focusFrame = requestAnimationFrame(reveal);
@@ -360,18 +410,12 @@ export class MasterSheetComponent implements OnDestroy {
     const match = /^\$?([A-Z]+)\$?([1-9][0-9]*)$/.exec(address);
     const col = match ? this.columns().findIndex((_, c) => this.letter(c) === match[1]) : -1;
     const index = match ? Number(match[2]) - 1 : -1;
-    if (col < 0 || index < 0 || index >= this.totalRows()) {
+    if (col < 0 || index < 0 || index >= this.rows().length) {
       this.goToError.set(`Ingresa una celda del master, por ejemplo ${this.address()}.`);
       return;
     }
-    const row = index - this.offset();
-    if (this.rows()[row]) {
-      this.closeGoTo();
-      this.pick(row, col);
-    } else {
-      this.closeGoTo(true);
-      this.goToPage.emit({ index, col });
-    }
+    this.closeGoTo();
+    this.pick(index, col);
   }
   startRange(event: PointerEvent, row: number, col: number): void {
     this.stopDrag();
@@ -443,6 +487,7 @@ export class MasterSheetComponent implements OnDestroy {
     if (scroll) {
       view.scrollLeft += speed(drag.x, left, right);
       view.scrollTop += speed(drag.y, top, bottom);
+      this.onScroll();
     }
     const cell = view.ownerDocument.elementFromPoint(
       Math.max(left, Math.min(right, drag.x)), Math.max(top, Math.min(bottom, drag.y)),
@@ -478,6 +523,7 @@ export class MasterSheetComponent implements OnDestroy {
     // Render and focus before returning the first key event. Deferring focus
     // loses subsequent characters when typing quickly into a selected cell.
     this.changeDetector.detectChanges();
+    this.focus(true, true);
     const control = this.element.nativeElement.querySelector<HTMLInputElement>(".cell-input");
     control?.focus({ preventScroll: true });
     if (initial === undefined && control?.type === "text") control.select();
@@ -541,7 +587,7 @@ export class MasterSheetComponent implements OnDestroy {
       const prepared = cells.filter(cell => this.columns()[cell.col]?.kind !== "sequence").map((cell) => {
         if (!this.rows()[cell.row] || !this.columns()[cell.col])
           throw new Error(
-            "El pegado excede las filas o columnas de esta página.",
+            "El pegado excede las filas o columnas de esta hoja.",
           );
         if (!this.editable(cell.row, cell.col))
           throw new Error(
@@ -643,7 +689,7 @@ export class MasterSheetComponent implements OnDestroy {
     const filled = (i: number) => this.value(rows[vertical ? i : row], columns[vertical ? col : i]).length > 0;
     if (index !== edge) {
       // Within a filled block, stop at its edge. Across a gap, stop at the next
-      // filled cell or at the edge of the loaded page.
+      // filled cell or at the edge of the sheet.
       const insideBlock = filled(index) && filled(index + step);
       do {
         index += step;
@@ -707,7 +753,7 @@ export class MasterSheetComponent implements OnDestroy {
     }
     if (command && key === "a") {
       event.preventDefault();
-      this.selectPage();
+      this.selectSheet();
       return;
     }
     if (event.key === " " && (command || event.shiftKey)) {
@@ -729,9 +775,9 @@ export class MasterSheetComponent implements OnDestroy {
     }
     if (event.key === "PageUp" || event.key === "PageDown") {
       event.preventDefault();
-      const viewport = this.element.nativeElement.querySelector<HTMLElement>(".sheet-scroll");
-      const cell = this.element.nativeElement.querySelector<HTMLElement>("td");
-      const step = Math.max(1, Math.floor(((viewport?.clientHeight ?? 300) - 64) / (cell?.offsetHeight ?? 40)) - 1);
+      const viewport = this.viewport().nativeElement;
+      const headerHeight = viewport.querySelector("thead")!.offsetHeight;
+      const step = Math.max(1, Math.floor((viewport.clientHeight - headerHeight) / this.rowHeight()) - 1);
       this.move(step * (event.key === "PageUp" ? -1 : 1), 0, event.shiftKey);
       return;
     }
@@ -772,7 +818,7 @@ export class MasterSheetComponent implements OnDestroy {
     this.anchor.set(anchor);
     this.focus();
   }
-  selectPage() {
+  selectSheet() {
     this.selectBlock({row: 0, col: 0}, {row: this.rows().length - 1, col: this.columns().length - 1});
   }
   selectRow(row: number) {
@@ -1097,7 +1143,7 @@ export class MasterSheetComponent implements OnDestroy {
       ? `"${value.replace(/"/g, '""')}"`
       : value;
   }
-  exportPage(): void {
+  exportSheet(): void {
     if (!this.commit()) return;
     const safe = (value: string) =>
       this.quote(/^[=+@\-\t\r]/.test(value) ? "'" + value : value, ",");
@@ -1118,7 +1164,7 @@ export class MasterSheetComponent implements OnDestroy {
     );
     const link = document.createElement("a");
     link.href = url;
-    link.download = `master-${this.masterName()}-pagina-${this.offset() + 1}.csv`;
+    link.download = `master-${this.masterName()}.csv`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }

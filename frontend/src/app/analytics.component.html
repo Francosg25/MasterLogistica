@@ -133,6 +133,53 @@
         </section>
       </div>
 
+      @if (d.summary.billing) {
+        <section class="analytics-panel suppliers-panel" id="analytics-suppliers" tabindex="-1" aria-labelledby="analytics-suppliers-title">
+          @let comparison = supplierComparison();
+          <header class="analytics-panel-head">
+            <div>
+              <h2 id="analytics-suppliers-title">Comparación por proveedor</h2>
+              <p>{{ count(comparison.count) }} {{ comparison.count === 1 ? 'proveedor con facturas' : 'proveedores con facturas' }} · {{ d.currency }}</p>
+            </div>
+            @if (comparison.count) {
+              <div class="analytics-segments" role="group" aria-label="Importe para comparar proveedores">
+                @for (measure of supplierMeasures; track measure.id) {
+                  <button type="button" [attr.aria-pressed]="supplierMeasure() === measure.id" (click)="supplierMeasure.set(measure.id)">{{ measure.label }}</button>
+                }
+              </div>
+            }
+          </header>
+          @if (comparison.count) {
+            <div class="supplier-rankings" [class.single-ranking]="comparison.groups.length === 1">
+              @for (group of comparison.groups; track group.title; let groupIndex = $index) {
+                <section class="supplier-ranking" [class.lower-ranking]="groupIndex === 1" [attr.aria-labelledby]="'supplier-ranking-' + groupIndex">
+                  <h3 [id]="'supplier-ranking-' + groupIndex">{{ group.title }}</h3>
+                  <ol role="list">
+                    @for (item of group.items; track item.row.key) {
+                      <li>
+                        <button class="supplier-chart-row" type="button" (click)="openInvoices(item.row, 'supplier', 'suppliers')"
+                          [attr.aria-label]="item.label + ', ' + money(item.amount) + '. Ver facturas'" [title]="'Ver facturas de ' + item.label">
+                          <span class="supplier-chart-name">{{ item.label }}</span>
+                          <strong>{{ money(item.amount) }}</strong>
+                          <app-icon name="arrow" aria-hidden="true" />
+                          <span class="supplier-chart-track" aria-hidden="true"><i [style.width.%]="item.width"></i></span>
+                        </button>
+                      </li>
+                    }
+                  </ol>
+                </section>
+              }
+            </div>
+            <footer class="supplier-chart-footer">
+              <p>El importe aplicado corresponde a la conciliación de provisiones. Confirmar pagos requiere el registro de Tesorería.</p>
+              <button type="button" class="text-action" (click)="focusBreakdown('supplier', 'billing')">Ver todos los proveedores <app-icon name="arrow" /></button>
+            </footer>
+          } @else {
+            <p class="trend-empty">Sin facturas de proveedores para esta selección.</p>
+          }
+        </section>
+      }
+
       <section class="analytics-panel breakdown-panel" id="analytics-details" tabindex="-1" aria-labelledby="analytics-breakdown-title">
         <header class="analytics-panel-head">
           <div><h2 id="analytics-breakdown-title">Desglose del periodo</h2><p>{{ canReadBilling() ? 'Abre las facturas de cada categoría y pulsa un encabezado para cambiar el orden.' : 'Compara categorías y pulsa Operaciones para cambiar el orden.' }}</p></div>

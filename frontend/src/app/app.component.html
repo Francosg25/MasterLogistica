@@ -284,14 +284,11 @@
                 [practice]="practice()"
                 [suppliers]="suppliers()"
                 [businessUnits]="unitCodes()"
-                [offset]="offset()"
-                [totalRows]="total()"
                 [masterName]="ownerName(masterOwner())"
                 (opened)="open($event)"
                 (activity)="activity.set($event)"
                 (updated)="updateSheetRow($event)"
                 (sorted)="sortMaster($event)"
-                (goToPage)="goToMasterCell($event)"
               />
             }
             <footer class="table-footer">
@@ -299,10 +296,9 @@
                 ><app-icon name="grid" /> {{ ownerName(masterOwner()) }} ·
                 Vista de operaciones</span
               >
-              <span
-                >{{ total() ? offset() + 1 : 0 }}–{{ lastItem() }} de
-                {{ total() }} operaciones</span
-              >
+              @if (!loading() && !error()) {
+                <span class="sheet-total">{{ rows().length }} {{ rows().length === 1 ? 'operación' : 'operaciones' }}</span>
+              }
               @if (ordering().key) {
                 <span class="master-order-label" [title]="sortLabel()">Orden: {{ sortLabel() }} · {{ ordering().direction === 'asc' ? 'ascendente' : 'descendente' }}</span>
               }
@@ -312,28 +308,6 @@
                   <button class="icon-button" aria-label="Cerrar aviso" (click)="notice.set('')">×</button>
                 </span>
               }
-              <div class="pagination">
-                <button
-                  class="icon-button"
-                  aria-label="Página anterior"
-                  title="Página anterior"
-                  [disabled]="loading() || offset() === 0 || sheet?.saving()"
-                  (click)="changePage(-1)"
-                >
-                  ‹</button
-                ><span>Página {{ offset() / limit + 1 }}</span
-                ><button
-                  class="icon-button"
-                  aria-label="Página siguiente"
-                  title="Página siguiente"
-                  [disabled]="
-                    loading() || offset() + limit >= total() || sheet?.saving()
-                  "
-                  (click)="changePage(1)"
-                >
-                  ›
-                </button>
-              </div>
             </footer>
           </section>
         }

@@ -333,6 +333,33 @@ def local_financial_environment(tmp_path):
         )
 
 
+def test_complete_master_sheet_keeps_owner_filter_and_sort(local_financial_environment):
+    from tests.test_integration import create_shipment
+
+    e = local_financial_environment
+    rows = [create_shipment(e, origin=f"Origen {index:03d}") for index in range(105)]
+    create_shipment(e, name="two", origin="Origen ajeno")
+    create_shipment(e, business_unit="M45", origin="Origen de otra BU")
+    url = "/api/v1/masters/shipments"
+    params = {
+        "owner_id": str(e["users"]["one"]["id"]),
+        "business_unit": "M23",
+        "sort_by": "origin",
+        "sort_direction": "desc",
+    }
+    headers = e["headers"]("one")
+    response = e["client"].get(url, params={**params, "sheet": "true"}, headers=headers)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["total"] == 105
+    assert [row["id"] for row in result["items"]] == [row["id"] for row in reversed(rows)]
+    assert len(e["client"].get(url, params=params, headers=headers).json()["items"]) == 50
+    assert e["client"].get(url, params={"sheet": "true"}, headers=headers).status_code == 422
+    assert (
+        e["client"].get(url, params={**params, "sheet": "true"}, headers=e["headers"]("two"))
+    ).status_code == 403
+
+
 def test_local_saving_provision_opens_month_and_approves_once(local_financial_environment):
     from app.models import ReconciliationLog
     from tests.test_integration import create_shipment

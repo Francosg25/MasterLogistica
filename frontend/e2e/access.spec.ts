@@ -80,7 +80,7 @@ test("practice edits persist only in the browser, survive reopening and can be r
   await page.getByRole("button", { name: "Practicar con el master", exact: true }).click();
   await expect(page.locator(".demo-banner")).toContainText("Guardado en este navegador");
   const origin = page.locator('td[data-row="0"][data-field="origin"]');
-  await expect(page.locator("tbody tr")).toHaveCount(50);
+  await expect(page.getByRole("grid", { name: "Embarques del master" })).toHaveAttribute("aria-rowcount", "97");
   await origin.dblclick();
   await page.getByLabel("Editar Origin", { exact: true }).fill("Origen ficticio modificado");
   await page.getByLabel("Editar Origin", { exact: true }).press("Enter");
@@ -146,6 +146,6 @@ test("corrupted practice reports the problem and can recover without touching th
   await expect(page.getByRole("alert")).toContainText("No se pudo leer la práctica guardada");
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Restablecer práctica", exact: true }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(50);
+  await expect(page.locator(".sheet-total")).toHaveText("96 operaciones");
   await expect(page.getByRole("button", { name: "Guardar cambios", exact: false })).toBeDisabled();
 });

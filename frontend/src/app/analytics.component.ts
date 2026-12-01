@@ -14,6 +14,22 @@ const fields = [
   { id: "supplier", title: "Por proveedor" },
   { id: "status", title: "Por estado" },
 ] satisfies { id: Breakdown; title: string }[];
+const dimensionTitles: Record<Breakdown, string> = {
+  business_unit: "Unidad de negocio", operation: "Tipo de operación", reference: "Referencia",
+  concept: "Concepto", supplier: "Proveedor", status: "Estado operativo",
+};
+const supplierMeasures = [
+  { id: "billed", label: "Facturado" },
+  { id: "applied", label: "Aplicado a provisiones" },
+  { id: "pending", label: "Pendiente de aplicar" },
+] as const;
+type SupplierMeasure = typeof supplierMeasures[number]["id"];
+
+function amountUnits(value = "0"): bigint {
+  const [whole, fraction = ""] = value.split(".");
+  return BigInt(whole + fraction.padEnd(4, "0").slice(0, 4));
+}
+
 const defaults: AnalyticsQuery = {
   from_month: "", to_month: "", business_unit: "", operation_code: "", company: "", currency: "USD",
 };
@@ -43,6 +59,8 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   readonly view = signal<"billing" | "operations">("billing");
   readonly sort = signal<"billing" | "operations">("billing");
   readonly sortDirection = signal<SortDirection>("desc");
+  readonly supplierMeasures = supplierMeasures;
+  readonly supplierMeasure = signal<SupplierMeasure>("billed");
   readonly referenceSearch = signal("");
   readonly selectedMonth = signal("");
   readonly page = signal(0);
@@ -64,10 +82,7 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   readonly tabs = computed(() => fields.filter(tab =>
     this.canReadBilling() || !["concept", "supplier", "reference"].includes(tab.id),
   ));
-  readonly dimensionTitle = computed(() => ({
-    business_unit: "Unidad de negocio", operation: "Tipo de operación", reference: "Referencia", concept: "Concepto",
-    supplier: "Proveedor", status: "Estado operativo",
-  })[this.dimension()]);
+  readonly dimensionTitle = computed(() => dimensionTitles[this.dimension()]);
   readonly unitCodes = computed(() => [...new Set([
     ...Object.keys(this.catalogs.business_units ?? {}),
     ...(this.data()?.breakdowns.business_unit ?? []).map(row => row.key).filter(key => key !== UNASSIGNED),
@@ -87,6 +102,29 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   readonly topUnit = computed(() => this.best("business_unit", "billing"));
   readonly topConcept = computed(() => this.best("concept", "billing"));
   readonly topSupplier = computed(() => this.best("supplier", "billing"));
+  readonly supplierComparison = computed(() => {
+    const measure = this.supplierMeasure();
+    const ranking = (this.data()?.breakdowns.supplier ?? [])
+      .filter(row => row.key !== UNASSIGNED && row.billing?.invoices)
+      .map(row => {
+        const billed = amountUnits(row.billing!.billed);
+        const applied = amountUnits(row.billing!.applied);
+        const pending = billed > applied ? billed - applied : 0n;
+        return { row, label: this.label("supplier", row.key), units: { billed, applied, pending }[measure] };
+      })
+      .sort((a, b) => a.units === b.units ? a.label.localeCompare(b.label, "es-MX") : a.units > b.units ? -1 : 1);
+    const max = Number(ranking[0]?.units ?? 0n);
+    const count = ranking.length;
+    const highCount = Math.min(5, Math.ceil(count / 2));
+    const lowCount = Math.min(5, count - highCount);
+    const chartRows = (items: typeof ranking) => items.map(({ row, label, units }) => ({
+      row, label, amount: Number(units) / 10000,
+      width: this.share(Number(units), max),
+    }));
+    const groups = [{ title: count === 1 ? "Importe del proveedor" : "Mayores importes", items: chartRows(ranking.slice(0, highCount)) }];
+    if (lowCount) groups.push({ title: "Menores importes", items: chartRows(ranking.slice(-lowCount).reverse()) });
+    return { count, groups };
+  });
   readonly topOperation = computed(() => this.best("operation", "operations"));
   readonly topOperationBilling = computed(() => this.best("operation", "billing"));
   readonly hasActivity = computed(() => {
@@ -225,13 +263,13 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     this.filters.patchValue({from_month: month, to_month: month});
     void this.load();
   }
-  openInvoices(row?: MetricRow) {
+  openInvoices(row?: MetricRow, dimension = this.dimension(), returnTo?: InvoiceSelection["returnTo"]) {
     if (!(row ?? this.data()?.summary)?.billing?.invoices) return;
-    const dimension = this.dimension();
     this.invoicesOpened.emit({
       query: this.applied,
+      returnTo,
       ...(row ? {
-        category: { dimension, key: row.key, label: `${this.dimensionTitle()} · ${this.label(dimension, row.key)}` },
+        category: { dimension, key: row.key, label: `${dimensionTitles[dimension]} · ${this.label(dimension, row.key)}` },
       } : {}),
     });
   }
@@ -239,8 +277,7 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     const rows = this.data()?.breakdowns[dimension] ?? [];
     const values = rows.map(row => {
       if (mode === "operations") return { row, value: BigInt(row.operations) };
-      const [whole, fraction = ""] = (row.billing?.billed ?? "0").split(".");
-      return { row, value: BigInt(whole + fraction.padEnd(4, "0").slice(0, 4)) };
+      return { row, value: amountUnits(row.billing?.billed) };
     });
     return values.sort((a, b) => {
       if (a.value === b.value) return this.label(dimension, a.row.key).localeCompare(this.label(dimension, b.row.key), "es-MX");
