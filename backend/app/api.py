@@ -58,6 +58,7 @@ from app.schemas import (
     ProvisionRead,
     ReferenceInput,
     ShipmentCreate,
+    ShipmentExcelSource,
     ShipmentPatch,
     ShipmentRead,
     SupplierCreate,
@@ -520,6 +521,41 @@ def master_summary(session: DB, statement=Depends(master_statement)):
 @router.get("/shipments/{shipment_id}", response_model=ShipmentRead, tags=["Masters"])
 def shipment_detail(shipment_id: UUID, session: DB, user: Actor):
     return shipment_for(session, user, shipment_id)
+
+
+@router.get(
+    "/shipments/{shipment_id}/excel-source",
+    response_model=ShipmentExcelSource | None,
+    tags=["Masters"],
+)
+def shipment_excel_source(shipment_id: UUID, session: DB, user: Actor):
+    shipment = shipment_for(session, user, shipment_id)
+    source = (shipment.source_metadata or {}).get("master_import", {})
+    values = source.get("original_cells")
+    if values is None:
+        return None
+    headers = source.get("original_headers")
+    if headers is None:
+        owner = session.get(User, shipment.owner_id)
+        layout = LAYOUTS.get(layout_code(owner), {})
+        headers = {field["source_column"]: field["label"] for field in layout.get("fields", [])}
+    formulas = set(source.get("formula_columns", []))
+    return {
+        "filename": source["filename"],
+        "sheet": source["sheet"],
+        "row": source["row"],
+        "cells": [
+            {
+                "column": column,
+                "header": headers.get(column),
+                "value": str(value) if (value := values.get(column)) is not None else None,
+                "formula": column in formulas,
+            }
+            for column in sorted(
+                headers.keys() | values.keys() | formulas, key=lambda c: (len(c), c)
+            )
+        ],
+    }
 
 
 def shipment_supplier_values(session, values):

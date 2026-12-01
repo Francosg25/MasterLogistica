@@ -92,9 +92,9 @@ class DemoHandler(BaseHTTPRequestHandler):
         pass
 
 
-def control_request(state_path, action):
-    data = read_json(state_path)
-    token = data.get("token")
+def control_request(state_path, action, *, token=None):
+    if token is None:
+        token = read_json(state_path).get("token")
     if not isinstance(token, str) or len(token) < 32:
         return None
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -440,7 +440,7 @@ class Native:
         if current:
             if current.get("database") != (str(database) if database else None):
                 raise LocalError(
-                    "Hay una sesion local con otra base. Usa DETENER_LOCAL.cmd antes de cambiar de sesion."
+                    "Hay una sesion local con otra base. Usa INICIAR_LOCAL.cmd stop antes de cambiar de sesion."
                 )
             self.core.say(f"La sesion local ya esta activa ({current['mode']}).")
             if not args.no_browser:
@@ -479,21 +479,22 @@ class Native:
                     self.is_ready = True
                     self.core.say(f"MasterLogistica listo: {URL}")
                     self.core.say(
-                        "Conserva esta ventana abierta. Para detener: Ctrl+C o DETENER_LOCAL.cmd."
+                        "Conserva esta ventana abierta. Para detener: Ctrl+C o INICIAR_LOCAL.cmd stop."
                     )
                     if not args.no_browser:
                         webbrowser.open(URL)
                 if not self.is_ready and time.monotonic() > deadline:
                     raise LocalError(
-                        "No termino el arranque. Revisa VER_LOGS.cmd para identificar el proceso que fallo."
+                        "No termino el arranque. Revisa INICIAR_LOCAL.cmd logs para identificar el proceso que fallo."
                     )
                 self.stop.wait(0.5)
 
-    def stop_session(self):
-        result = control_request(self.state, "stop")
+    def stop_session(self, *, token=None):
+        control = {"token": token} if token is not None else {}
+        result = control_request(self.state, "stop", **control)
         if result:
             deadline = time.monotonic() + 15
-            while control_request(self.state, "status"):
+            while control_request(self.state, "status", **control):
                 if time.monotonic() >= deadline:
                     raise LocalError(
                         "La sesion no termino dentro de la espera. Revisa sus logs."

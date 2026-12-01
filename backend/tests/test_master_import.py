@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.master_layouts import LAYOUTS
 from app.models import ReconciliationLog
+from app.pilot_import import append_records, inferred_master, read_master
+from app.references import normalize_reference
 from tests.test_finance import api
 from tests.test_import_detection import invoice_row
 from tests.test_integration import create_shipment
@@ -199,6 +201,77 @@ def master_import_case(env, ref=REF):
 
 def test_import_master_keeps_identity_links_and_values(local_financial_environment):
     master_import_case(local_financial_environment)
+
+
+def test_pilot_import_keeps_new_rows_and_original_columns(local_financial_environment, tmp_path):
+    env = local_financial_environment
+    original = create_shipment(env, company_code="MXG", sender="Registro editado")
+    old_reference = original["reference_raw"]
+    response = env["client"].patch(
+        f"/api/v1/shipments/{original['id']}",
+        json={"expected_version": original["row_version"], "reference_raw": old_reference + ".DMR"},
+        headers=env["headers"]("one"),
+    )
+    assert response.status_code == 200, response.text
+    original = response.json()
+
+    path = tmp_path / "Master anual Alexa(2).xlsx"
+    header = {"C": "Referencia", "F": "Empresa", "K": "Campo local", "S": "Pedimento 12-123-4567"}
+    path.write_bytes(
+        book(
+            {
+                "Master template": {
+                    1: header,
+                    2: {"C": REF, "F": "MXG", "K": " Primera fila ", "S": "0001234"},
+                    3: {"C": REF + ".1", "F": "MXG", "K": ("9*5", "45")},
+                    4: {"C": old_reference, "F": "MXG", "K": "Cambios que no deben aplicarse"},
+                    5: {"K": "Fila sin referencia"},
+                    6: {"C": "#N/A", "F": "MXG"},
+                    1_048_570: {"C": REF.lower(), "F": "MXT", "K": "Última fila"},
+                }
+            }
+        )
+    )
+    assert inferred_master(path.name) == "ALEXA"
+    records, invalid = read_master(path, "ALEXA")
+    assert len(records) == 4 and invalid == [6]
+    keys = {item.normalized for item in records}
+    with env["app"].state.session_factory.begin() as session:
+        assert append_records(session, records, {normalize_reference(old_reference)}) == (3, 0)
+    with env["app"].state.session_factory.begin() as session:
+        with pytest.raises(ValueError, match="Cambió el master"):
+            append_records(session, records, set())
+        assert append_records(session, records, keys) == (0, 0)
+
+    assert get(env, f"/api/v1/shipments/{original['id']}") == original
+    shipments = get(env, f"{MASTER}/shipments")["items"]
+    assert len(shipments) == 4
+    root = next(row for row in shipments if row["reference_raw"] == REF)
+    movement = next(row for row in shipments if row["reference_raw"] == REF + ".1")
+    duplicate = next(row for row in shipments if row["reference_raw"] == REF.lower())
+    assert movement["parent_shipment_id"] == root["id"] and movement["movement_number"] == 1
+    assert root["master_data"]["pedimento"] == "0001234"
+    assert duplicate["reference_normalized"] is None
+    for row, number, value, formula in (
+        (root, 2, " Primera fila ", False),
+        (movement, 3, "45", True),
+        (duplicate, 1_048_570, "Última fila", False),
+    ):
+        assert row["has_excel_source"]
+        url = f"/api/v1/shipments/{row['id']}/excel-source"
+        source = get(env, url)
+        assert (source["filename"], source["sheet"], source["row"]) == (
+            path.name,
+            "Master template",
+            number,
+        )
+        assert {
+            "column": "K",
+            "header": "Campo local",
+            "value": value,
+            "formula": formula,
+        } in source["cells"]
+        assert env["client"].get(url, headers=env["headers"]("two")).status_code == 404
 
 
 @pytest.mark.integration

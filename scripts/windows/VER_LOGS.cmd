@@ -1,6 +1,6 @@
 @echo off
 setlocal
-call "%~dp0scripts\local.cmd" reset %*
+call "%~dp0..\local.cmd" logs %*
 set "local_result=%ERRORLEVEL%"
-if not "%local_result%"=="0" pause
+pause
 exit /b %local_result%

@@ -5,11 +5,14 @@ import {
   ElementRef,
   ViewChild,
   computed,
+  inject,
   input,
   output,
+  signal,
 } from "@angular/core";
 import { FormBuilder, FormControl, FormRecord, ReactiveFormsModule, Validators } from "@angular/forms";
 import { masterOptions, masterValue } from "./master-layout";
+import { ApiService } from "./api.service";
 import {
   Catalogs,
   COMPANY_CODES,
@@ -21,6 +24,7 @@ import {
   OPERATIONS,
   PROCESSES,
   Shipment,
+  ShipmentExcelSource,
   STATUS,
   Supplier,
   MasterField,
@@ -57,6 +61,10 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
   processes = PROCESSES;
   departments = DEPARTMENTS;
   statusCodes = Object.keys(STATUS);
+  private api = inject(ApiService);
+  excelSource = signal<ShipmentExcelSource | null>(null);
+  excelSourceLoading = signal(false);
+  excelSourceError = signal(false);
   unitCodes = computed(() => Object.keys(this.catalogs().business_units));
   profileSections = computed(() => {
     const fields = this.layout()?.fields ?? [];
@@ -138,6 +146,19 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
   }
   ngAfterViewInit(): void {
     this.dialog.nativeElement.showModal();
+  }
+  async loadExcelSource(event: Event): Promise<void> {
+    const row = this.shipment();
+    if (!(event.target as HTMLDetailsElement).open || !row || this.excelSource() || this.excelSourceLoading()) return;
+    this.excelSourceLoading.set(true);
+    this.excelSourceError.set(false);
+    try {
+      this.excelSource.set(await this.api.request<ShipmentExcelSource | null>(`/shipments/${row.id}/excel-source`));
+    } catch {
+      this.excelSourceError.set(true);
+    } finally {
+      this.excelSourceLoading.set(false);
+    }
   }
   get operation(): string {
     return masterOperationValue(this.form.controls.operation_code.value);

@@ -63,6 +63,7 @@ export interface Shipment {
   parent_shipment_id?: string | null;
   movement_number?: number | null;
   master_data?: Record<string, string | null>;
+  has_excel_source?: boolean;
   reference_sequence?: number | null;
   direction?: string;
   id: string;
@@ -92,6 +93,12 @@ export interface Shipment {
   damaged_material: boolean | null;
   expedited_status: string;
   pfa_approval_code: string | null;
+}
+export interface ShipmentExcelSource {
+  filename: string;
+  sheet: string;
+  row: number;
+  cells: { column: string; header: string | null; value: string | null; formula: boolean }[];
 }
 export interface MasterField {
   key: string;

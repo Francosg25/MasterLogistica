@@ -51,7 +51,7 @@
             <summary>{{ result.columns?.length }} columnas reconocidas@if (result.ignored_columns?.length) { · {{ result.ignored_columns!.length }} sin mapear }</summary>
             <ul>@for (column of result.columns ?? []; track column.column) { <li><strong>{{ column.column }}</strong> {{ column.source }} → {{ column.target }}</li> }</ul>
             @if (result.ignored_columns?.length) {
-              <p>Columnas omitidas: {{ result.ignored_columns!.join(', ') }}.</p>
+              <p>Columnas disponibles en Datos del Excel: {{ result.ignored_columns!.join(', ') }}.</p>
             }
           </details>
           @if (filtered().length > pageSize) {

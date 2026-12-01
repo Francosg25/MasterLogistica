@@ -27,6 +27,7 @@ from app.master_excel import (
     Headers,
     inspect_sheet,
     key,
+    original_row,
     qualified_operation,
     reference_year,
     value_from_cell,
@@ -81,6 +82,7 @@ class Row:
     preview: dict = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    source: dict = field(default_factory=dict)
     duplicate: bool = False
     suffix: str | None = None
     movement: int | None = None
@@ -125,7 +127,7 @@ def row_from_excel(number, cells, formulas, headers: Headers, owner, units, comp
         if name not in ROW_MARKERS
     ):
         return None
-    row = Row(number)
+    row = Row(number, source=original_row(cells, formulas, headers))
     fields, master = {}, {}
     for name, f in headers.mapping.items():
         column = f["column"]
@@ -519,6 +521,7 @@ def confirm(data: ConfirmMasterImport, session: DB, user: MasterWriter, request:
                         "sheet": review["sheet"],
                         "row": item.number,
                         "sha256": review["sha256"],
+                        **item.source,
                     }
                 },
                 **values,
@@ -553,7 +556,13 @@ def confirm(data: ConfirmMasterImport, session: DB, user: MasterWriter, request:
                     "operation_code": row.operation_code,
                     "business_unit": row.business_unit,
                     "master_data": row.master_data,
-                    "source_metadata": row.source_metadata,
+                    "source_metadata": {
+                        "master_import": {
+                            key: value
+                            for key, value in row.source_metadata["master_import"].items()
+                            if key not in item.source
+                        }
+                    },
                 },
             )
         session.commit()

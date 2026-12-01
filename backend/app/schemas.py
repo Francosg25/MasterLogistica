@@ -195,9 +195,15 @@ class ShipmentRead(VersionedRead):
         if hasattr(value, "__table__"):
             from app.master_layouts import stored_master_data
 
-            fields = {name: getattr(value, name) for name in cls.model_fields}
+            fields = {
+                name: getattr(value, name)
+                for name in cls.model_fields
+                if name != "has_excel_source"
+            }
             fields["master_data"] = stored_master_data(value)
             fields["operation_code"] = canonical_operation(fields["operation_code"])
+            source = (value.source_metadata or {}).get("master_import", {})
+            fields["has_excel_source"] = "original_cells" in source
             return fields
         return value
 
@@ -205,6 +211,7 @@ class ShipmentRead(VersionedRead):
     parent_shipment_id: UUID | None = None
     movement_number: int | None = None
     master_data: dict[str, str | None] = Field(default_factory=dict)
+    has_excel_source: bool = False
     company_code: str
     reference_raw: str | None
     reference_normalized: str | None
@@ -235,6 +242,24 @@ class ShipmentRead(VersionedRead):
     damaged_material: bool | None
     expedited_status: str
     pfa_approval_code: str | None
+
+
+class ShipmentExcelCell(Schema):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
+    column: str
+    header: str | None
+    value: str | None
+    formula: bool
+
+
+class ShipmentExcelSource(Schema):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
+    filename: str
+    sheet: str
+    row: int
+    cells: list[ShipmentExcelCell]
 
 
 class IdentifierCreate(Schema):

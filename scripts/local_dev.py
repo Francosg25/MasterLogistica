@@ -449,8 +449,8 @@ class Launcher:
                 return
             time.sleep(2)
         raise LocalError(
-            "Los servicios no quedaron listos. Ejecuta VER_ESTADO.cmd --mode docker "
-            "y VER_LOGS.cmd --mode docker. "
+            "Los servicios no quedaron listos. Ejecuta INICIAR_LOCAL.cmd status --mode docker "
+            "y INICIAR_LOCAL.cmd logs --mode docker. "
             "Se conservaron la base de datos y los contenedores para diagnostico."
         )
 
@@ -513,8 +513,8 @@ class Launcher:
             "Puedes usar Ver demostracion. El acceso real requiere Microsoft Entra configurado."
         )
         self.say(
-            "Para detener: DETENER_LOCAL.cmd --mode docker. "
-            "Para diagnostico: VER_ESTADO.cmd --mode docker y VER_LOGS.cmd --mode docker."
+            "Para detener: INICIAR_LOCAL.cmd stop --mode docker. "
+            "Para diagnostico: INICIAR_LOCAL.cmd status --mode docker y INICIAR_LOCAL.cmd logs --mode docker."
         )
         if not args.no_browser:
             try:
@@ -634,7 +634,7 @@ def main(argv=None):
         return 0
     except KeyboardInterrupt:
         launcher.say(
-            "Se interrumpio la espera. Usa DETENER_LOCAL.cmd para detener los servicios."
+            "Se interrumpio la espera. Usa INICIAR_LOCAL.cmd stop para detener los servicios."
         )
         return 130
     except (LocalError, OSError, ValueError) as error:

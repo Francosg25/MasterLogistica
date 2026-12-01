@@ -47,7 +47,7 @@ En Windows, desde la carpeta principal, ejecuta en CMD o abre con doble clic:
 INICIAR_LOCAL.cmd
 ```
 
-El lanzador inicia los servicios locales y abre **http://127.0.0.1:4200/** cuando responden. Conserva la ventana abierta. Si ya funciona tu instalación de Angular, reutiliza `node_modules`; no cambia `package.json` ni el lock para resolver Rollup. Instala dependencias con el lock solamente cuando faltan, cuando detecta un cambio posterior del lock o si solicitas `--install`.
+El menú reúne el arranque, el cierre, el estado, los logs y la preparación del paquete para servidor. Elige **Abrir aplicación local** para iniciar los servicios y abrir **http://127.0.0.1:4200/**. Conserva la ventana abierta. Si ya funciona tu instalación de Angular, reutiliza `node_modules`; no cambia `package.json` ni el lock para resolver Rollup. Instala dependencias con el lock solamente cuando faltan, cuando detecta un cambio posterior del lock o si solicitas `--install`.
 
 Los locks de Python son universales: excluyen `uvloop` de Windows e incluyen `tzdata` con versión y hashes. El lanzador usa el Python instalado y, en Windows, solicita SQLAlchemy sin sus extensiones compiladas mediante su opción oficial de instalación. Conserva las dependencias que ya satisfacen las versiones fijadas; no fuerza su reinstalación. No hace falta instalar Python 3.11 ni regenerar los locks en la computadora del usuario.
 
@@ -65,14 +65,22 @@ Para respaldar tus datos, detén la aplicación y copia `.data/masterlogistica.d
 
 El modo local solo admite solicitudes desde loopback y rechaza proxies y orígenes externos. `APP_ENV=production` exige PostgreSQL y Microsoft Entra: la identidad local no se puede activar en producción.
 
-Para un piloto editable en una base separada, usa `INICIAR_LOCAL.cmd --database "C:\ruta\piloto.db"`. Esta sesión utiliza únicamente ese archivo SQLite y no carga la conexión de `.env.native` ni las conexiones heredadas de la terminal. La configuración y la base habitual se conservan. Detén la sesión con `DETENER_LOCAL.cmd` antes de cambiar de base; el lanzador no reutiliza una sesión conectada a otro archivo. Los paquetes de demostración pueden usar esta opción desde su propio `INICIAR_PILOTO.cmd`, con referencias, proveedores, provisiones y facturas ficticios. `PilotoMasterLogistica/` queda fuera de Git.
+Para un piloto editable en una base separada, usa `INICIAR_LOCAL.cmd --database "C:\ruta\piloto.db"`. Esta sesión utiliza únicamente ese archivo SQLite y no carga la conexión de `.env.native` ni las conexiones heredadas de la terminal. La configuración y la base habitual se conservan. Detén la sesión con `INICIAR_LOCAL.cmd stop` antes de cambiar de base; el lanzador no reutiliza una sesión conectada a otro archivo. Los paquetes de demostración pueden usar esta opción desde su propio `INICIAR_PILOTO.cmd`, con referencias, proveedores, provisiones y facturas ficticios. `PilotoMasterLogistica/` queda fuera de Git.
+
+### Piloto MasterLogistica Real
+
+Extrae el paquete dentro de la raíz del repositorio y abre `PilotoMasterLogisticaReal\INICIAR_PILOTO_REAL.bat`. **Abrir prueba** usa `piloto_real.db` y prepara la copia inicial incluida en el ZIP la primera vez. Puedes actualizar el paquete sobre la carpeta existente y seguir usando tu base de trabajo.
+
+- **Importar masters desde Excel** permite seleccionar uno o varios archivos `.xlsx` de hasta 128 MiB cada uno. Revisa el master elegido y escribe `IMPORTAR` al confirmar. Se agregan todas las filas de cada referencia nueva, incluidas las repetidas dentro del lote. Las referencias y los alias que ya existen se saltan. La carga requiere una referencia legible por fila.
+- **Datos del Excel**, en el detalle de una operación importada, muestra el archivo, la hoja, la fila y las columnas originales. Para las celdas con fórmula se muestra el valor guardado en Excel cuando está disponible.
+- **Borrar datos del piloto** y `BORRAR_DATOS_PILOTO_REAL.bat` solicitan que escribas `BORRAR PILOTO`. El borrado definitivo vacía la base de trabajo del piloto y reinicia los consecutivos. Puedes abrir los cinco masters vacíos o cargarlos desde Excel después. Los archivos de `DatosIniciales` y los demás proyectos se conservan.
 
 ### Borrar todos los datos locales
 
 Para empezar de cero, ejecuta desde la raíz del proyecto:
 
 ```bat
-BORRAR_DATOS_LOCAL.cmd
+scripts\windows\BORRAR_DATOS_LOCAL.cmd
 INICIAR_LOCAL.cmd
 ```
 
@@ -146,9 +154,9 @@ Abre la pantalla de acceso con **Ver demostración** y **Practicar con el master
 ### Detener y revisar
 
 ```bat
-DETENER_LOCAL.cmd
-VER_ESTADO.cmd
-VER_LOGS.cmd
+INICIAR_LOCAL.cmd stop
+INICIAR_LOCAL.cmd status
+INICIAR_LOCAL.cmd logs
 ```
 
 También puedes detenerlo con Ctrl+C en la ventana de inicio. El cierre usa los procesos de la sesión creada desde esta carpeta; no busca ni termina procesos por nombre. No borra la base, `.env.native` ni `.env`. Los logs se guardan en `.local-dev/`, excluido de Git, y el visor oculta las credenciales de la configuración.
@@ -167,9 +175,9 @@ Solo si Docker está autorizado y su motor Linux y Compose v2 funcionan:
 
 ```bat
 INICIAR_LOCAL.cmd --mode docker
-DETENER_LOCAL.cmd --mode docker
-VER_ESTADO.cmd --mode docker
-VER_LOGS.cmd --mode docker
+INICIAR_LOCAL.cmd stop --mode docker
+INICIAR_LOCAL.cmd status --mode docker
+INICIAR_LOCAL.cmd logs --mode docker
 ```
 
 Este modo utiliza los cuatro servicios de `compose.yaml`: PostgreSQL, migración, API y web. Crea `.env` solo si falta y conserva las contraseñas existentes. Comprueba los puertos 5432, 8000 y 4200, prepara imágenes, aplica migraciones y espera a la API y la interfaz. La primera construcción puede tardar varios minutos. Los siguientes inicios reutilizan imágenes si no cambian código y configuración. `--rebuild` fuerza la reconstrucción. La interfaz de este modo está compilada; vuelve a iniciar para incorporar cambios.
@@ -197,7 +205,7 @@ Las comprobaciones del lanzador cubren migraciones, reutilización, puertos ocup
 
 El perfil productivo está en [deploy/linux/README.md](deploy/linux/README.md). Incluye servicio systemd, Nginx HTTPS, configuración de salida por proxy, roles PostgreSQL separados, comprobaciones y activación de entregas versionadas.
 
-Desde Windows, `PREPARAR_ENTREGA.cmd` construye Angular en producción y prepara el paquete del servidor. En Linux, `python3 scripts/build_release.py` hace lo mismo. El servidor recibe la interfaz compilada: no necesita Node, Angular CLI ni Docker. Se puede incluir un wheelhouse Linux para instalar Python sin acceso a Internet.
+Desde Windows, `scripts\windows\PREPARAR_ENTREGA.cmd` construye Angular en producción y prepara el paquete del servidor. En Linux, `python3 scripts/build_release.py` hace lo mismo. El servidor recibe la interfaz compilada: no necesita Node, Angular CLI ni Docker. Se puede incluir un wheelhouse Linux para instalar Python sin acceso a Internet.
 
 `deploy/linux/configure.py` genera la configuración a partir del nombre DNS asignado. TI completa endpoint/credenciales PostgreSQL, CA, certificado HTTPS y Entra. La instalación conserva los secretos existentes; la activación comprueba las conexiones, aplica Alembic con el rol migrador y espera la disponibilidad de la API. `scripts/check_deployment.py` permite comprobar HTTPS y configuración pública Entra desde una estación autorizada.
 

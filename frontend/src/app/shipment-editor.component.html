@@ -34,6 +34,32 @@
     <p class="master-context">
       Master de {{ masterOwnerName() }}
     </p>
+    @if (shipment()?.has_excel_source) {
+      <details class="profile-options excel-source" (toggle)="loadExcelSource($event)">
+        <summary>Datos del Excel</summary>
+        @if (excelSourceLoading()) {
+          <p role="status">Cargando datos del Excel…</p>
+        } @else if (excelSourceError()) {
+          <p class="error" role="alert">No se pudieron cargar los datos del Excel. Cierra y vuelve a abrir esta sección.</p>
+        } @else if (excelSource(); as source) {
+          <p class="hint">{{ source.filename }} · {{ source.sheet }} · Fila {{ source.row }}</p>
+          <div class="excel-source-table" tabindex="0" role="region" aria-label="Columnas originales del Excel">
+            <table aria-label="Datos del Excel">
+              <thead><tr><th scope="col">Columna</th><th scope="col">Encabezado</th><th scope="col">Valor original</th></tr></thead>
+              <tbody>
+                @for (cell of source.cells; track cell.column) {
+                  <tr>
+                    <th scope="row">{{ cell.column }}</th>
+                    <td>{{ cell.header || '—' }}</td>
+                    <td>{{ cell.value ?? '—' }}@if (cell.formula) { <small class="hint"> · Fórmula</small> }</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </details>
+    }
     @if (readOnly()) {
       <div class="notice">
         Vista de consulta. Tu acceso no permite modificar esta operación.

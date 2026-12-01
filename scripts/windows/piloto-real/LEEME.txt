@@ -1,0 +1,29 @@
+PILOTO MASTERLOGISTICA REAL
+
+Actualiza la rama feature/master-hoja-continua de MasterLogistica. Extrae
+PilotoMasterLogisticaReal dentro de la carpeta del repositorio, al lado
+de backend y frontend. Si ya tienes esa carpeta, extrae encima. El ZIP
+no contiene piloto_real.db, que guarda el trabajo que ya hiciste.
+
+Abre INICIAR_PILOTO_REAL.bat para elegir una opcion.
+
+  1. Abrir prueba. La primera vez prepara la copia inicial incluida.
+  2. Importar masters desde Excel. Selecciona uno o varios .xlsx,
+     revisa las filas nuevas por master y escribe IMPORTAR para guardar.
+  3. Detener piloto. Cierra la sesion del piloto.
+  4. Borrar datos del piloto. Escribe BORRAR PILOTO para vaciar la base.
+
+Si el piloto esta abierto, puedes abrir este menu en otra ventana
+para importar. Al terminar, usa Actualizar en el master.
+
+Se agregan todas las filas de las referencias nuevas seleccionadas,
+incluidas las repetidas en el mismo lote. Las referencias y alias ya
+registrados se conservan. Se omiten filas sin una referencia legible.
+En el detalle de cada operacion importada, Datos del Excel muestra
+las columnas de origen y los valores guardados de las formulas.
+
+BORRAR_DATOS_PILOTO_REAL.bat ofrece el mismo borrado desde un acceso
+directo. Es definitivo y afecta solo al archivo piloto_real.db. Despues
+del borrado, puedes abrir los cinco masters vacios o cargarlos desde
+Excel. La copia inicial, la revision de carga, las hojas auxiliares y
+el manifiesto se encuentran en DatosIniciales.

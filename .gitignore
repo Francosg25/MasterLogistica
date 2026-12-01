@@ -38,5 +38,6 @@ playwright-report/
 *.db-shm
 .artifacts/
 PilotoMasterLogistica/
+PilotoMasterLogisticaReal/
 deploy/generated/
 *.env

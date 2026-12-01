@@ -208,6 +208,12 @@ async function mock(
       rows = [row, ...rows];
       return json(row, 201);
     }
+    if (options.masterImport && path === "/shipments/imported-1/excel-source") {
+      return json({
+        filename: "Master anual.xlsx", sheet: "Master anual", row: 5,
+        cells: [{ column: "A", header: "Nota", value: "Dato adicional de Excel", formula: false }],
+      });
+    }
     if (path.startsWith("/shipments/") && path !== "/shipments/summary") {
       const id = path.split("/").pop(),
         row = rows.find((row) => row.id === id);
@@ -234,7 +240,7 @@ async function mock(
       });
     }
     if (options.masterImport && path === "/masters/import/confirm") {
-      rows = [{ ...demoShipments[0], id: "imported-1", owner_id: "owner-1", reference_raw: "RM3-0458SI26-M23-MAT" }, ...rows];
+      rows = [{ ...demoShipments[0], id: "imported-1", owner_id: "owner-1", reference_raw: "RM3-0458SI26-M23-MAT", has_excel_source: true }, ...rows];
       return json({ imported: 1, skipped: 2, sheet: "Master anual" }, 201);
     }
     if (path === "/masters/shipments" || path === "/masters/summary") {
@@ -1246,6 +1252,14 @@ test("a master can append reviewed Excel rows from an empty sheet", async ({ pag
   expect(confirm.owner_id).toBe("owner-1");
   expect(confirm.sheet).toBe("Master anual");
   expect(confirm.review_token).toBe("a".repeat(64));
+  await page.locator(".reference-link").first().click();
+  const detail = page.getByRole("dialog", { name: "RM3-0458SI26-M23-MAT" });
+  await expect(detail.getByText("Datos del Excel", { exact: true })).toBeVisible();
+  expect(requests.some(request => request.path.endsWith("/excel-source"))).toBe(false);
+  await detail.getByText("Datos del Excel", { exact: true }).click();
+  await expect(detail.getByText("Master anual.xlsx · Master anual · Fila 5")).toBeVisible();
+  const source = detail.getByRole("table", { name: "Datos del Excel" });
+  await expect(source.getByRole("row", { name: "A Nota Dato adicional de Excel" })).toBeVisible();
 });
 
 test("Excel shortcuts fill, undo, redo, find and select a row or column", async ({ page }) => {

@@ -1592,6 +1592,16 @@ textarea {
 .profile-options { margin-top: 24px; padding: 14px 0; border-top: 1px solid var(--border); }
 .profile-options summary { cursor: pointer; color: var(--muted); font-weight: 600; font-size: 12px; }
 .profile-options[open] summary { margin-bottom: 16px; }
+.excel-source { margin-top: 0; }
+.excel-source-table { max-height: 300px; overflow: auto; }
+.excel-source-table table { width: 100%; border-collapse: collapse; table-layout: auto; }
+.excel-source-table th, .excel-source-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .field-error { color: #b42318; }
 
 /* Consolidation: file, matched references, one primary action. */

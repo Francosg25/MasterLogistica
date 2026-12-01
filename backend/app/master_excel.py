@@ -118,6 +118,7 @@ class Headers:
     mapping: dict
     ignored: list
     ambiguous: list
+    labels: dict[str, str]
 
 
 def inspect_sheet(rows, layout):
@@ -132,7 +133,12 @@ def inspect_sheet(rows, layout):
         cells = [
             (column, str(value).strip()) for column, value in values.items() if value and key(value)
         ]
-        matches = [(column, value, index.get(key(value), [])) for column, value in cells]
+        matches = []
+        for column, value in cells:
+            title = key(value)
+            if re.fullmatch(r"PEDIMENTO(?: \d+)+", title):
+                title = "PEDIMENTO"
+            matches.append((column, value, index.get(title, [])))
         if not any(
             any(field["key"] == "reference_raw" for field in fields) for _, _, fields in matches
         ):
@@ -153,8 +159,17 @@ def inspect_sheet(rows, layout):
                 continue
             mapping[field["key"]] = {**field, "column": column, "header": value}
         if len(mapping.keys() - AUTOMATIC) >= 2:
-            return Headers(number, mapping, ignored, ambiguous)
+            labels = {column: value for column, value in values.items() if value is not None}
+            return Headers(number, mapping, ignored, ambiguous, labels)
     return None
+
+
+def original_row(cells, formulas, headers):
+    return {
+        "original_cells": {column: value for column, value in cells.items() if value is not None},
+        "original_headers": headers.labels,
+        "formula_columns": list(formulas),
+    }
 
 
 def qualified_operation(value):
