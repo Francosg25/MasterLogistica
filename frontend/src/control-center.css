@@ -124,6 +124,10 @@
 }
 .workspace .finance-filters input, .workspace .finance-filters select { border-radius: 8px; }
 .workspace .finance-filters label { font-weight: 550; }
+.invoice-month-range {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; grid-column: span 2;
+}
+.invoice-month-range input { width: 100%; min-width: 0; }
 .finance-selection {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
   margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
@@ -134,9 +138,16 @@
   .workspace .finance-filters.money-filters {
     grid-template-columns: 140px minmax(150px, 1.45fr) repeat(2, minmax(130px, 1fr)) 94px minmax(116px, .7fr) auto;
   }
-  .workspace .invoice-workspace .finance-filters.money-filters, .workspace .finance-filters.money-filters.demo-filters {
+  .workspace .finance-filters.money-filters.demo-filters {
     grid-template-columns: 150px minmax(200px, 1fr) 104px minmax(130px, 200px) auto;
   }
+  .workspace .invoice-workspace .finance-filters.money-filters {
+    grid-template-columns: minmax(276px, 336px) minmax(140px, 1fr) 104px minmax(125px, 200px) auto;
+  }
+  .invoice-month-range { grid-column: auto; }
+}
+@media (max-width: 760px) {
+  .invoice-month-range { grid-column: 1 / -1; }
 }
 .workspace :is(.finance-table-scroll, .finance-scroll) {
   border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-panel); overflow: auto;

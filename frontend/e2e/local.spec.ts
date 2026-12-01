@@ -375,7 +375,8 @@ test("peso invoices apply to dollar provisions with a recorded rate and reversal
   expect((await invoice.json()).fx_required).toBe(true);
   await page.reload();
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Facturas", exact: true }).click();
-  await page.getByLabel("Mes", { exact: true }).fill("2026-10");
+  await page.getByLabel("Mes inicial", { exact: true }).fill("2026-10");
+  await page.getByLabel("Mes final", { exact: true }).fill("2026-11");
   await page.getByRole("button", { name: "Consultar", exact: true }).click();
   const invoiceRow = page.locator(".finance-table tbody tr").filter({ hasText: "TEST-FX-5600" }).first();
   await expect(invoiceRow).toContainText("Falta tipo de cambio");
@@ -403,6 +404,7 @@ test("peso invoices apply to dollar provisions with a recorded rate and reversal
   await page.getByLabel("Referencia 1", { exact: true }).fill(shipment.reference_raw);
   await page.getByLabel("Neto 1", { exact: true }).fill("8000");
   await page.getByRole("button", { name: "Guardar factura", exact: true }).click();
+  await expect(page.getByLabel("Mes final", { exact: true })).toHaveValue("2026-11");
   const last = page.locator(".finance-table tbody tr").filter({ hasText: "TEST-FX-8000" }).first();
   await expect(last).toContainText("Aplicada");
   const balances = async () => (await (await page.request.get("/api/v1/finance/balances?month=2026-10-01")).json()).items.find((b: any) => b.shipment_id === shipment.id);
@@ -478,9 +480,19 @@ test("metrics opens and sorts the matching invoice lines and restores the breakd
   await firstCategory.getByRole("button", { name: `Ver facturas de ${otherRef}`, exact: true }).click();
   await expect(invoices).toHaveCount(1);
   await expect(invoices.first()).toContainText("900.00");
-  await page.getByRole("button", { name: "Ver listado mensual", exact: true }).click();
-  await expect(page.getByLabel("Mes", { exact: true })).toHaveValue("2025-05");
+  await page.getByRole("button", { name: "Ver listado de facturas", exact: true }).click();
+  await expect(page.getByLabel("Mes inicial", { exact: true })).toHaveValue("2025-04");
+  await expect(page.getByLabel("Mes final", { exact: true })).toHaveValue("2025-05");
   await expect(page.getByRole("button", { name: "Volver a métricas", exact: true })).toHaveCount(0);
+  await page.getByLabel("Factura o referencia", { exact: true }).fill("METRICS");
+  await page.getByRole("combobox", { name: "Moneda", exact: true }).selectOption("USD");
+  await page.getByRole("combobox", { name: "Estado", exact: true }).selectOption("UNDER_REVIEW");
+  await page.getByRole("button", { name: "Consultar", exact: true }).click();
+  await expect(invoices.getByText("METRICS-SPLIT", { exact: true })).toBeVisible();
+  await expect(invoices.getByText("METRICS-HIGH", { exact: true })).toBeVisible();
+  await expect(invoices).toHaveCount(2);
+  await expect(invoices.getByText("Periodo contable 2025-04")).toBeVisible();
+  await expect(invoices.getByText("Periodo contable 2025-05")).toBeVisible();
 });
 
 test("Excel upload finds a registered column G reference even when October is selected for a September invoice", async ({ page }) => {
@@ -513,7 +525,8 @@ test("Excel upload finds a registered column G reference even when October is se
   expect(invoices.items[0].accounting_period).toBe("2026-09-01");
   expect(invoices.items[0].lines[0].shipment_id).toBe(shipment.id);
   await page.getByRole("button", { name: "Volver a facturas", exact: true }).click();
-  await expect(page.getByLabel("Mes", { exact: true })).toHaveValue("2026-09");
+  await expect(page.getByLabel("Mes inicial", { exact: true })).toHaveValue("2026-09");
+  await expect(page.getByLabel("Mes final", { exact: true })).toHaveValue("2026-09");
   await expect(page.locator(".finance-table")).toContainText("COLUMN-G-TEST");
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Provisiones", exact: true }).click();
   await page.getByRole("button", { name: "Nueva provisión", exact: true }).click();

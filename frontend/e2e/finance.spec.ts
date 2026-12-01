@@ -192,13 +192,22 @@ for (const { name, routeName, key, column, sample } of [
       return route.fulfill({ json: { items: rows.slice(offset, offset + limit), offset, limit, total: rows.length } });
     });
     await section(page, name);
-    await page.getByLabel("Mes", { exact: true }).fill("2026-10");
+    const period = name === "Facturas"
+      ? { from_month: "2026-09-01", to_month: "2026-11-01" }
+      : { month: "2026-10-01" };
+    if (name === "Facturas") {
+      await page.getByLabel("Mes inicial", { exact: true }).fill("2026-09");
+      await page.getByLabel("Mes final", { exact: true }).fill("2026-11");
+    } else {
+      await page.getByLabel("Mes", { exact: true }).fill("2026-10");
+    }
     await page.getByRole("combobox", { name: "Moneda", exact: true }).selectOption("USD");
     await page.getByLabel(name === "Facturas" ? "Factura o referencia" : "Referencia", { exact: true }).fill("DEMO");
     await page.getByRole("button", { name: "Consultar", exact: true }).click();
     await expect(page.locator(".finance-pagination")).toContainText("1–20 de 24");
     await page.getByRole("button", { name: "Siguiente", exact: true }).click();
     await expect(page.locator(".finance-pagination")).toContainText("21–24 de 24");
+    expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({ ...period, offset: "20" });
 
     const sort = page.getByRole("button", { name: `Ordenar por ${column}`, exact: true });
     await sort.press("Enter");
@@ -206,7 +215,7 @@ for (const { name, routeName, key, column, sample } of [
     await expect(page.locator(".finance-table tbody tr").first()).toContainText("4,500.38");
     await expect(page.locator(".finance-pagination")).toContainText("1–20 de 24");
     expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({
-      sort_by: key, sort_direction: "desc", offset: "0", q: "DEMO", currency: "USD", month: "2026-10-01",
+      ...period, sort_by: key, sort_direction: "desc", offset: "0", q: "DEMO", currency: "USD",
     });
     await expect(sort).toBeFocused();
     await page.keyboard.press("Space");
@@ -298,8 +307,10 @@ test("multi-reference invoice preserves decimal values", async ({ page }) => {
   expect(body.lines).toHaveLength(2);
   expect(body.lines[0].net_amount).toBe("500.1234");
   expect(body.accounting_period).toBe("2026-11-01");
-  await expect(page.getByLabel("Mes", { exact: true })).toHaveValue("2026-11");
-  expect(new URL((await page.requests()).filter(request => request.url().includes("/finance/invoices?")).at(-1)!.url()).searchParams.get("month")).toBe("2026-11-01");
+  await expect(page.getByLabel("Mes inicial", { exact: true })).toHaveValue("2026-11");
+  await expect(page.getByLabel("Mes final", { exact: true })).toHaveValue("2026-11");
+  const query = new URL((await page.requests()).filter(request => request.url().includes("/finance/invoices?")).at(-1)!.url()).searchParams;
+  expect(Object.fromEntries(query)).toMatchObject({ from_month: "2026-11-01", to_month: "2026-11-01" });
 });
 test("provision is saved with automatic approval and preserves unsaved navigation warning", async ({ page }) => {
   const writes = await setup(page);
@@ -659,7 +670,7 @@ test("unmatched invoices are visible without a catalog of irrelevant supplier ma
 });
 
 
-test("monthly report opens from invoices and refreshes month and reference together", async ({ page }) => {
+test("monthly report opens on the final month and preserves the invoice filters on return", async ({ page }) => {
   await setup(page);
   const queries: URLSearchParams[] = [];
   await page.route("**/api/v1/finance/report?**", route => {
@@ -668,16 +679,30 @@ test("monthly report opens from invoices and refreshes month and reference toget
     return route.fulfill({ json: { ...demoReport, month: query.get("month") } });
   });
   await section(page, "Facturas");
+  const from = page.getByLabel("Mes inicial", { exact: true });
+  const to = page.getByLabel("Mes final", { exact: true });
+  const consult = page.getByRole("button", { name: "Consultar", exact: true });
+  const invoiceSearch = page.getByLabel("Factura o referencia", { exact: true });
+  await from.fill("2026-12");
+  await to.fill("2026-11");
+  await consult.click();
+  await expect(page.getByRole("alert")).toContainText("El mes inicial debe ser anterior o igual al mes final");
+  await from.fill("2026-10");
   await page.getByLabel("Factura o referencia", { exact: true }).fill("DEMO-001");
-  await page.getByRole("button", { name: "Ver reporte de este mes", exact: true }).click();
+  await consult.click();
+  await page.getByRole("button", { name: "Ver reporte del mes final", exact: true }).click();
   await expect(page.locator(".report-balances")).toContainText("Viva · parcial");
   expect(queries[0].get("q")).toBeNull();
+  expect(queries[0].get("month")).toBe("2026-11-01");
   await page.getByLabel("Mes", { exact: true }).fill("2026-09");
   await page.getByLabel("Referencia", { exact: true }).fill("RM1");
-  await page.getByRole("button", { name: "Consultar", exact: true }).click();
+  await consult.click();
   await expect(page.locator(".report-overview")).toContainText("2026-09");
   expect(queries.at(-1)!.get("q")).toBe("RM1");
   expect(queries.at(-1)!.get("month")).toBe("2026-09-01");
   await page.getByRole("button", { name: "Volver a facturas", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Facturas", exact: true })).toBeVisible();
+  await expect(from).toHaveValue("2026-10");
+  await expect(to).toHaveValue("2026-11");
+  await expect(invoiceSearch).toHaveValue("DEMO-001");
 });

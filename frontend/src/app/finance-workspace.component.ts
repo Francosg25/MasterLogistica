@@ -49,6 +49,9 @@ type FinanceSortKey =
   | "invoice_number" | "issue_date" | "net_amount" | "applied_amount" | "pending_amount"
   | "reference" | "provision_date" | "total_amount" | "released_amount" | "closing_amount";
 
+const DEMO_MONTH = "2026-10";
+const validMonth = (value: string) => /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(value);
+
 @Component({
   selector: "finance-workspace",
   standalone: true,
@@ -134,12 +137,21 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   get month() {
     return this.filters.controls.month.value + "-01";
   }
+  get invoiceEndMonth() {
+    return this.applied["to_month"]?.slice(0, 7) ?? this.currentMonth;
+  }
+  get multipleInvoiceMonths() {
+    return this.applied["from_month"] !== this.applied["to_month"];
+  }
   private today = new Date();
   private currentMonth = `${this.today.getFullYear()}-${String(this.today.getMonth() + 1).padStart(2, "0")}`;
   private day = `${this.currentMonth}-${String(this.today.getDate()).padStart(2, "0")}`;
   filters = this.fb.group({
     month: [this.currentMonth, Validators.required],
+    from_month: [this.currentMonth],
+    to_month: [this.currentMonth],
     q: [""],
+    report_q: [""],
     owner_id: [""],
     operation_code: [""],
     status: [""],
@@ -225,10 +237,15 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     this.error.set("");
     this.notice.set("");
     const previousSelection: InvoiceSelection | null = changes["invoiceSelection"]?.previousValue ?? null;
-    if (this.demo) this.filters.controls.month.setValue("2026-10");
-    else if (this.startView === "report" && this.startMonth) this.filters.controls.month.setValue(this.startMonth);
-    else if (previousSelection && !this.invoiceSelection && this.section === "invoices" && this.startView === "list") {
-      this.filters.controls.month.setValue(previousSelection.query.to_month);
+    if (this.demo) {
+      this.filters.controls.month.setValue(DEMO_MONTH);
+      if (changes["demo"]) this.filters.patchValue({ from_month: DEMO_MONTH, to_month: DEMO_MONTH });
+    } else if (this.startView === "report" && this.startMonth) {
+      this.filters.controls.month.setValue(this.startMonth);
+    }
+    if (previousSelection && !this.invoiceSelection && this.section === "invoices" && this.startView === "list") {
+      const { from_month, to_month } = previousSelection.query;
+      this.filters.patchValue({ from_month, to_month });
     }
     const requestedSection = this.section, requestedView = this.startView;
     void this.apply().then(() => {
@@ -312,12 +329,23 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   }
   async apply() {
     if (this.busy()) return;
-    if (this.filters.invalid) {
-      this.filters.markAllAsTouched();
+    const v = this.filters.getRawValue();
+    if ((this.reportOpen() || this.section === "provisions") && !validMonth(v.month)) {
+      this.error.set("Selecciona un mes contable válido.");
       return;
     }
     if (this.reportOpen()) { await this.showReport(); return; }
-    const v = this.filters.getRawValue();
+    const invoiceList = this.section === "invoices" && !this.invoiceSelection;
+    if (invoiceList) {
+      if (!validMonth(v.from_month) || !validMonth(v.to_month)) {
+        this.error.set("Selecciona el mes inicial y el mes final.");
+        return;
+      }
+      if (v.from_month > v.to_month) {
+        this.error.set("El mes inicial debe ser anterior o igual al mes final.");
+        return;
+      }
+    }
     const keys =
       this.section === "history"
         ? [
@@ -335,7 +363,11 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     this.applied = Object.fromEntries(
       keys.map((k) => [k, v[k as keyof typeof v]]).filter(([, v]) => !!v),
     );
-    if (this.section !== "history") this.applied["month"] = this.month;
+    if (this.section === "provisions") this.applied["month"] = this.month;
+    if (invoiceList) {
+      this.applied["from_month"] = v.from_month + "-01";
+      this.applied["to_month"] = v.to_month + "-01";
+    }
     this.offset.set(0);
     this.report.set(null);
     this.reportOpen.set(false);
@@ -464,7 +496,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       company_code: this.catalogs.company_codes[0] ?? "",
       invoice_number: "",
       issue_date: this.day,
-      accounting_period: this.filters.controls.month.value,
+      accounting_period: this.invoiceEndMonth,
       currency: "USD",
       fx_mxn_per_usd: "",
       fx_rate_date: this.day,
@@ -548,16 +580,23 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
         { ...v, accounting_period: v.accounting_period + "-01", ...(fx_mxn_per_usd ? { fx: { mxn_per_usd: fx_mxn_per_usd, rate_date: fx_rate_date } } : {}) },
       );
       if (result.fx_required) message = "Factura guardada. Completa el tipo de cambio en Detalle para aplicarla a las provisiones en otra moneda.";
-      this.filters.controls.month.setValue(v.accounting_period);
-      this.applied["month"] = this.month;
+      this.includeInvoiceMonth(v.accounting_period);
       this.offset.set(0);
       this.invoiceForm.markAsPristine();
       this.formOpen.set(false);
       this.expandedInvoice.set("");
     }, () => message);
   }
+  private includeInvoiceMonth(month: string) {
+    const period = month + "-01";
+    const { from_month, to_month } = this.applied;
+    if (from_month && to_month && from_month <= period && period <= to_month) return;
+    this.filters.patchValue({ from_month: month, to_month: month });
+    this.applied["from_month"] = period;
+    this.applied["to_month"] = period;
+  }
   async invoiceImported(month: string) {
-    if (month) this.filters.controls.month.setValue(month);
+    if (month) this.includeInvoiceMonth(month);
     await this.apply();
     try {
       const suppliers: Supplier[] = [];
@@ -580,7 +619,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       async () => {
         await this.api.request(`/finance/invoices/${row.id}/reconcile`, "POST", {
           expected_version: row.row_version,
-          period_month: this.month,
+          period_month: row.accounting_period,
           ...(values.mxn_per_usd ? { fx: values } : {}),
         });
         this.reconciliationFxForm.markAsPristine();
@@ -591,7 +630,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   startCancel(row: InvoiceRow) {
     this.cancelTarget.set(row);
     this.cancelForm.reset({
-      period_month: this.filters.controls.month.value,
+      period_month: row.accounting_period.slice(0, 7),
       reason: "",
     });
   }
@@ -615,7 +654,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   private reportParams = "";
   reportQuery() {
     const v = this.filters.getRawValue();
-    return new URLSearchParams(Object.fromEntries(Object.entries({ month: this.month, q: v.q, owner_id: this.section === "provisions" ? v.owner_id : "", operation_code: this.section === "provisions" ? v.operation_code : "" }).filter(([, value]) => !!value))).toString();
+    return new URLSearchParams(Object.fromEntries(Object.entries({ month: this.month, q: this.section === "invoices" ? v.report_q : v.q, owner_id: this.section === "provisions" ? v.owner_id : "", operation_code: this.section === "provisions" ? v.operation_code : "" }).filter(([, value]) => !!value))).toString();
   }
   closeReport() { if(this.startView === "report") {this.navigated.emit("provisions");return;} this.reportOpen.set(false); void this.apply(); }
   calendarDate(value?: string) { return value ? value.slice(0, 10).split("-").reverse().join("/") : "—"; }
@@ -626,7 +665,9 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     this.busy.set(true);
     this.error.set("");
     try {
-      if (!this.reportOpen() && this.section === "invoices") this.filters.controls.q.setValue("");
+      if (!this.reportOpen() && this.section === "invoices") {
+        this.filters.patchValue({ month: this.demo ? DEMO_MONTH : this.invoiceEndMonth, report_q: "" });
+      }
       this.reportParams = this.reportQuery();
       if (this.demo) {
         const { demoReport } = await import("./finance-demo");
@@ -732,10 +773,12 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       this.total.set(rows.length);
     } else if (this.section === "invoices") {
       const selection = this.invoiceSelection;
+      const { from_month, to_month } = this.applied;
       const rows = selection
         ? (await import("./analytics-demo")).demoAnalyticsInvoices(selection)
         : demoInvoices.filter(
           (r) =>
+            r.accounting_period >= from_month && r.accounting_period <= to_month &&
             (r.invoice_number.toLowerCase().includes(q) ||
               r.lines.some((l) => l.reference?.toLowerCase().includes(q))) &&
             (!status || r.status === status) &&

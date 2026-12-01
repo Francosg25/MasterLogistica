@@ -446,13 +446,14 @@ def test_local_automatic_period_creation_rolls_back_invalid_provision_and_keeps_
     )
 
 
-def test_local_invoice_month_filter_and_automatic_month_creation(local_financial_environment):
+def test_local_invoice_month_range_and_automatic_month_creation(local_financial_environment):
     from tests.test_integration import create_shipment
 
     e = local_financial_environment
     shipment = create_shipment(e)
     october = finance_cases.invoice(e, shipment, "100")
     november = finance_cases.invoice(e, shipment, "200", month="2026-11-01", number="F-NOV")
+    finance_cases.invoice(e, shipment, "300", month="2026-12-01", number="F-DEC")
     assert [
         item["id"] for item in finance_cases.api(e, "get", "/invoices?month=2026-10-01")["items"]
     ] == [october["id"]]
@@ -460,6 +461,20 @@ def test_local_invoice_month_filter_and_automatic_month_creation(local_financial
         item["id"] for item in finance_cases.api(e, "get", "/invoices?month=2026-11-01")["items"]
     ] == [november["id"]]
     finance_cases.api(e, "get", "/invoices?month=2026-11-02", expected=422)
+    bounded = finance_cases.api(
+        e, "get", "/invoices?from_month=2026-10-01&to_month=2026-11-01&sort_by=net_amount"
+    )
+    assert bounded["total"] == 2
+    assert [row["id"] for row in bounded["items"]] == [november["id"], october["id"]]
+    single = finance_cases.api(e, "get", "/invoices?from_month=2026-11-01&to_month=2026-11-01")
+    assert [row["id"] for row in single["items"]] == [november["id"]]
+    for query in (
+        "from_month=2026-10-01",
+        "from_month=2026-11-01&to_month=2026-10-01",
+        "from_month=2026-10-10&to_month=2026-11-01",
+        "month=2026-10-01&from_month=2026-10-01&to_month=2026-11-01",
+    ):
+        finance_cases.api(e, "get", f"/invoices?{query}", expected=422)
 
 
 def test_local_invoice_order_uses_ledger_amounts_before_paging(local_financial_environment):

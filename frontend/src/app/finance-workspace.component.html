@@ -15,13 +15,19 @@
       }
       @if (section !== 'history' && !invoiceSelection) {
         @if (reportOpen()) {<button class="button subtle" (click)="closeReport()" [disabled]="busy()">Volver a {{ section === 'provisions' ? 'provisiones' : 'facturas' }}</button>}
-        @else {<button class="button secondary" (click)="showReport()" [disabled]="loading() || busy() || formOpen() || cancelTarget()">Ver reporte de este mes</button>}
+        @else {
+          <button class="button secondary" (click)="showReport()" [disabled]="loading() || busy() || formOpen() || cancelTarget()">
+            @if (section === 'invoices' && demo) { Ver reporte de octubre }
+            @else if (section === 'invoices' && multipleInvoiceMonths) { Ver reporte del mes final }
+            @else { Ver reporte de este mes }
+          </button>
+        }
       }
     </div>
   </div>
   }
   @if (section === 'invoices' && importOpen()) {
-    <invoice-import [suppliers]="suppliers" [companies]="catalogs.company_codes" [month]="filters.controls.month.value" (working)="busy.set($event)" (closed)="importOpen.set(false)" (imported)="invoiceImported($event)" />
+    <invoice-import [suppliers]="suppliers" [companies]="catalogs.company_codes" [month]="invoiceEndMonth" (working)="busy.set($event)" (closed)="importOpen.set(false)" (imported)="invoiceImported($event)" />
   }
   @if (demo) {
     <p class="notice">
@@ -41,13 +47,18 @@
         <p class="hint">{{ invoiceContext }}</p>
       </div>
       <div class="finance-buttons">
-        <button type="button" class="button subtle" (click)="invoiceSelectionCleared.emit()">Ver listado mensual</button>
+        <button type="button" class="button subtle" (click)="invoiceSelectionCleared.emit()">Ver listado de facturas</button>
         <button type="button" class="button secondary" (click)="navigated.emit('analytics')">Volver a métricas</button>
       </div>
     </div>
   } @else {
   <form class="finance-filters" [hidden]="importOpen()" [class.history-filters]="section === 'history'" [class.money-filters]="section !== 'history' && !reportOpen()" [class.demo-filters]="demo" [formGroup]="filters" (ngSubmit)="apply()">
-    @if (section !== "history") {
+    @if (section === "invoices" && !reportOpen()) {
+      <div class="invoice-month-range" role="group" aria-label="Periodo contable">
+        <label>Mes inicial<input type="month" formControlName="from_month" min="0001-01" max="9999-12" required /></label>
+        <label>Mes final<input type="month" formControlName="to_month" min="0001-01" max="9999-12" required /></label>
+      </div>
+    } @else if (section !== "history") {
       <label
         >Mes<input
           type="month"
@@ -58,7 +69,7 @@
     }
     <label class="finance-search"
       >{{ section === "invoices" && !reportOpen() ? "Factura o referencia" : "Referencia"
-      }}<input formControlName="q" placeholder="Buscar…" maxlength="160"
+      }}<input [formControl]="section === 'invoices' && reportOpen() ? filters.controls.report_q : filters.controls.q" placeholder="Buscar…" maxlength="160"
     /></label>
     @if (section !== "invoices" && !demo) {
       <label
@@ -498,7 +509,7 @@
                 </td>
                 <td>
                   {{ calendarDate(row.issue_date) }}
-                  @if (invoiceSelection) { <small>Periodo {{ row.accounting_period.slice(0, 7) }}</small> }
+                  @if (invoiceSelection || multipleInvoiceMonths) { <small>Periodo contable {{ row.accounting_period.slice(0, 7) }}</small> }
                 </td>
                 <td>{{ row.currency }}</td>
                 <td class="number">{{ money((row.selection || row).net_amount) }}</td>

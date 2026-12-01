@@ -752,15 +752,26 @@ def invoices(
     q: str = "",
     status: str | None = None,
     month: date | None = None,
+    from_month: date | None = None,
+    to_month: date | None = None,
     currency: Currency | None = None,
     sort_by: InvoiceSort | None = None,
     sort_direction: SortDirection = "desc",
 ):
     finance_reader(user)
     statement = select(Invoice)
-    if month:
-        month_check(month)
-        statement = statement.where(Invoice.accounting_period == month)
+    if from_month is not None or to_month is not None:
+        if month is not None:
+            raise HTTPException(422, "Usa un mes contable o un rango para la consulta")
+        if from_month is None or to_month is None:
+            raise HTTPException(422, "Selecciona el mes inicial y el mes final")
+        month_check(from_month)
+        month_check(to_month)
+        if from_month > to_month:
+            raise HTTPException(422, "El mes inicial debe ser anterior o igual al mes final")
+        statement = statement.where(Invoice.accounting_period.between(from_month, to_month))
+    elif month is not None:
+        statement = statement.where(Invoice.accounting_period == month_check(month))
     if q.strip():
         refs = (
             select(InvoiceLine.invoice_id)
