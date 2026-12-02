@@ -148,7 +148,7 @@ async function mock(
     const req = route.request(),
       url = new URL(req.url()),
       path = url.pathname.replace("/api/v1", "");
-    const body = req.postDataJSON();
+    const body = req.headers()["content-type"] === "application/octet-stream" ? null : req.postDataJSON();
     requests.push({ path, query: url.searchParams, method: req.method(), body });
     const json = (data: unknown, status = 200) =>
       route.fulfill({ status, json: data });
@@ -227,21 +227,28 @@ async function mock(
       }
       return row ? json(row) : json({ detail: "Not found" }, 404);
     }
-    if (options.masterImport && path === "/masters/import/preview") {
+    if (options.masterImport && path === "/masters/import/workbook/preview") {
+      const existing = rows.find(row => row.id === "shipment-0");
       return json({
         sheet: "Master anual", sheets: ["Master anual"], header_row: 4,
         columns: [{ column: "D", source: "Referencia", target: "Reference" }], ignored_columns: ["A · Nota"],
-        counts: { READY: 1, DUPLICATE: 1, REVIEW: 1 }, review_token: "a".repeat(64),
+        counts: { NEW: 1, UPDATE: existing ? 1 : 0, UNCHANGED: 0, REVIEW: 1 },
+        review_token: "00000000-0000-4000-8000-000000000001",
         rows: [
-          { row: 5, reference: "RM3-0458SI26-M23-MAT", business_unit: "M23", operation_code: "SI", company: "MXG", status: "READY", issues: [], warnings: [] },
-          { row: 6, reference: "RM3-0459SI26-M23-MAT", business_unit: "M23", status: "DUPLICATE", issues: ["Ya existe; se conserva"], warnings: [] },
-          { row: 7, reference: "SIN EMPRESA", status: "REVIEW", issues: ["Empresa: indica MXG o MXT"], warnings: [] },
+          { row: 5, sec: 101, reference: "RM3-0458SI26-M23-MAT", status: "NEW", issues: [], warnings: [], changes: [] },
+          ...(existing ? [{
+            row: 6, sec: 102, reference: existing.reference_raw, status: "UPDATE", issues: [], warnings: [],
+            changes: [{ field: "Destino", before: existing.destination, after: "Manzanillo, Colima" }],
+          }] : []),
+          { row: 7, sec: 103, reference: "SIN EMPRESA", status: "REVIEW", issues: ["Empresa: indica MXG o MXT"], warnings: [], changes: [] },
         ],
       });
     }
-    if (options.masterImport && path === "/masters/import/confirm") {
+    if (options.masterImport && path === "/masters/import/workbook/confirm") {
+      const updated = rows.some(row => row.id === "shipment-0") ? 1 : 0;
+      rows = rows.map(row => row.id === "shipment-0" ? { ...row, destination: "Manzanillo, Colima", row_version: 2 } : row);
       rows = [{ ...demoShipments[0], id: "imported-1", owner_id: "owner-1", reference_raw: "RM3-0458SI26-M23-MAT", has_excel_source: true }, ...rows];
-      return json({ imported: 1, skipped: 2, sheet: "Master anual" }, 201);
+      return json({ imported: 1, updated, unchanged: 0, skipped: 1, sheet: "Master anual" }, 201);
     }
     if (path === "/masters/shipments" || path === "/masters/summary") {
       if (options.failure) return json({ detail: "Unavailable" }, 503);
@@ -1230,7 +1237,7 @@ test("a master can append reviewed Excel rows from an empty sheet", async ({ pag
   const requests = await mock(page, { profiles: true, empty: true, masterImport: true, collapsed: true });
   await expect(page.getByRole("heading", { name: "No hay embarques para mostrar" })).toBeVisible();
   await page.getByRole("button", { name: "Importar Excel", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Importar registros de Excel" });
+  const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Archivo del master").setInputFiles({
     name: "Master anual.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1238,20 +1245,22 @@ test("a master can append reviewed Excel rows from an empty sheet", async ({ pag
   });
   await expect(dialog).toContainText("Encabezados en la fila 4");
   await expect(dialog.getByRole("combobox", { name: "Hoja", exact: true })).toHaveValue("Master anual");
-  await expect(dialog.getByRole("button", { name: "Duplicadas 1" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Por corregir 1" }).click();
+  await expect(dialog.getByRole("button", { name: "Nuevas 1" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Por revisar 1" }).click();
   const table = dialog.getByRole("region", { name: "Vista previa de registros" });
   await expect(table).toContainText("Empresa: indica MXG o MXT");
   await expect(table).not.toContainText("RM3-0458");
-  expect(requests.filter(r => r.path === "/masters/import/confirm")).toHaveLength(0);
-  await dialog.getByRole("button", { name: "Agregar 1 registro", exact: true }).click();
+  expect(requests.filter(r => r.path === "/masters/import/workbook/confirm")).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Aplicar a 1 fila", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(cell(page, 0, "reference_raw")).toContainText("RM3-0458SI26-M23-MAT");
-  await expect(page.locator(".master-notice")).toContainText("1 registro agregado al master. 2 filas omitidas.");
-  const confirm = requests.find(r => r.path === "/masters/import/confirm")!.body;
-  expect(confirm.owner_id).toBe("owner-1");
-  expect(confirm.sheet).toBe("Master anual");
-  expect(confirm.review_token).toBe("a".repeat(64));
+  await expect(page.locator(".master-notice")).toContainText("1 registro agregado · 1 fila por revisar");
+  const upload = requests.find(r => r.path === "/masters/import/workbook/preview")!;
+  expect(upload.query.get("owner_id")).toBe("owner-1");
+  expect(upload.query.get("filename")).toBe("Master anual.xlsx");
+  expect(requests.find(r => r.path === "/masters/import/workbook/confirm")?.body).toEqual({
+    review_token: "00000000-0000-4000-8000-000000000001",
+  });
   await page.locator(".reference-link").first().click();
   const detail = page.getByRole("dialog", { name: "RM3-0458SI26-M23-MAT" });
   await expect(detail.getByText("Datos del Excel", { exact: true })).toBeVisible();
@@ -1260,6 +1269,28 @@ test("a master can append reviewed Excel rows from an empty sheet", async ({ pag
   await expect(detail.getByText("Master anual.xlsx · Master anual · Fila 5")).toBeVisible();
   const source = detail.getByRole("table", { name: "Datos del Excel" });
   await expect(source.getByRole("row", { name: "A Nota Dato adicional de Excel" })).toBeVisible();
+});
+
+test("Herramientas reviews and applies changes from an updated master file", async ({ page }) => {
+  const requests = await mock(page, { profiles: true, count: 2, masterImport: true, collapsed: true });
+  await expect(cell(page, 0, "reference_raw")).toHaveText("RM1-0001SI26-M01-MAT");
+  await page.getByRole("button", { name: "Herramientas", exact: true }).click();
+  await page.getByRole("button", { name: "Actualizar desde Excel", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Archivo del master").setInputFiles({
+    name: "Master anual.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from("Latest workbook revision"),
+  });
+  await expect(dialog.getByRole("button", { name: "Modificadas 1" })).toHaveAttribute("aria-pressed", "true");
+  await dialog.getByText("Ver cambio", { exact: true }).click();
+  await expect(dialog.getByText("Manzanillo, Colima", { exact: true })).toBeVisible();
+  expect(requests.some(request => request.path === "/masters/import/workbook/confirm")).toBe(false);
+  await dialog.getByRole("button", { name: "Aplicar a 2 filas", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator(".master-notice")).toContainText("1 registro actualizado");
+  await expect(cell(page, 1, "destination")).toContainText("Manzanillo, Colima");
+  expect(requests.filter(request => request.path === "/masters/import/workbook/preview")).toHaveLength(1);
 });
 
 test("Excel shortcuts fill, undo, redo, find and select a row or column", async ({ page }) => {

@@ -282,11 +282,13 @@
                 [readOnly]="!canEditSheet()"
                 [readOnlyReason]="readOnlyReason()"
                 [practice]="practice()"
+                [allowImport]="canCreate()"
                 [suppliers]="suppliers()"
                 [businessUnits]="unitCodes()"
                 [masterName]="ownerName(masterOwner())"
                 (opened)="open($event)"
                 (activity)="activity.set($event)"
+                (importRequested)="openMasterImport()"
                 (updated)="updateSheetRow($event)"
                 (sorted)="sortMaster($event)"
               />

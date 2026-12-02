@@ -45,6 +45,9 @@
     <button class="button secondary" type="button" (click)="toolsOpen.set(!toolsOpen())" [attr.aria-expanded]="toolsOpen()" aria-controls="sheet-tools-menu">Herramientas</button>
     @if (toolsOpen()) {
       <div id="sheet-tools-menu" class="sheet-tools-menu" (keydown.escape)="toolsOpen.set(false)">
+        @if (allowImport()) {
+          <button type="button" (click)="toolsOpen.set(false); importRequested.emit()" [disabled]="saving()">Actualizar desde Excel</button>
+        }
         <button type="button" (click)="openFind()">Buscar celdas <kbd>Ctrl+F</kbd></button>
         <button type="button" (click)="openGoTo()">Ir a celda <kbd>Ctrl+G</kbd></button>
         <button type="button" (click)="sortActiveColumn()" [disabled]="saving()">Ordenar la columna seleccionada</button>

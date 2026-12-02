@@ -38,9 +38,15 @@
 .excel-table-wrap thead { background: #e9f1fa; color: #304e68; }
 .excel-table-wrap td small { display: block; margin-top: 4px; color: var(--muted); }
 .excel-state { display: inline-block; padding: 2px 6px; border-radius: 5px; font-weight: 650; }
-.excel-state[data-state="READY"] { color: #14643e; background: #e8f5ed; }
-.excel-state[data-state="DUPLICATE"] { color: #3a5267; background: #e7eff6; }
+.excel-state[data-state="NEW"] { color: #14643e; background: #e8f5ed; }
+.excel-state[data-state="UPDATE"] { color: #194f94; background: #e8f1ff; }
+.excel-state[data-state="UNCHANGED"] { color: #3a5267; background: #e7eff6; }
 .excel-state[data-state="REVIEW"] { color: #875009; background: #fff3d6; }
+.excel-row-changes { margin-top: 5px; }
+.excel-row-changes summary { color: var(--accent); cursor: pointer; }
+.excel-row-changes dl { margin: 6px 0; }
+.excel-row-changes dt { color: var(--muted); }
+.excel-row-changes dd { margin: 0 0 6px; white-space: pre-wrap; }
 .excel-pages { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--muted); font-size: 12px; }
 .excel-pages .button { min-height: 28px; padding: 3px 8px; }
 .excel-footer { background: #f3f6fa; border-top: 1px solid var(--border); padding: 12px 22px; }

@@ -64,11 +64,13 @@ export class MasterSheetComponent implements OnDestroy {
   readOnly = input(true);
   readOnlyReason = input("Tu perfil permite consultar esta hoja. La edición requiere permisos de Operaciones o Administración.");
   practice = input(false);
+  allowImport = input(false);
   suppliers = input<Supplier[]>([]);
   businessUnits = input<string[]>([]);
   masterName = input("");
   opened = output<Shipment>();
   activity = output<Shipment>();
+  importRequested = output<void>();
   updated = output<Shipment>();
   sorted = output<TableOrder>();
   drafts = signal<Changes>({});

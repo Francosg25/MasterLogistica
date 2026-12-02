@@ -382,14 +382,14 @@ Los registros modificados permanecen visibles hasta actualizar o volver a aplica
 
 Los tipos de operación y estados se guardan aunque no pertenezcan a una lista; también se conservan los nombres de transportista y naviera escritos a mano. Elegir después un proveedor conocido restablece su vínculo de catálogo.
 
-## Agregar registros desde un master en Excel
+## Actualizar un master desde Excel
 
-1. En **Referencias**, selecciona el master de destino y pulsa **Importar Excel**. La opción está disponible para los perfiles que pueden crear embarques en ese master.
-2. Carga un libro **.xlsx** de hasta **10 MB y 10,000 registros por hoja**. Si hay varias hojas compatibles, selecciona una y pulsa **Revisar Excel**. Se detectan los encabezados (Referencia y otras columnas del master) en las primeras 40 filas presentes. Reconoce los nombres habituales en español e inglés, aunque cambie el orden. Para encabezados repetidos como BL, conserva las posiciones T y AE del formato original o usa nombres distintos, como **BL de transporte** y **BL marítimo**.
-3. Comprueba las columnas reconocidas y los avisos por fila. Usa las categorías **Nuevas**, **Duplicadas** y **Por corregir**. Si el archivo no trae empresa, puedes asignar MXG o MXT solo a las celdas vacías. BU, operación y año se pueden obtener de referencias que siguen la nomenclatura; si faltan en una referencia histórica, complétalos en el Excel. Los identificadores con ceros a la izquierda deben venir como texto.
-4. Pulsa **Agregar registros**. El lote guarda solo las filas listas en una transacción. Una referencia o un alias ya registrado no se sobrescribe; las referencias repetidas en el libro quedan fuera para revisión. El sistema asigna SEC y guarda el origen en el historial. Un movimiento numerado conserva su vínculo si su referencia principal está en el mismo lote o ya existe en ese master.
+1. Selecciona el master de destino en **Referencias**. Abre **Herramientas → Actualizar desde Excel** en la hoja, o usa **Importar Excel** en la barra superior.
+2. Sube la versión reciente del `.xlsx` (hasta **128 MB** y **10,000 filas con referencia** por hoja). La revisión usa **Master template** si está disponible. Si el libro tiene varias hojas compatibles sin una plantilla principal, elige la hoja y pulsa **Revisar Excel**.
+3. Revisa **Modificadas**, **Nuevas**, **Sin cambios** y **Por revisar**. En cada modificada puedes comparar el valor actual con el nuevo. La referencia identifica el embarque. Para cambiar su nombre, se necesita un SEC reconocible y único en el mismo archivo y hoja. Las referencias con varias filas se distinguen por sus SEC originales.
+4. Pulsa **Aplicar** para guardar las nuevas y las modificadas de un solo lote. Cada operación conserva su identidad, documentos y vínculos financieros. Los valores vacíos se omiten y las filas ausentes del Excel siguen registradas. Las celdas iguales a la carga anterior conservan cualquier edición posterior hecha en la web.
 
-Se importan datos del master, no facturas ni provisiones. Las fórmulas se leen por el valor que Excel guardó en la celda; no se recalculan. Corrige las filas pendientes en el libro y vuelve a cargarlo: las que ya ingresaron se reconocen como duplicadas.
+**Datos del Excel** muestra las columnas originales y los últimos valores guardados de las fórmulas. Los encabezados se reconocen en español e inglés aunque cambien de orden. Para encabezados repetidos como BL, conserva las posiciones T y AE del formato original o usa títulos distintos.
 
 ## Provisiones, facturas e historial
 

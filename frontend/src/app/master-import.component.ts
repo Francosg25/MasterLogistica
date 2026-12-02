@@ -5,12 +5,15 @@ import {
 import { FormsModule } from "@angular/forms";
 import { ApiError, ApiService } from "./api.service";
 import { IconComponent } from "./icon.component";
-import { OPERATIONS } from "./types";
-
-type RowStatus = "READY" | "DUPLICATE" | "REVIEW";
+type RowStatus = "NEW" | "UPDATE" | "UNCHANGED" | "REVIEW";
 interface ReviewRow {
-  row: number; reference: string; business_unit: string; operation_code: string;
-  company: string; ship_date: string | null; status: RowStatus; issues: string[]; warnings: string[];
+  row: number;
+  reference: string;
+  sec: number | null;
+  status: RowStatus;
+  issues: string[];
+  warnings: string[];
+  changes: { field: string; before: string | null; after: string | null }[];
 }
 interface Preview {
   sheets: string[];
@@ -23,7 +26,7 @@ interface Preview {
   rows: ReviewRow[];
 }
 export interface MasterImportTarget { id: string; name: string }
-interface Result { imported: number; skipped: number; sheet: string }
+interface Result { imported: number; updated: number; skipped: number; unchanged: number; sheet: string }
 
 @Component({
   selector: "master-import",
@@ -39,7 +42,7 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
   @ViewChild("window", { static: true }) private dialog!: ElementRef<HTMLDialogElement>;
   private readonly api = inject(ApiService);
   private controller?: AbortController;
-  private encoded = "";
+  private workbook?: File;
 
   readonly file = signal("");
   readonly sheet = signal("");
@@ -52,9 +55,10 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
   readonly status = signal<RowStatus | "ALL">("ALL");
   readonly page = signal(0);
   readonly pageSize = 20;
-  readonly labels = { READY: "Nuevas", DUPLICATE: "Duplicadas", REVIEW: "Por corregir" };
-  readonly groups: RowStatus[] = ["READY", "DUPLICATE", "REVIEW"];
-  readonly operations = OPERATIONS;
+  readonly labels = { NEW: "Nuevas", UPDATE: "Modificadas", UNCHANGED: "Sin cambios", REVIEW: "Por revisar" };
+  readonly states = { NEW: "Nueva", UPDATE: "Modificada", UNCHANGED: "Sin cambios", REVIEW: "Por revisar" };
+  readonly groups: RowStatus[] = ["UPDATE", "NEW", "UNCHANGED", "REVIEW"];
+  readonly pending = computed(() => (this.review()?.counts?.NEW ?? 0) + (this.review()?.counts?.UPDATE ?? 0));
   readonly filtered = computed(() => (this.review()?.rows ?? []).filter(row =>
     this.status() === "ALL" || row.status === this.status(),
   ));
@@ -85,24 +89,15 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
     this.review.set(null);
     this.sheet.set("");
     this.sheets.set([]);
-    this.encoded = "";
+    this.workbook = undefined;
     this.file.set("");
-    if (!file.name.toLowerCase().endsWith(".xlsx") || file.size > 10 * 1024 * 1024 || file.size === 0) {
-      this.error.set("Selecciona un archivo .xlsx válido de hasta 10 MB.");
+    if (!file.name.toLowerCase().endsWith(".xlsx") || file.size > 128 * 1024 * 1024 || file.size === 0) {
+      this.error.set("Selecciona un archivo .xlsx válido de hasta 128 MB.");
       return;
     }
-    this.busy.set(true);
-    try {
-      this.encoded = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error("No se pudo leer el Excel. Intenta seleccionar el archivo de nuevo."));
-        reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
-        reader.readAsDataURL(file);
-      });
-      this.file.set(file.name);
-      if (this.dialog.nativeElement.open) await this.analyze();
-    } catch (error) { this.error.set(this.message(error)); }
-    finally { this.busy.set(false); }
+    this.workbook = file;
+    this.file.set(file.name);
+    await this.analyze();
   }
   optionsChanged() {
     this.review.set(null);
@@ -110,17 +105,8 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
   }
   selectStatus(value: RowStatus | "ALL") { this.status.set(value); this.page.set(0); }
   step(direction: number) { this.page.update(value => value + direction); }
-  private request() {
-    return {
-      owner_id: this.target().id,
-      filename: this.file(),
-      content_base64: this.encoded,
-      sheet: this.sheet() || null,
-      default_company: this.fallback() || null,
-    };
-  }
   async analyze() {
-    if (!this.encoded) return;
+    if (!this.workbook) return;
     const controller = new AbortController();
     this.controller?.abort();
     this.controller = controller;
@@ -128,33 +114,36 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
     this.review.set(null);
     this.error.set("");
     try {
+      const params = new URLSearchParams({ owner_id: this.target().id, filename: this.workbook.name });
+      if (this.sheet()) params.set("sheet", this.sheet());
+      if (this.fallback()) params.set("default_company", this.fallback());
       const response = await this.api.request<Preview>(
-        "/masters/import/preview", "POST", this.request(), controller.signal,
+        "/masters/import/workbook/preview?" + params, "POST", this.workbook, controller.signal,
       );
       if (controller.signal.aborted) return;
       this.sheets.set(response.sheets);
       this.sheet.set(response.sheet ?? "");
       this.review.set(response);
-      this.selectStatus("ALL");
+      this.selectStatus(response.counts?.UPDATE ? "UPDATE" : response.counts?.NEW ? "NEW" : "ALL");
     } catch (error) {
       if (!controller.signal.aborted) this.error.set(this.message(error));
     } finally { if (!controller.signal.aborted) this.busy.set(false); }
   }
   async confirm() {
     const preview = this.review();
-    if (!preview?.review_token || !preview.counts?.READY || this.busy() || this.posting()) return;
+    if (!preview?.review_token || !this.pending() || this.busy() || this.posting()) return;
     this.posting.set(true);
     this.error.set("");
     try {
-      const result = await this.api.request<Result>("/masters/import/confirm", "POST", {
-        ...this.request(), review_token: preview.review_token,
+      const result = await this.api.request<Result>("/masters/import/workbook/confirm", "POST", {
+        review_token: preview.review_token,
       });
       this.dialog.nativeElement.close();
       this.imported.emit(result);
     } catch (error) {
       this.review.set(null);
       this.error.set(error instanceof ApiError && error.status === 0
-        ? "No se pudo confirmar el resultado. Revisa el Excel otra vez; las referencias ya guardadas aparecerán como duplicadas."
+        ? "No se pudo confirmar el resultado. Revisa el Excel de nuevo para comparar con el master actual."
         : this.message(error));
     } finally { this.posting.set(false); }
   }

@@ -23,6 +23,7 @@ export class ApiService {
     if (!path.startsWith("/") || path.startsWith("//"))
       throw new Error("Ruta no válida.");
     const token = await this.auth.token();
+    const binary = body instanceof Blob;
     let response: Response;
     try {
       response = await fetch("/api/v1" + path, {
@@ -31,9 +32,9 @@ export class ApiService {
         cache: "no-store",
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(body === undefined ? {} : { "Content-Type": binary ? "application/octet-stream" : "application/json" }),
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(body === undefined ? {} : { body: binary ? body : JSON.stringify(body) }),
       });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError")
@@ -52,6 +53,7 @@ export class ApiService {
         403: "Tu usuario no está habilitado o no tiene permiso para esta acción.",
         404: "El registro no está disponible para tu usuario.",
         409: "El registro cambió o existe un conflicto. Recarga los datos antes de continuar.",
+        413: "El archivo supera el tamaño permitido por el servidor.",
         503: "El servicio no está disponible. Consulta al administrador y reintenta más tarde.",
       };
       let message =

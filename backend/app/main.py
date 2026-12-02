@@ -23,6 +23,8 @@ from app.db import build_engine, build_session_factory
 from app.finance import router as finance_router
 from app.invoice_import import router as import_router
 from app.master_import import router as master_import_router
+from app.master_sync import WorkbookReviews
+from app.master_sync import router as master_sync_router
 from app.observability import RequestLoggingMiddleware, logger
 from app.reference_families import router as families_router
 
@@ -67,6 +69,7 @@ def create_app(
     app.state.settings = settings
     app.state.engine = engine
     app.state.session_factory = build_session_factory(engine)
+    app.state.workbook_reviews = WorkbookReviews()
     app.state.token_validator = (
         EntraTokenValidator(settings, key_resolver) if settings.auth_mode == "entra" else None
     )
@@ -76,6 +79,7 @@ def create_app(
     app.include_router(finance_router)
     app.include_router(import_router)
     app.include_router(master_import_router)
+    app.include_router(master_sync_router)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,

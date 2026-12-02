@@ -551,13 +551,14 @@ export class AppComponent implements OnInit {
     const id = this.masterOwner();
     this.masterImport.set({ id, name: this.ownerName(id) });
   }
-  async masterImported(result: { imported: number; skipped: number }): Promise<void> {
+  async masterImported(result: { imported: number; updated: number; skipped: number }): Promise<void> {
     this.masterImport.set(null);
-    this.notice.set(
-      `${result.imported} ${result.imported === 1 ? "registro agregado" : "registros agregados"} al master.`
-      + (result.skipped ? ` ${result.skipped} ${result.skipped === 1 ? "fila omitida" : "filas omitidas"}.` : ""),
-    );
-    await this.clear();
+    const messages = [];
+    if (result.imported) messages.push(`${result.imported} ${result.imported === 1 ? "registro agregado" : "registros agregados"}`);
+    if (result.updated) messages.push(`${result.updated} ${result.updated === 1 ? "registro actualizado" : "registros actualizados"}`);
+    if (result.skipped) messages.push(`${result.skipped} ${result.skipped === 1 ? "fila por revisar" : "filas por revisar"}`);
+    this.notice.set(messages.join(" · "));
+    await this.refresh();
   }
   openCreate(): void {
     if (!this.canCreate()) return;

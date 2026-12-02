@@ -274,7 +274,7 @@ def existing_keys(session, keys):
     return ids
 
 
-def resolve_references(session, owner, rows):
+def resolve_references(session, owner, rows, *, allow_repeated=False, parent_updates=None):
     keys = Counter(row.normalized for row in rows if row.normalized)
     roots = {row.root_key for row in rows if row.root_key}
     existing = existing_keys(session, keys.keys() | roots)
@@ -287,10 +287,10 @@ def resolve_references(session, owner, rows):
             row.problems = [
                 "La referencia o un alias histórico ya está registrado; se conserva el registro existente"
             ]
-        elif keys[row.normalized] > 1:
+        elif keys[row.normalized] > 1 and (not allow_repeated or row.movement):
             row.duplicate = True
             row.problems = ["La referencia está repetida en esta hoja; deja una sola fila"]
-        elif row.status == "READY" and not row.movement:
+        elif row.status == "READY" and not row.movement and keys[row.normalized] == 1:
             candidates[row.normalized] = row
     root_ids = set().union(*(existing.get(root, set()) for root in roots))
     parents, occupied = {}, set()
@@ -331,10 +331,15 @@ def resolve_references(session, owner, rows):
                 row.parent_id = parent.id
         elif not matches and row.root_key in candidates:
             parent = candidates[row.root_key].values
+        changes = parent_updates.get(row.parent_id, {}) if parent_updates else {}
         if (
             parent is None
-            or parent.status == "CANCELLED"
-            or any(getattr(parent, name) != getattr(row.values, name) for name in DIMENSIONS)
+            or changes.get("status", parent.status) == "CANCELLED"
+            or "reference_raw" in changes
+            or any(
+                changes.get(name, getattr(parent, name)) != getattr(row.values, name)
+                for name in DIMENSIONS
+            )
         ):
             row.problems.append(
                 "El movimiento requiere una referencia principal activa en el mismo master y con la misma clasificación"
@@ -449,6 +454,105 @@ def build_plan(data, session, user, request):
     )
 
 
+def add_shipments(session, request, user, owner, ready, source, *, rule=RULE):
+    """Create reviewed rows and their audit entries in the caller's transaction."""
+    if not ready:
+        return 0
+    imported = []
+    first = next_reference_sequence(session, owner)
+    last = first + len(ready) - 1
+    if last > MAX_SEC:
+        raise ValueError("Se agotó el rango numérico de SEC de este master")
+    reserve_sequence(
+        session,
+        owner,
+        max(
+            (
+                last,
+                *(
+                    n[1]
+                    for r in ready
+                    if (n := reference_number(r.reference))
+                    and n[0] == owner.analyst_code
+                    and n[1] <= MAX_SEC
+                ),
+            )
+        ),
+    )
+    ids = [uuid4() for _ in ready]
+    canonical = {}
+    for item, shipment_id in zip(ready, ids, strict=True):
+        canonical.setdefault(item.normalized, shipment_id)
+    for sequence, (item, shipment_id) in enumerate(zip(ready, ids, strict=True), first):
+        values = item.values.model_dump(exclude={"owner_id", "parent_shipment_id", "reference_raw"})
+        values["master_data"] = {**values["master_data"], "sec": str(sequence)}
+        mode, service, direction = operation_classification(values["operation_code"])
+        is_primary = shipment_id == canonical[item.normalized]
+        row = Shipment(
+            id=shipment_id,
+            owner_id=owner.id,
+            parent_shipment_id=item.parent_id or canonical.get(item.root_key),
+            movement_number=item.movement,
+            reference_raw=item.reference,
+            reference_normalized=item.normalized if is_primary else None,
+            normalization_version=VERSION if is_primary else None,
+            reference_sequence=sequence,
+            transport_mode=mode,
+            service_category=service,
+            direction=direction,
+            damaged_material=item.suffix == "DMR" if item.suffix else None,
+            expedited_status=(
+                "PENDING"
+                if item.suffix == "PFA"
+                else "APPROVED"
+                if (item.suffix or "").startswith("CS")
+                else "NONE"
+            ),
+            pfa_approval_code=item.suffix if (item.suffix or "").startswith("CS") else None,
+            source_metadata={
+                "master_import": {
+                    **source,
+                    "row": item.number,
+                    **item.source,
+                }
+            },
+            **values,
+        )
+        imported.append(row)
+    # Persist the roots first. Children can precede their root in the workbook.
+    session.add_all(r for r in imported if r.parent_shipment_id is None)
+    session.flush()
+    session.add_all(r for r in imported if r.parent_shipment_id is not None)
+    session.flush()
+    for item, row in zip(ready, imported, strict=True):
+        session.add(
+            ShipmentIdentifier(
+                shipment_id=row.id,
+                kind="REFERENCE",
+                raw_value=row.reference_raw,
+                normalized_value=item.normalized,
+                normalization_version=VERSION,
+            )
+        )
+        audit_event(
+            session,
+            request,
+            user,
+            "SHIPMENT_CREATED",
+            shipment_id=row.id,
+            rule_version=rule,
+            after={
+                "reference_raw": row.reference_raw,
+                "company_code": row.company_code,
+                "operation_code": row.operation_code,
+                "business_unit": row.business_unit,
+                "master_data": row.master_data,
+                "source_metadata": {"master_import": {**source, "row": item.number}},
+            },
+        )
+    return len(imported)
+
+
 @router.post("/preview")
 def preview(data: MasterImport, session: DB, user: MasterWriter, request: Request):
     return build_plan(data, session, user, request)[2]
@@ -464,107 +568,13 @@ def confirm(data: ConfirmMasterImport, session: DB, user: MasterWriter, request:
     ready = [row for row in rows if row.status == "READY"]
     if not ready:
         raise HTTPException(422, "No hay registros nuevos listos para guardar")
-    imported = {}
+    source = {
+        "filename": data.filename.replace("\\", "/").rsplit("/", 1)[-1],
+        "sheet": review["sheet"],
+        "sha256": review["sha256"],
+    }
     try:
-        first = next_reference_sequence(session, owner)
-        last = first + len(ready) - 1
-        if last > MAX_SEC:
-            raise ValueError("Se agotó el rango numérico de SEC de este master")
-        reserve_sequence(
-            session,
-            owner,
-            max(
-                (
-                    last,
-                    *(
-                        n[1]
-                        for r in ready
-                        if (n := reference_number(r.reference))
-                        and n[0] == owner.analyst_code
-                        and n[1] <= MAX_SEC
-                    ),
-                )
-            ),
-        )
-        ids = {row.normalized: uuid4() for row in ready}
-        filename = data.filename.replace("\\", "/").rsplit("/", 1)[-1]
-        for sequence, item in enumerate(ready, first):
-            values = item.values.model_dump(
-                exclude={"owner_id", "parent_shipment_id", "reference_raw"}
-            )
-            values["master_data"] = {**values["master_data"], "sec": str(sequence)}
-            mode, service, direction = operation_classification(values["operation_code"])
-            row = Shipment(
-                id=ids[item.normalized],
-                owner_id=owner.id,
-                parent_shipment_id=item.parent_id or ids.get(item.root_key),
-                movement_number=item.movement,
-                reference_raw=item.reference,
-                reference_normalized=item.normalized,
-                normalization_version=VERSION,
-                reference_sequence=sequence,
-                transport_mode=mode,
-                service_category=service,
-                direction=direction,
-                damaged_material=item.suffix == "DMR" if item.suffix else None,
-                expedited_status=(
-                    "PENDING"
-                    if item.suffix == "PFA"
-                    else "APPROVED"
-                    if (item.suffix or "").startswith("CS")
-                    else "NONE"
-                ),
-                pfa_approval_code=item.suffix if (item.suffix or "").startswith("CS") else None,
-                source_metadata={
-                    "master_import": {
-                        "filename": filename,
-                        "sheet": review["sheet"],
-                        "row": item.number,
-                        "sha256": review["sha256"],
-                        **item.source,
-                    }
-                },
-                **values,
-            )
-            imported[item.normalized] = row
-        # Persist the roots first. Children can precede their root in the workbook.
-        session.add_all([r for r in imported.values() if r.parent_shipment_id is None])
-        session.flush()
-        session.add_all([r for r in imported.values() if r.parent_shipment_id is not None])
-        session.flush()
-        for item in ready:
-            row = imported[item.normalized]
-            session.add(
-                ShipmentIdentifier(
-                    shipment_id=row.id,
-                    kind="REFERENCE",
-                    raw_value=row.reference_raw,
-                    normalized_value=row.reference_normalized,
-                    normalization_version=VERSION,
-                )
-            )
-            audit_event(
-                session,
-                request,
-                user,
-                "SHIPMENT_CREATED",
-                shipment_id=row.id,
-                rule_version=RULE,
-                after={
-                    "reference_raw": row.reference_raw,
-                    "company_code": row.company_code,
-                    "operation_code": row.operation_code,
-                    "business_unit": row.business_unit,
-                    "master_data": row.master_data,
-                    "source_metadata": {
-                        "master_import": {
-                            key: value
-                            for key, value in row.source_metadata["master_import"].items()
-                            if key not in item.source
-                        }
-                    },
-                },
-            )
+        imported = add_shipments(session, request, user, owner, ready, source)
         session.commit()
     except IntegrityError:
         session.rollback()
@@ -581,7 +591,7 @@ def confirm(data: ConfirmMasterImport, session: DB, user: MasterWriter, request:
         )
         raise HTTPException(422, reason) from None
     return {
-        "imported": len(imported),
-        "skipped": len(rows) - len(imported),
+        "imported": imported,
+        "skipped": len(rows) - imported,
         "sheet": review["sheet"],
     }
