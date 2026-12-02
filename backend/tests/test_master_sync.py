@@ -1,7 +1,10 @@
-from uuid import UUID
+from threading import Event
+from time import monotonic, sleep
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
+from app import master_sync, master_uploads
 from app.models import ReconciliationLog, ShipmentIdentifier
 from tests.test_local import local_financial_environment as local_financial_environment
 from tests.test_master_import import book, get
@@ -172,3 +175,65 @@ def test_reference_and_sec_disagreement_requires_review(local_financial_environm
     assert review["review_token"] is None
     assert review["rows"][0]["issues"] == ["La referencia y el SEC identifican filas distintas."]
     assert get(env, SHIPMENTS) == previous
+
+
+def test_upload_parts_acknowledge_retries_and_review_in_background(
+    local_financial_environment, monkeypatch
+):
+    env = local_financial_environment
+    monkeypatch.setattr(master_uploads, "PART_SIZE", 128)
+    content = book({"Master template": {1: HEADER, 2: row(222, G="NP-PARTES")}})
+    assert len(content) > 128
+    client = env["client"]
+    headers = env["headers"]("one")
+    path = f"{WORKBOOK}/uploads/{uuid4()}"
+    data = {"owner_id": str(env["users"]["one"]["id"]), "filename": FILENAME, "size": len(content)}
+    response = client.post(path, headers=headers, json=data)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"part_size": 128, "received": 0}
+    assert client.get(path, headers=env["headers"]("two")).status_code == 404
+
+    def send(offset, part):
+        return client.post(f"{path}/part?offset={offset}", content=part, headers=headers)
+
+    assert send(128, content[128:256]).status_code == 409
+    assert send(0, content[:127]).status_code == 422
+    assert send(0, content[:129]).status_code == 413
+    assert send(0, content[:128]).json()["received"] == 128
+    assert send(0, content[:128]).json()["received"] == 128
+    assert send(0, b"X" * 128).status_code == 409
+    assert client.post(path, headers=headers, json=data).json()["received"] == 128
+
+    entered, release = Event(), Event()
+    review_upload = master_sync.review_upload
+
+    def paused_review(*args):
+        entered.set()
+        assert release.wait(timeout=5)
+        return review_upload(*args)
+
+    monkeypatch.setattr(master_sync, "review_upload", paused_review)
+    try:
+        for offset in range(128, len(content), 128):
+            receipt = send(offset, content[offset : offset + 128])
+            assert receipt.status_code == 200, receipt.text
+            assert receipt.json()["received"] == min(offset + 128, len(content))
+        assert entered.wait(timeout=2)
+        assert client.get(path, headers=headers).json() == {"state": "processing"}
+        assert send(offset, content[offset:]).json()["received"] == len(content)
+        assert get(env, SHIPMENTS)["total"] == 0
+    finally:
+        release.set()
+
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        status = client.get(path, headers=headers).json()
+        if status["state"] != "processing":
+            break
+        sleep(0.025)
+    assert status["state"] == "ready", status
+    assert status["preview"]["counts"]["NEW"] == 1
+    assert confirm(env, status["preview"])["imported"] == 1
+    assert get(env, SHIPMENTS)["items"][0]["master_data"]["part_number"] == "NP-PARTES"
+    uploads = env["app"].state.workbook_uploads
+    assert not next(iter(uploads.entries.values())).path.exists()

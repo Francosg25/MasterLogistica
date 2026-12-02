@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 from collections import Counter, defaultdict
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -52,7 +52,9 @@ from app.master_import import (
 )
 from app.master_layouts import LAYOUTS, layout_code, merge_master_data, stored_master_data
 from app.master_sequences import positive_sequence
+from app.master_uploads import UPLOAD_TTL, WorkbookUpload
 from app.models import Shipment, Supplier, User
+from app.observability import logger
 from app.references import DEPARTMENTS, PROCESSES, normalize_reference, operation_classification
 from app.schemas import Schema
 from app.xlsx import MAX_MASTER_FILE, open_workbook
@@ -69,6 +71,10 @@ class UploadOptions(Schema):
     filename: Annotated[str, Field(min_length=1, max_length=255)]
     sheet: Annotated[str, Field(max_length=100)] | None = None
     default_company: Annotated[str, Field(pattern="^(MXG|MXT)$")] | None = None
+
+
+class StartWorkbookUpload(UploadOptions):
+    size: Annotated[int, Field(gt=0, le=MAX_MASTER_FILE)]
 
 
 class ConfirmWorkbook(Schema):
@@ -560,7 +566,7 @@ def signature(plans):
     return hashlib.sha256(json.dumps(rows, default=str, ensure_ascii=False).encode()).hexdigest()
 
 
-def preview_workbook(request, actor_id, code, options, workbook, digest):
+def preview_workbook(app, actor_id, code, options, workbook, digest):
     response = {
         "sheets": workbook.choices,
         "sheet": workbook.sheet,
@@ -575,7 +581,7 @@ def preview_workbook(request, actor_id, code, options, workbook, digest):
         "sha256": digest,
         "date1904": workbook.date1904,
     }
-    with request.app.state.session_factory() as session:
+    with app.state.session_factory() as session:
         actor = session.get(User, actor_id)
         if not actor or not actor.is_active or not can_edit_masters(actor):
             raise HTTPException(403, "Tu acceso al master cambió durante la revisión.")
@@ -583,12 +589,12 @@ def preview_workbook(request, actor_id, code, options, workbook, digest):
         if layout_code(owner) != code:
             raise HTTPException(409, "Cambió el master seleccionado. Vuelve a revisar.")
         plans = make_plan(
-            session, owner, workbook, options, source, request.app.state.settings.business_units
+            session, owner, workbook, options, source, app.state.settings.business_units
         )
         counts = Counter(plan.status for plan in plans)
         token = None
         if counts["NEW"] or counts["UPDATE"]:
-            token = request.app.state.workbook_reviews.save(
+            token = app.state.workbook_reviews.save(
                 Review(actor_id, code, options, workbook, source, signature(plans))
             )
         return {
@@ -619,14 +625,92 @@ def upload_access(session, user, options):
     return actor_id, code
 
 
+def workbook_options(options: UploadOptions):
+    filename = options.filename.replace("\\", "/").rsplit("/", 1)[-1]
+    if not filename.lower().endswith(".xlsx"):
+        raise HTTPException(422, "Selecciona un archivo .xlsx.")
+    return options.model_copy(update={"filename": filename})
+
+
+def review_upload(app, actor_id, code, options, path, digest):
+    if digest is None:
+        with path.open("rb") as content:
+            digest = hashlib.file_digest(content, "sha256").hexdigest()
+    try:
+        workbook = read_workbook(path, options, code)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    return preview_workbook(app, actor_id, code, options, workbook, digest)
+
+
+@router.post("/uploads/{upload_id}")
+async def start_upload(
+    upload_id: UUID, data: StartWorkbookUpload, request: Request, session: DB, user: MasterWriter
+):
+    options = workbook_options(UploadOptions(**data.model_dump(exclude={"size"})))
+    actor_id, code = await run_in_threadpool(upload_access, session, user, options)
+    return request.app.state.workbook_uploads.begin(
+        upload_id, actor_id, code, options, data.size
+    ).progress()
+
+
+async def process_upload(app, upload: WorkbookUpload):
+    try:
+        async with app.state.workbook_reviews.uploads:
+            upload.preview = await run_in_threadpool(
+                review_upload, app, upload.actor_id, upload.code, upload.options, upload.path, None
+            )
+    except HTTPException as error:
+        upload.error = {"status": error.status_code, "detail": error.detail}
+    except Exception as error:
+        logger.error("No se pudo revisar la carga del master (%s).", type(error).__name__)
+        upload.error = {"status": 500, "detail": "No se pudo revisar el Excel. Intenta de nuevo."}
+    finally:
+        upload.expires = monotonic() + UPLOAD_TTL
+        with suppress(OSError):
+            upload.path.unlink(missing_ok=True)
+
+
+@router.post("/uploads/{upload_id}/part")
+async def upload_part(
+    upload_id: UUID,
+    offset: Annotated[int, Query(ge=0)],
+    request: Request,
+    session: DB,
+    user: MasterWriter,
+):
+    actor_id = user.id
+    await run_in_threadpool(session.rollback)
+    uploads = request.app.state.workbook_uploads
+    expected = uploads.get(upload_id, actor_id).part_length(offset)
+    content = bytearray()
+    async for block in request.stream():
+        if len(content) + len(block) > expected:
+            raise HTTPException(413, "El bloque del Excel supera el tamaño esperado.")
+        content.extend(block)
+    upload = uploads.get(upload_id, actor_id)
+    upload.append(offset, content)
+    if upload.received == upload.size and upload.task is None:
+        upload.task = asyncio.create_task(process_upload(request.app, upload))
+    return upload.progress()
+
+
+@router.get("/uploads/{upload_id}")
+async def upload_status(upload_id: UUID, request: Request, session: DB, user: MasterWriter):
+    upload = request.app.state.workbook_uploads.get(upload_id, user.id)
+    if upload.error:
+        return {"state": "failed", "error": upload.error}
+    if upload.preview is not None:
+        await run_in_threadpool(master_owner, session, user, upload.options.owner_id)
+        return {"state": "ready", "preview": upload.preview}
+    return {"state": "processing" if upload.task is not None else "uploading"}
+
+
 @router.post("/preview")
 async def preview(
     request: Request, session: DB, user: MasterWriter, options: Annotated[UploadOptions, Query()]
 ):
-    filename = options.filename.replace("\\", "/").rsplit("/", 1)[-1]
-    if not filename.lower().endswith(".xlsx"):
-        raise HTTPException(422, "Selecciona un archivo .xlsx.")
-    options = options.model_copy(update={"filename": filename})
+    options = workbook_options(options)
     actor_id, code = await run_in_threadpool(upload_access, session, user, options)
     size = request.headers.get("content-length")
     if size and size.isdecimal() and int(size) > MAX_MASTER_FILE:
@@ -643,13 +727,9 @@ async def preview(
                         raise HTTPException(413, "El archivo supera 128 MB.")
                     digest.update(block)
                     output.write(block)
-            try:
-                workbook = await run_in_threadpool(read_workbook, path, options, code)
-            except ValueError as error:
-                raise HTTPException(422, str(error)) from None
-    return await run_in_threadpool(
-        preview_workbook, request, actor_id, code, options, workbook, digest.hexdigest()
-    )
+            return await run_in_threadpool(
+                review_upload, request.app, actor_id, code, options, path, digest.hexdigest()
+            )
 
 
 def apply_update(session, request, user, plan):

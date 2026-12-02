@@ -25,6 +25,12 @@ interface Preview {
   review_token: string | null;
   rows: ReviewRow[];
 }
+interface UploadProgress { received: number; part_size: number }
+type UploadStatus =
+  | { state: "uploading" | "processing" }
+  | { state: "ready"; preview: Preview }
+  | { state: "failed"; error: { status: number; detail: string } };
+const SINGLE_REQUEST_LIMIT = 512 * 1024;
 export interface MasterImportTarget { id: string; name: string }
 interface Result { imported: number; updated: number; skipped: number; unchanged: number; sheet: string }
 
@@ -43,6 +49,7 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
   private readonly api = inject(ApiService);
   private controller?: AbortController;
   private workbook?: File;
+  private transfer?: { id: string; options: string };
 
   readonly file = signal("");
   readonly sheet = signal("");
@@ -50,6 +57,7 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
   readonly fallback = signal("");
   readonly review = signal<Preview | null>(null);
   readonly busy = signal(false);
+  readonly progress = signal<number | null>(null);
   readonly posting = signal(false);
   readonly error = signal("");
   readonly status = signal<RowStatus | "ALL">("ALL");
@@ -90,6 +98,7 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
     this.sheet.set("");
     this.sheets.set([]);
     this.workbook = undefined;
+    this.transfer = undefined;
     this.file.set("");
     if (!file.name.toLowerCase().endsWith(".xlsx") || file.size > 128 * 1024 * 1024 || file.size === 0) {
       this.error.set("Selecciona un archivo .xlsx válido de hasta 128 MB.");
@@ -112,15 +121,18 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
     this.controller?.abort();
     this.controller = controller;
     this.busy.set(true);
+    this.progress.set(null);
     this.review.set(null);
     this.error.set("");
     try {
-      const params = new URLSearchParams({ owner_id: this.target().id, filename: workbook.name });
-      if (this.sheet()) params.set("sheet", this.sheet());
-      if (this.fallback()) params.set("default_company", this.fallback());
-      const response = await this.api.request<Preview>(
-        "/masters/import/workbook/preview?" + params, "POST", workbook, controller.signal,
-      );
+      const options: Record<string, string> = { owner_id: this.target().id, filename: workbook.name };
+      if (this.sheet()) options["sheet"] = this.sheet();
+      if (this.fallback()) options["default_company"] = this.fallback();
+      const response = workbook.size > SINGLE_REQUEST_LIMIT
+        ? await this.uploadByParts(workbook, options, controller.signal)
+        : await this.api.request<Preview>(
+          "/masters/import/workbook/preview?" + new URLSearchParams(options), "POST", workbook, controller.signal,
+        );
       if (controller.signal.aborted) return;
       this.sheets.set(response.sheets);
       this.sheet.set(response.sheet ?? "");
@@ -130,9 +142,67 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
       if (controller.signal.aborted) return;
       const detail = error instanceof ApiError && error.status === 0
         ? await this.uploadError(workbook, controller.signal)
-        : this.message(error);
+        : this.transfer && error instanceof ApiError && error.status === 404
+          ? "La carga ya no está disponible. Pulsa Revisar Excel para empezar de nuevo."
+          : this.message(error);
       if (!controller.signal.aborted) this.error.set(detail);
     } finally { if (!controller.signal.aborted) this.busy.set(false); }
+  }
+  private async uploadByParts(workbook: File, options: Record<string, string>, signal: AbortSignal): Promise<Preview> {
+    const key = JSON.stringify(options);
+    if (this.transfer?.options !== key) {
+      this.transfer = { id: crypto.randomUUID(), options: key };
+    }
+    const path = "/masters/import/workbook/uploads/" + this.transfer.id;
+    this.progress.set(0);
+    const start = await this.uploadRequest<UploadProgress>(path, "POST", { ...options, size: workbook.size }, signal);
+    let offset = start.received;
+    if (!Number.isInteger(start.part_size) || start.part_size <= 0 ||
+        !Number.isInteger(offset) || offset < 0 || offset > workbook.size) {
+      throw new Error("El servicio devolvió un avance inválido. Pulsa Revisar Excel para consultar la carga.");
+    }
+    while (offset < workbook.size) {
+      this.progress.set(Math.floor(100 * offset / workbook.size));
+      const part = workbook.slice(offset, offset + start.part_size);
+      const receipt = await this.uploadRequest<UploadProgress>(path + "/part?offset=" + offset, "POST", part, signal);
+      if (!Number.isInteger(receipt.received) || receipt.received < offset + part.size || receipt.received > workbook.size) {
+        throw new Error("Falta la confirmación de un bloque. Pulsa Revisar Excel para consultar la carga.");
+      }
+      offset = receipt.received;
+    }
+
+    this.progress.set(null);
+    for (;;) {
+      const status = await this.uploadRequest<UploadStatus>(path, "GET", undefined, signal);
+      if (status.state === "ready") {
+        this.transfer = undefined;
+        return status.preview;
+      }
+      if (status.state === "failed") {
+        this.transfer = undefined;
+        throw new ApiError(status.error.status, status.error.detail);
+      }
+      if (status.state === "uploading") {
+        throw new Error("Faltan bloques del Excel. Pulsa Revisar Excel para retomar la carga.");
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, 750));
+    }
+  }
+  private async uploadRequest<T>(path: string, method: string, body: unknown, signal: AbortSignal): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      try {
+        return await this.api.request<T>(path, method, body, AbortSignal.any([signal, AbortSignal.timeout(20_000)]));
+      } catch (error) {
+        const retryable = error instanceof TypeError ||
+          (error instanceof ApiError && [0, 502, 503, 504].includes(error.status));
+        if (signal.aborted || attempt >= 2 || !retryable) {
+          if (error instanceof TypeError) throw new ApiError(0, "La respuesta de la carga se cortó.");
+          throw error;
+        }
+        await new Promise<void>(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+      }
+    }
   }
   private async uploadError(workbook: File, signal: AbortSignal): Promise<string> {
     try {
@@ -140,6 +210,7 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
     } catch {
       if (!signal.aborted) {
         this.workbook = undefined;
+        this.transfer = undefined;
         this.file.set("");
       }
       return "El Excel seleccionado cambió o dejó de estar disponible. Guarda una copia en esta computadora y vuelve a seleccionarla.";
@@ -151,6 +222,7 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
         signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
       });
       if (response.ok && typeof (await response.json())?.enabled === "boolean") {
+        if (this.transfer) return "La carga se interrumpió. Pulsa Revisar Excel para retomarla desde el último bloque recibido.";
         return "El servicio responde. Se interrumpió el envío del Excel. Vuelve a intentarlo con una copia local.";
       }
     } catch {

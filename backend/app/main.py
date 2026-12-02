@@ -1,6 +1,7 @@
+import asyncio
 import logging
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from app.invoice_import import router as import_router
 from app.master_import import router as master_import_router
 from app.master_sync import WorkbookReviews
 from app.master_sync import router as master_sync_router
+from app.master_uploads import WorkbookUploads
 from app.observability import RequestLoggingMiddleware, logger
 from app.reference_families import router as families_router
 
@@ -40,6 +42,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        expiry = asyncio.create_task(app.state.workbook_uploads.expire_periodically())
         try:
             if settings.auth_mode == "development":
                 from app.local_schema import initialize_local
@@ -50,6 +53,10 @@ def create_app(
                 initialize_local(engine, app.state.session_factory)
             yield
         finally:
+            expiry.cancel()
+            with suppress(asyncio.CancelledError):
+                await expiry
+            await app.state.workbook_uploads.close()
             engine.dispose()
 
     if not logger.handlers:
@@ -70,6 +77,7 @@ def create_app(
     app.state.engine = engine
     app.state.session_factory = build_session_factory(engine)
     app.state.workbook_reviews = WorkbookReviews()
+    app.state.workbook_uploads = WorkbookUploads()
     app.state.token_validator = (
         EntraTokenValidator(settings, key_resolver) if settings.auth_mode == "entra" else None
     )

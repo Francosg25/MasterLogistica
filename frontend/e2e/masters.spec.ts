@@ -1329,6 +1329,56 @@ test("an upload interruption reports whether the service responds", async ({ pag
   await expect(dialog.getByRole("alert")).toContainText("El servicio no respondió durante la revisión.");
 });
 
+test("a large workbook resumes from the last acknowledged block", async ({ page }) => {
+  await mock(page, { profiles: true, masterImport: true, collapsed: true });
+  const partSize = 512 * 1024;
+  const size = partSize + 23;
+  const sessions: string[] = [];
+  const offsets: number[] = [];
+  let received = 0;
+  let statusChecks = 0;
+  await page.route("**/api/v1/auth/config", route => route.fulfill({ json: { enabled: false } }));
+  await page.route("**/api/v1/masters/import/workbook/uploads/**", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === "GET") {
+      expect(received).toBe(size);
+      if (++statusChecks === 1) return route.fulfill({ json: { state: "processing" } });
+      return route.fulfill({ json: {
+        state: "ready",
+        preview: { sheets: ["Cargas"], sheet: "Cargas", header_row: 1, rows: [], review_token: null,
+          counts: { NEW: 0, UPDATE: 0, UNCHANGED: 0, REVIEW: 0 } },
+      } });
+    }
+    if (!url.pathname.endsWith("/part")) {
+      sessions.push(url.pathname);
+      expect(request.postDataJSON()).toMatchObject({ owner_id: "owner-1", filename: "Master anual.xlsx", size });
+      return route.fulfill({ json: { received, part_size: partSize } });
+    }
+    const offset = Number(url.searchParams.get("offset"));
+    offsets.push(offset);
+    const bytes = request.postDataBuffer()!.byteLength;
+    expect(bytes).toBe(Math.min(partSize, size - offset));
+    received = Math.max(received, offset + bytes);
+    if (!offset) return route.abort("failed");
+    return route.fulfill({ json: { received, part_size: partSize } });
+  });
+
+  await page.getByRole("button", { name: "Importar Excel", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
+  await dialog.getByLabel("Archivo del master").setInputFiles({
+    name: "Master anual.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.alloc(size),
+  });
+  await expect(dialog.getByRole("alert")).toContainText("para retomarla desde el último bloque recibido");
+  expect(offsets).toEqual([0, 0, 0]);
+  await dialog.getByRole("button", { name: "Revisar Excel", exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "Revisión · Cargas" })).toBeVisible();
+  expect(sessions).toHaveLength(2);
+  expect(sessions[0]).toBe(sessions[1]);
+  expect(offsets).toEqual([0, 0, 0, partSize]);
+});
+
 test("Excel shortcuts fill, undo, redo, find and select a row or column", async ({ page }) => {
   const requests = await mock(page, { count: 3, collapsed: true, profiles: true });
   const top = cell(page, 0, "origin");

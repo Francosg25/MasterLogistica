@@ -28,7 +28,11 @@
       <button class="button secondary" type="button" (click)="analyze()" [disabled]="!file() || busy() || posting() || (sheets().length > 1 && !sheet())">Revisar Excel</button>
     </section>
     <p class="excel-source-caption">{{ file() || 'Formato .xlsx · Hasta 128 MB y 10,000 filas con referencia por hoja' }}</p>
-    @if (busy()) { <p class="excel-feedback" role="status"><span class="spinner"></span> Leyendo y comparando el Excel…</p> }
+    @if (busy()) {
+      <p class="excel-feedback" role="status"><span class="spinner"></span>
+        {{ progress() === null ? 'Leyendo y comparando el Excel…' : 'Enviando Excel ' + progress() + '%' }}
+      </p>
+    }
     @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
     @if (review(); as result) {
       @if (!result.sheet) {
