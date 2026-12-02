@@ -117,7 +117,7 @@ def reset(native, bundle):
             staging.replace(database)
         finally:
             staging.unlink(missing_ok=True)
-    print("Piloto vacío. Usa Abrir prueba o Importar masters en su menú.")
+    print("Piloto vacío. Abre INICIAR_PILOTO_REAL.bat para cargar los masters desde la web.")
 
 
 def import_masters(native, args, database):

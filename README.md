@@ -69,11 +69,11 @@ Para un piloto editable en una base separada, usa `INICIAR_LOCAL.cmd --database 
 
 ### Piloto MasterLogistica Real
 
-Extrae el paquete dentro de la raíz del repositorio y abre `PilotoMasterLogisticaReal\INICIAR_PILOTO_REAL.bat`. **Abrir prueba** usa `piloto_real.db` y prepara la copia inicial incluida en el ZIP la primera vez. Puedes actualizar el paquete sobre la carpeta existente y seguir usando tu base de trabajo.
+Extrae el paquete dentro de la raíz del repositorio y abre `PilotoMasterLogisticaReal\INICIAR_PILOTO_REAL.bat`. El lanzador inicia la prueba directamente con `piloto_real.db` y prepara la copia inicial incluida en el ZIP la primera vez. Para detenerlo, presiona Ctrl+C en la ventana del lanzador.
 
-- **Importar masters desde Excel** permite seleccionar uno o varios archivos `.xlsx` de hasta 128 MiB cada uno. Revisa el master elegido y escribe `IMPORTAR` al confirmar. Se agregan todas las filas de cada referencia nueva, incluidas las repetidas dentro del lote. Las referencias y los alias que ya existen se saltan. La carga requiere una referencia legible por fila.
+- En la web, usa **Referencias → Herramientas → Actualizar desde Excel** para revisar y aplicar cambios al master seleccionado. En una hoja vacía, usa **Importar Excel** en la barra superior.
 - **Datos del Excel**, en el detalle de una operación importada, muestra el archivo, la hoja, la fila y las columnas originales. Para las celdas con fórmula se muestra el valor guardado en Excel cuando está disponible.
-- **Borrar datos del piloto** y `BORRAR_DATOS_PILOTO_REAL.bat` solicitan que escribas `BORRAR PILOTO`. El borrado definitivo vacía la base de trabajo del piloto y reinicia los consecutivos. Puedes abrir los cinco masters vacíos o cargarlos desde Excel después. Los archivos de `DatosIniciales` y los demás proyectos se conservan.
+- `BORRAR_DATOS_PILOTO_REAL.bat` solicita que escribas `BORRAR PILOTO`. El borrado definitivo vacía la base de trabajo del piloto y reinicia los consecutivos. Después puedes abrir los cinco masters vacíos y cargarlos desde Excel.
 
 ### Borrar todos los datos locales
 
