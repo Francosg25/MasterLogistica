@@ -1,6 +1,6 @@
 import { expect, test, Page } from "@playwright/test";
 import { demoCatalogs, demoShipments } from "../src/app/demo";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const masterLayouts = JSON.parse(readFileSync(resolve(__dirname, "../public/master-layouts.json"), "utf8")).layouts;
@@ -1291,6 +1291,42 @@ test("Herramientas reviews and applies changes from an updated master file", asy
   await expect(page.locator(".master-notice")).toContainText("1 registro actualizado");
   await expect(cell(page, 1, "destination")).toContainText("Manzanillo, Colima");
   expect(requests.filter(request => request.path === "/masters/import/workbook/preview")).toHaveLength(1);
+});
+
+test("a changed workbook can be selected again after an interrupted upload", async ({ page }, testInfo) => {
+  await mock(page, { profiles: true, count: 2, masterImport: true, collapsed: true });
+  await page.getByRole("button", { name: "Importar Excel", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
+  const file = dialog.getByLabel("Archivo del master");
+  const workbook = testInfo.outputPath("Master anual.xlsx");
+  writeFileSync(workbook, "Synthetic workbook before saving");
+  await file.setInputFiles(workbook);
+  await expect(dialog.getByRole("heading", { name: "Revisión · Master anual" })).toBeVisible();
+
+  appendFileSync(workbook, " saved again");
+  await page.route("**/masters/import/workbook/preview?**", route => route.abort("failed"), { times: 1 });
+  const review = dialog.getByRole("button", { name: "Revisar Excel", exact: true });
+  await review.click();
+  await expect(dialog.getByRole("alert")).toContainText("El Excel seleccionado cambió o dejó de estar disponible.");
+  await expect(review).toBeDisabled();
+  await page.unroute("**/masters/import/workbook/preview?**");
+  await file.setInputFiles(workbook);
+  await expect(dialog.getByRole("heading", { name: "Revisión · Master anual" })).toBeVisible();
+});
+
+test("an upload interruption reports whether the service responds", async ({ page }) => {
+  await mock(page, { profiles: true, masterImport: true, collapsed: true });
+  await page.route("**/api/v1/auth/config", route => route.fulfill({ json: { enabled: false } }), { times: 1 });
+  await page.route("**/masters/import/workbook/preview?**", route => route.abort("failed"), { times: 2 });
+  await page.getByRole("button", { name: "Importar Excel", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
+  await dialog.getByLabel("Archivo del master").setInputFiles({
+    name: "Master anual.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from("Synthetic workbook"),
+  });
+  await expect(dialog.getByRole("alert")).toContainText("El servicio responde. Se interrumpió el envío del Excel.");
+  await dialog.getByRole("button", { name: "Revisar Excel", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("El servicio no respondió durante la revisión.");
 });
 
 test("Excel shortcuts fill, undo, redo, find and select a row or column", async ({ page }) => {

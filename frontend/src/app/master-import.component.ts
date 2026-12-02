@@ -106,7 +106,8 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
   selectStatus(value: RowStatus | "ALL") { this.status.set(value); this.page.set(0); }
   step(direction: number) { this.page.update(value => value + direction); }
   async analyze() {
-    if (!this.workbook) return;
+    const workbook = this.workbook;
+    if (!workbook) return;
     const controller = new AbortController();
     this.controller?.abort();
     this.controller = controller;
@@ -114,11 +115,11 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
     this.review.set(null);
     this.error.set("");
     try {
-      const params = new URLSearchParams({ owner_id: this.target().id, filename: this.workbook.name });
+      const params = new URLSearchParams({ owner_id: this.target().id, filename: workbook.name });
       if (this.sheet()) params.set("sheet", this.sheet());
       if (this.fallback()) params.set("default_company", this.fallback());
       const response = await this.api.request<Preview>(
-        "/masters/import/workbook/preview?" + params, "POST", this.workbook, controller.signal,
+        "/masters/import/workbook/preview?" + params, "POST", workbook, controller.signal,
       );
       if (controller.signal.aborted) return;
       this.sheets.set(response.sheets);
@@ -126,8 +127,36 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
       this.review.set(response);
       this.selectStatus(response.counts?.UPDATE ? "UPDATE" : response.counts?.NEW ? "NEW" : "ALL");
     } catch (error) {
-      if (!controller.signal.aborted) this.error.set(this.message(error));
+      if (controller.signal.aborted) return;
+      const detail = error instanceof ApiError && error.status === 0
+        ? await this.uploadError(workbook, controller.signal)
+        : this.message(error);
+      if (!controller.signal.aborted) this.error.set(detail);
     } finally { if (!controller.signal.aborted) this.busy.set(false); }
+  }
+  private async uploadError(workbook: File, signal: AbortSignal): Promise<string> {
+    try {
+      await workbook.slice(0, 1).arrayBuffer();
+    } catch {
+      if (!signal.aborted) {
+        this.workbook = undefined;
+        this.file.set("");
+      }
+      return "El Excel seleccionado cambió o dejó de estar disponible. Guarda una copia en esta computadora y vuelve a seleccionarla.";
+    }
+
+    try {
+      const response = await fetch("/api/v1/auth/config", {
+        cache: "no-store",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
+      });
+      if (response.ok && typeof (await response.json())?.enabled === "boolean") {
+        return "El servicio responde. Se interrumpió el envío del Excel. Vuelve a intentarlo con una copia local.";
+      }
+    } catch {
+      // An unavailable service and a request timeout need the same recovery.
+    }
+    return "El servicio no respondió durante la revisión. Verifica que la aplicación siga abierta y vuelve a intentarlo.";
   }
   async confirm() {
     const preview = this.review();
