@@ -9,6 +9,7 @@ import {
   computed,
   inject,
   signal,
+  viewChild,
 } from "@angular/core";
 import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
 import { IconComponent, IconName } from "./icon.component";
@@ -81,6 +82,10 @@ export class AppComponent implements OnInit {
     if (key === "k") {
       event.preventDefault();
       this.commandOpen.set(!this.commandOpen());
+    } else if (key === "l" && event.ctrlKey && event.shiftKey && !event.altKey && !event.repeat
+      && this.section() === "masters" && this.sheet && !this.commandOpen()) {
+      event.preventDefault();
+      this.toggleMasterColumnFilters();
     } else if ((key === "f" || key === "g") && this.section() === "masters" && this.sheet
       && !this.commandOpen() && !event.shiftKey && !event.altKey) {
       event.preventDefault();
@@ -149,7 +154,8 @@ export class AppComponent implements OnInit {
     if (section === "masters" && !this.masterReady() && this.masterSelection.controls.owner_id.value) void this.chooseMaster();
   }
   @ViewChild(ShipmentEditorComponent) editor?: ShipmentEditorComponent;
-  @ViewChild(MasterSheetComponent) sheet?: MasterSheetComponent;
+  private readonly masterSheet = viewChild(MasterSheetComponent);
+  get sheet() { return this.masterSheet(); }
   readonly auth = inject(AuthService);
   private api = inject(ApiService);
   private practiceStore = inject(MasterPracticeService);
@@ -160,10 +166,14 @@ export class AppComponent implements OnInit {
   demo = signal(false);
   practice = signal(false);
   filtersVisible = signal(false);
+  readonly showMasterColumnFilters = signal(true);
+  readonly masterColumnFilters = signal<Partial<Record<string, string[]>>>({});
+  readonly hasMasterColumnFilters = computed(() => Object.keys(this.masterColumnFilters()).length > 0);
   catalog = signal<Catalogs | null>(null);
   suppliers = signal<Supplier[]>([]);
   owners = signal<Owner[]>([]);
   rows = signal<Shipment[]>([]);
+  readonly visibleMasterCount = computed(() => this.sheet?.rows().length ?? this.rows().length);
   summary = computed<Summary | null>(() => {
     if (this.loading() || this.error()) return null;
     const rows = this.rows();
@@ -251,6 +261,7 @@ export class AppComponent implements OnInit {
     this.notice.set("");
     this.error.set("");
     this.filters.reset();
+    this.masterColumnFilters.set({});
     this.applied = {};
     this.activeStatus.set("");
     this.ordering.set({ key: "", direction: "asc" });
@@ -430,7 +441,7 @@ export class AppComponent implements OnInit {
       await this.enablePractice();
     } catch (error) { this.error.set(this.message(error)); }
   }
-  async apply(): Promise<void> {
+  async apply(referenceQuery = this.filters.controls.q.value): Promise<void> {
     if (!this.masterReady()) return;
     const { sort_by, sort_direction, ...values } = this.filters.getRawValue();
     if (
@@ -442,6 +453,8 @@ export class AppComponent implements OnInit {
       return;
     }
     if (this.sheet && !this.sheet.canLeave()) return;
+    values.q = referenceQuery.trim();
+    this.filters.controls.q.setValue(values.q);
     this.activeStatus.set(values.status);
     this.ordering.set({ key: sort_by, direction: sort_direction === "desc" ? "desc" : "asc" });
     this.applied = Object.fromEntries(
@@ -451,6 +464,23 @@ export class AppComponent implements OnInit {
     );
     if (this.masterOwner()) this.applied["owner_id"] = this.masterOwner();
     await this.refresh();
+  }
+  setMasterColumnFilter({ key, values }: {key: string; values: string[]}) {
+    this.masterColumnFilters.update(current => {
+      const next = { ...current };
+      if (values.length) next[key] = values;
+      else delete next[key];
+      return next;
+    });
+  }
+  clearMasterColumnFilters() {
+    if (this.sheet?.saving() || this.sheet?.editing()) return;
+    this.masterColumnFilters.set({});
+  }
+  toggleMasterColumnFilters() {
+    if (this.sheet?.saving() || this.sheet?.editing()) return;
+    this.showMasterColumnFilters.update(visible => !visible);
+    if (!this.showMasterColumnFilters()) this.clearMasterColumnFilters();
   }
   async sortMaster(order: TableOrder) {
     if (!this.masterReady() || this.loading() || (this.sheet && !this.sheet.canLeave())) return;
@@ -468,7 +498,9 @@ export class AppComponent implements OnInit {
     }, { injector: this.injector });
   }
   async clear(): Promise<void> {
+    if (this.sheet && !this.sheet.canLeave()) return;
     this.filters.reset();
+    this.clearMasterColumnFilters();
     await this.apply();
   }
   async refresh(): Promise<void> {

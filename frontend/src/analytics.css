@@ -30,40 +30,6 @@
 .workspace .analytics-filters .analytics-reference-search input { padding-inline-start: 30px; }
 .analytics-filter-actions { display: flex; align-items: center; gap: 4px; }
 .analytics-filter-actions > button { padding-inline: 9px; white-space: nowrap; }
-.analytics-value-trigger {
-  display: inline-flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%; min-height: 36px;
-  padding: 5px 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: #f8fafc;
-  color: var(--text); font: inherit; font-weight: 500; cursor: pointer;
-}
-.analytics-value-trigger > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.analytics-value-trigger app-icon { flex: 0 0 14px; width: 14px; height: 14px; color: #486787; }
-.analytics-value-trigger:hover, .analytics-value-trigger:has(+ .analytics-value-menu:popover-open), .analytics-value-trigger.active-filter {
-  color: #164b91; border-color: #a9c4e7; background: #e5effb;
-}
-.analytics-value-trigger:disabled { cursor: default; opacity: .7; }
-.analytics-value-menu {
-  width: min(18rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto;
-  padding: 9px; border: 1px solid var(--border-strong); border-radius: 9px;
-  background: var(--surface); color: var(--text); box-shadow: 0 8px 22px #152e4b29;
-  text-align: left; white-space: normal; font-size: 13px; font-weight: 500;
-}
-@supports (position-area: bottom span-right) {
-  .analytics-value-menu {
-    inset: auto; margin: 4px 0; position-area: bottom span-right; align-self: start; justify-self: start;
-    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-  }
-}
-.analytics-value-options { display: grid; max-height: min(14rem, 38vh); overflow: auto; margin-block: 5px; }
-.workspace .analytics-value-options label {
-  display: flex; flex-direction: row; align-items: center; gap: 7px; min-height: 28px;
-  padding: 3px 5px; font-weight: 500; overflow-wrap: anywhere;
-}
-.workspace .analytics-value-options label:hover { background: #edf4fc; }
-.workspace .analytics-value-options input[type="checkbox"] { flex: 0 0 15px; width: 15px; min-height: 15px; margin: 0; padding: 0; }
-.workspace .analytics-value-options .analytics-select-all { border-bottom: 1px solid var(--border); font-weight: 650; }
-.analytics-value-options p { margin: 5px; color: var(--muted); }
-.analytics-value-menu footer { display: flex; justify-content: space-between; gap: 5px; border-top: 1px solid var(--border); padding-top: 6px; }
-.analytics-value-menu footer .button { min-height: 30px; padding: 4px 10px; }
 .analytics-context {
   display: flex; flex-wrap: wrap; justify-content: start; align-items: center; gap: 6px 12px;
   padding: 11px 1px 8px; color: var(--muted); font-size: 12px;
@@ -217,7 +183,7 @@
 .analytics-table :is(th,td) { padding: 8px 11px; border-top: 1px solid #e4ebf3; }
 .analytics-table thead th { font-size: 12px; font-weight: 700; white-space: nowrap; }
 .analytics-table .sort-header > button { display: inline-flex; width: auto; min-height: 24px; vertical-align: middle; }
-.analytics-table .column-trigger { width: 25px; min-height: 24px; margin-inline-start: 3px; padding: 4px; vertical-align: middle; }
+.analytics-table column-value-filter { margin-inline-start: 3px; }
 .analytics-table th:first-child { padding-left: 16px; }
 .analytics-table :is(th,td):last-child { padding-right: 16px; }
 .analytics-table th[scope="row"] { font-weight: 650; min-width: 138px; }

@@ -8,14 +8,17 @@ import {
   computed,
   inject,
   input,
+  linkedSignal,
   output,
   signal,
+  untracked,
   viewChild,
 } from "@angular/core";
 import { ApiError, ApiService } from "./api.service";
 import { Shipment, STATUS, Supplier, OPERATIONS, masterOperationValue, masterStatusValue, supplierValues } from "./types";
 import { MasterPracticeService } from "./master-practice.service";
 import { IconComponent } from "./icon.component";
+import { ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { masterOptions, masterValue, shipmentValues } from "./master-layout";
 import { MasterField, MasterLayout } from "./types";
 import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
@@ -50,7 +53,7 @@ const ROW_OVERSCAN = 6;
 @Component({
   selector: "master-sheet",
   standalone: true,
-  imports: [IconComponent, SortHeaderComponent],
+  imports: [IconComponent, SortHeaderComponent, ColumnValueFilterComponent],
   templateUrl: "./master-sheet.component.html",
 })
 export class MasterSheetComponent implements OnDestroy {
@@ -58,9 +61,11 @@ export class MasterSheetComponent implements OnDestroy {
   private practiceStore = inject(MasterPracticeService);
   private element: ElementRef<HTMLElement> = inject(ElementRef);
   private changeDetector = inject(ChangeDetectorRef);
-  rows = input.required<Shipment[]>();
+  sourceRows = input.required<Shipment[]>({ alias: "rows" });
   layout = input<MasterLayout | null>(null);
   ordering = input<TableOrder>({ key: "", direction: "asc" });
+  showColumnFilters = input(false);
+  columnFilters = input<Readonly<Partial<Record<string, string[]>>>>({});
   readOnly = input(true);
   readOnlyReason = input("Tu perfil permite consultar esta hoja. La edición requiere permisos de Operaciones o Administración.");
   practice = input(false);
@@ -73,14 +78,41 @@ export class MasterSheetComponent implements OnDestroy {
   importRequested = output<void>();
   updated = output<Shipment>();
   sorted = output<TableOrder>();
+  columnFiltered = output<{ key: string; values: string[] }>();
   drafts = signal<Changes>({});
   saving = signal(false);
   error = signal("");
   notice = signal("");
   issues = signal<Record<string, string>>({});
   blocked = new Set<string>();
-  active = signal<Position>({ row: 0, col: 0 });
-  anchor = signal<Position>({ row: 0, col: 0 });
+  readonly rows = computed(() => {
+    const rows = this.sourceRows();
+    const selected = this.columnFilters();
+    const filters = this.columns().flatMap(column => {
+      const values = selected[column.key];
+      return values?.length ? [{ column, values: new Set(values) }] : [];
+    });
+    // Use saved cell values so editing or undoing a draft cannot move the selected row.
+    return filters.length ? rows.filter(row => filters.every(({ column, values }) => values.has(this.filterValue(row, column)))) : rows;
+  });
+  readonly active = linkedSignal<Shipment[], Position>({
+    source: this.rows,
+    computation: (rows, previous) => {
+      if (!previous) return { row: 0, col: 0 };
+      const { row, col } = previous.value;
+      const id = previous.source[row]?.id;
+      if (id && rows[row]?.id === id) return previous.value;
+      return { row: Math.max(0, rows.findIndex(item => item.id === id)), col };
+    },
+  });
+  readonly anchor = linkedSignal<Shipment[], Position>({
+    source: this.rows,
+    computation: (rows, previous) => {
+      if (previous && rows.length === previous.source.length && rows.every((row, index) => row.id === previous.source[index].id))
+        return previous.value;
+      return untracked(this.active);
+    },
+  });
   editing = signal<Position | null>(null);
   directEntry = signal(false);
   editValue = "";
@@ -89,7 +121,7 @@ export class MasterSheetComponent implements OnDestroy {
   readonly toolsOpen = signal(false);
   readonly findOpen = signal(false);
   readonly findText = signal("");
-  readonly foundIndex = signal(-1);
+  readonly foundIndex = linkedSignal<Shipment[], number>({ source: this.rows, computation: () => -1 });
   private searchKey(text: string) {
     return text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es-MX");
   }
@@ -161,7 +193,7 @@ export class MasterSheetComponent implements OnDestroy {
   readonly trailingRows = computed(() => this.rows().length - (this.renderedRows().at(-1)?.index ?? -1) - 1);
   readonly problemRows = computed(() => {
     const issues = this.issues();
-    return Object.keys(issues).length ? this.rows().filter(row => issues[row.id]) : [];
+    return Object.keys(issues).length ? this.sourceRows().filter(row => issues[row.id]) : [];
   });
   constructor() {
     afterNextRender(() => {
@@ -204,7 +236,7 @@ export class MasterSheetComponent implements OnDestroy {
     this.stopDrag();
   }
   readonly status = STATUS;
-  readonly statusCodes = computed(() => [...new Set([...Object.keys(STATUS), ...this.rows().map(row => row.status).filter(Boolean)])]);
+  readonly statusCodes = computed(() => [...new Set([...Object.keys(STATUS), ...this.sourceRows().map(row => row.status).filter(Boolean)])]);
   readonly operations = OPERATIONS;
   readonly operationCodes = Object.keys(OPERATIONS);
   private supplierNames = computed(() => new Map(this.suppliers().map(s => [s.id, s.legal_name])));
@@ -260,6 +292,9 @@ export class MasterSheetComponent implements OnDestroy {
       max: 10000,
     },
   ]);
+  readonly filterableColumns = computed(() => this.columns().map(column => ({
+    column, choices: () => this.filterOptions(column),
+  })));
   dirtyCount = computed(() => Object.keys(this.drafts()).length);
   cellCount = computed(() =>
     Object.values(this.drafts()).reduce(
@@ -296,7 +331,9 @@ export class MasterSheetComponent implements OnDestroy {
     return masterValue(row, column.key, this.masterName());
   }
   display(row: Shipment, column: Column): string {
-    const value = this.value(row, column);
+    return this.formatValue(this.value(row, column), column);
+  }
+  private formatValue(value: string, column: Column): string {
     if (column.kind === "status") return STATUS[value] ?? value;
     if (column.key === "operation_code") return OPERATIONS[masterOperationValue(value)] ?? value;
     if (column.kind === "supplier")
@@ -304,6 +341,22 @@ export class MasterSheetComponent implements OnDestroy {
     if (column.kind === "date" && /^\d{4}-\d{2}-\d{2}$/.test(value))
       return value.split("-").reverse().join("/");
     return value;
+  }
+  private filterValue(row: Shipment, column: Column): string {
+    return this.formatValue(this.storedValue(row, column), column).trim();
+  }
+  private filterOptions(column: Column): FilterOption[] {
+    const values = new Set(this.columnFilters()[column.key] ?? []);
+    for (const row of this.sourceRows()) values.add(this.filterValue(row, column));
+    return [...values]
+      .sort((a, b) => Number(!a) - Number(!b) || a.localeCompare(b, "es-MX", { numeric: true }))
+      .map(value => ({ value, label: value || "(En blanco)" }));
+  }
+  applyColumnFilter(key: string, values: string[]) {
+    if (this.saving() || !this.commit()) return;
+    this.columnFiltered.emit({ key, values });
+    this.viewport().nativeElement.scrollTop = 0;
+    this.scrollTop.set(0);
   }
   isSelected(row: number, col: number): boolean {
     const a = this.anchor(),
@@ -905,7 +958,7 @@ export class MasterSheetComponent implements OnDestroy {
     return cells;
   }
   copy(event: ClipboardEvent): void {
-    if (this.editing()) return;
+    if (this.editing() || !this.rows().length) return;
     const a = this.anchor(),
       b = this.active(),
       lines: string[] = [];
@@ -921,7 +974,7 @@ export class MasterSheetComponent implements OnDestroy {
     event.clipboardData?.setData("text/plain", lines.join("\r\n"));
   }
   paste(event: ClipboardEvent): void {
-    if (this.readOnly() || this.saving() || this.editing()) return;
+    if (this.readOnly() || this.saving() || this.editing() || !this.rows().length) return;
     event.preventDefault();
     const text = event.clipboardData?.getData("text/plain");
     if (!text) return;
@@ -1059,7 +1112,7 @@ export class MasterSheetComponent implements OnDestroy {
     let saved = 0;
     for (const [id, patch] of Object.entries(this.drafts())) {
       if (this.blocked.has(id)) continue;
-      const original = this.rows().find((row) => row.id === id)!;
+      const original = this.sourceRows().find((row) => row.id === id)!;
       try {
         const values = shipmentValues(patch);
         for (const prefix of ["carrier_broker", "shipping_line"] as const) {

@@ -293,7 +293,7 @@ async function mock(
   await expect(master).toBeVisible();
   if (!options.noMaster) {
     if (await master.inputValue() !== "owner-1") await master.selectOption("owner-1");
-    if (!options.collapsed) await page.getByRole("button", { name: "Mostrar filtros", exact: true }).click();
+    if (!options.collapsed) await page.getByRole("button", { name: "Filtros generales", exact: true }).click();
   }
   return requests;
 }
@@ -316,6 +316,49 @@ test("filters and reset retain the selected master", async ({ page }) => {
     .getByRole("button", { name: "Limpiar filtros", exact: true })
     .click();
   await expect(page.locator("tbody tr")).toHaveCount(8);
+});
+
+test("reference search and column filters reach every row of the selected master", async ({ page }) => {
+  const requests = await mock(page, { count: 1731, profiles: true, collapsed: true });
+  const grid = page.getByRole("grid", { name: "Embarques del master" });
+  const search = page.getByRole("searchbox", { name: "Buscar referencia en el master" });
+  await search.fill(" 1700si26 ");
+  await search.press("Enter");
+  await expect(grid).toHaveAttribute("aria-rowcount", "2");
+  await expect(cell(page, 0, "reference_raw")).toContainText("RM1-1700SI26-M01-MAT");
+  expect(requests.filter(req => req.path === "/masters/shipments").at(-1)?.query.get("q")).toBe("1700si26");
+  await page.getByRole("button", { name: "Borrar búsqueda de referencia" }).click();
+  await expect(grid).toHaveAttribute("aria-rowcount", "1732");
+
+  await pasteCells(page, 0, "origin", "Editada antes de filtrar");
+  await grid.getByRole("button", { name: "Filtrar Reference", exact: true }).click();
+  const choices = grid.getByRole("dialog", { name: "Filtrar Reference" });
+  const filterSearch = choices.getByRole("searchbox", { name: "Buscar valor" });
+  const acceptsNativePaste = await filterSearch.evaluate(element => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "1700si26");
+    return element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  });
+  expect(acceptsNativePaste).toBe(true);
+  await filterSearch.fill("1700si26");
+  await expect(choices.getByRole("checkbox", { name: "RM1-1700SI26-M01-MAT", exact: true })).toBeChecked();
+  await choices.getByRole("button", { name: "Aceptar" }).click();
+  await expect(page.locator(".sheet-total")).toHaveText("1 de 1731 operaciones");
+  await expect(cell(page, 0, "reference_raw")).toContainText("RM1-1700SI26-M01-MAT");
+  await page.getByRole("button", { name: /Guardar cambios/ }).click();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  expect(requests.filter(req => req.method === "PATCH")).toEqual([
+    expect.objectContaining({ path: "/shipments/shipment-0", body: { origin: "Editada antes de filtrar", expected_version: 1 } }),
+  ]);
+
+  await grid.getByRole("button", { name: "Ordenar por Reference", exact: true }).click();
+  await expect(page.locator(".master-order-label")).toContainText("ascendente");
+  await expect(page.locator(".sheet-total")).toHaveText("1 de 1731 operaciones");
+  await page.keyboard.press("Control+Shift+L");
+  await expect(page.getByRole("button", { name: "Filtros de columna", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect(grid.getByRole("button", { name: "Filtrar Reference", exact: true })).toHaveCount(0);
+  await expect(grid).toHaveAttribute("aria-rowcount", "1732");
+  await expect(cell(page, 0, "origin")).toHaveText("Editada antes de filtrar");
 });
 test("each responsible master contains its operations without mixing owners", async ({ page }) => {
   const requests = await mock(page, { role: "MANAGER", mixed: true, noMaster: true });
@@ -1101,7 +1144,7 @@ test("every master column allows editing and a pasted reference identity survive
   expect(requests.find(r => r.method === "PATCH")?.body).toEqual({
     reference_raw: "REFERENCIA MANUAL 2026", status: "PLANNED", business_unit: "M46", operation_code: "R1", company_code: "MXT", expected_version: 1,
   });
-  await page.getByRole("button", { name: "Mostrar filtros", exact: true }).click();
+  await page.getByRole("button", { name: "Filtros generales", exact: true }).click();
   await page.getByRole("button", { name: "Actualizar", exact: true }).click();
   await expect(cell(page, 0, "reference_raw").locator(".cell-text")).toHaveText("REFERENCIA MANUAL 2026");
   await expect(cell(page, 0, "business_unit")).toHaveText("M46");
@@ -1152,7 +1195,7 @@ test("operation dropdown and manual status and suppliers save and refresh", asyn
     carrier_broker_id: null, carrier_broker_name: "Agente manual de prueba",
     shipping_line_id: null, shipping_line_name: "Naviera manual de prueba", expected_version: 1,
   });
-  await page.getByRole("button", { name: "Mostrar filtros", exact: true }).click();
+  await page.getByRole("button", { name: "Filtros generales", exact: true }).click();
   await page.getByRole("button", { name: "Actualizar", exact: true }).click();
   await expect(cell(page, 0, "operation_code")).toHaveText("Terrestre · Importación");
   await expect(cell(page, 0, "status")).toHaveText("On Water-Loaded");

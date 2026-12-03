@@ -1,0 +1,36 @@
+:host { display: inline-block; min-width: 0; vertical-align: middle; }
+.value-filter-trigger {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%; min-height: 36px;
+  padding: 5px 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: #f8fafc;
+  color: var(--text); font: inherit; font-weight: 500; cursor: pointer;
+}
+.value-filter-trigger > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.value-filter-trigger app-icon { flex: 0 0 14px; width: 14px; height: 14px; color: #486787; }
+.column-trigger { width: 24px; min-height: 24px; padding: 3px 4px; }
+.value-filter-trigger:hover, .value-filter-trigger:has(+ .value-filter-menu:popover-open), .value-filter-trigger.active-filter {
+  color: #164b91; border-color: #a9c4e7; background: #e5effb;
+}
+.value-filter-trigger:disabled { cursor: default; opacity: .7; }
+.value-filter-menu {
+  width: min(18rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto;
+  padding: 9px; border: 1px solid var(--border-strong); border-radius: 9px;
+  background: var(--surface); color: var(--text); box-shadow: 0 8px 22px #152e4b29;
+  text-align: left; white-space: normal; font-size: 13px; font-weight: 500;
+}
+@supports (position-area: bottom span-right) {
+  .value-filter-menu {
+    inset: auto; margin: 4px 0; position-area: bottom span-right; align-self: start; justify-self: start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+.value-filter-options { display: grid; max-height: min(14rem, 38vh); overflow: auto; margin-block: 5px; }
+.value-filter-options label {
+  display: flex; flex-direction: row; align-items: center; gap: 7px; min-height: 28px;
+  padding: 3px 5px; font-weight: 500; overflow-wrap: anywhere;
+}
+.value-filter-options label:hover { background: #edf4fc; }
+.value-filter-options input[type="checkbox"] { flex: 0 0 15px; width: 15px; min-height: 15px; margin: 0; padding: 0; }
+.value-filter-options .value-filter-select-all { border-bottom: 1px solid var(--border); font-weight: 650; }
+.value-filter-options p { margin: 5px; color: var(--muted); }
+.value-filter-menu footer { display: flex; justify-content: space-between; gap: 5px; border-top: 1px solid var(--border); padding-top: 6px; }
+.value-filter-menu footer .button { min-height: 30px; padding: 4px 10px; }

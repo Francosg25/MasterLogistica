@@ -187,9 +187,17 @@
       </tr>
       <tr aria-rowindex="1">
         <th class="row-number" scope="col">#</th>
-        @for (column of columns(); track column.key; let c = $index) {
+        @for (entry of filterableColumns(); track entry.column.key; let c = $index) {
+          @let column = entry.column;
           <th [sortHeader]="column.label" [direction]="columnOrder(column.key)" [first]="firstOrder(column)"
-            [tabIndex]="-1" [disabled]="saving()" (sorted)="sorted.emit({key: column.key, direction: $event})"></th>
+            [class.filterable-sheet-column]="showColumnFilters()"
+            [tabIndex]="-1" [disabled]="saving()" (sorted)="sorted.emit({key: column.key, direction: $event})">
+            @if (showColumnFilters()) {
+              <column-value-filter [panelId]="'master-column-filter-' + c" [label]="column.label" [choices]="entry.choices"
+                [column]="true" [disabled]="saving()" [selected]="columnFilters()[column.key] ?? []"
+                (applied)="applyColumnFilter(column.key, $event)" />
+            }
+          </th>
         }
       </tr>
     </thead>
@@ -287,6 +295,8 @@
             </td>
           }
         </tr>
+      } @empty {
+        <tr><td class="sheet-filter-empty" [attr.colspan]="columns().length + 1">Sin operaciones con estos filtros de columna.</td></tr>
       }
       @if (trailingRows()) {
         <tr class="sheet-spacer" aria-hidden="true"><td [attr.colspan]="columns().length + 1" [style.height.px]="trailingRows() * rowHeight()"></td></tr>

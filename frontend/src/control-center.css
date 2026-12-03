@@ -176,17 +176,43 @@
 .simple-import .import-steps li.complete:not(.current) { color: var(--teal); border-bottom-color: #64a99b; }
 
 .workspace.master-workspace:not(.sheet-focus) .topbar { height: 52px; min-height: 52px; }
-.workspace.master-workspace .master-toolbar { padding: 1px 0; }
+.workspace.master-workspace .master-toolbar { padding: 1px 0; flex-wrap: wrap; }
 .workspace.master-workspace .master-selector select { border-radius: 8px; }
+.master-quick-search {
+  display: flex; align-items: center; gap: 5px; flex: 1 1 220px;
+  max-width: 350px; min-width: 0;
+}
+.master-search-field { flex: 1 1 auto; min-width: 0; position: relative; }
+.workspace .master-quick-search input { min-height: 33px; padding-inline: 32px 27px; border-radius: 7px; }
+.master-quick-search input::-webkit-search-cancel-button { appearance: none; }
+.master-search-field > button {
+  position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%);
+  width: 24px; height: 24px; min-height: 0; padding: 0; border: none; background: transparent;
+}
+.workspace .master-toolbar-actions .filter-toggle[aria-pressed="true"] { color: #164b91; border-color: #c6d9ee; background: #edf4fc; }
+@media (min-width: 1280px) {
+  .workspace.master-workspace .master-toolbar { flex-wrap: nowrap; }
+  .workspace.master-workspace .master-toolbar .master-selector { flex: 0 0 auto; }
+  .workspace.master-workspace .master-toolbar .master-selector select { width: clamp(150px, 12vw, 220px); }
+  .master-toolbar-actions { flex: 0 0 auto; flex-wrap: nowrap; }
+}
 .workspace.master-workspace .master-toolbar-actions .button,
 .workspace.master-workspace .sheet-actions .button { border-radius: 7px; }
 .workspace.master-workspace .masters-panel { border-radius: 10px; }
 .workspace.master-workspace .sheet-actions { background: #f5f8fc; }
 .workspace.master-workspace .formula-bar { background: #eaf0f7; }
 .workspace.master-workspace .spreadsheet thead th { color: #213b54; background: #e6eef8; font-weight: 650; }
+.workspace.master-workspace .spreadsheet thead th.filterable-sheet-column { padding: 3px 4px 3px 6px; }
+.spreadsheet .filterable-sheet-column > button {
+  display: inline-flex; width: calc(100% - 27px); min-height: 24px; vertical-align: middle; gap: 3px;
+}
+.spreadsheet .filterable-sheet-column .sort-mark { width: 10px; }
+.spreadsheet .filterable-sheet-column > column-value-filter { margin-inline-start: 3px; }
+.spreadsheet .sheet-filter-empty { color: var(--muted); white-space: normal; }
 .workspace.master-workspace .spreadsheet .column-letters th,
 .workspace.master-workspace .spreadsheet .row-number { color: #4b6378; background: #eef3f8; }
 .workspace.master-workspace .table-footer { background: #edf2f8; }
+.workspace.master-workspace .table-footer .clear-column-filters { min-height: 25px; padding: 2px 8px; font-size: 12px; }
 .workspace.master-workspace .sheet-tab { color: #176656; border-bottom-color: #258e7a; }
 .workspace.master-workspace .spreadsheet td.selected-cell { background: #dceafd; }
 

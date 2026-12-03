@@ -114,9 +114,29 @@
               }
             </form>
           </section>
+          @if (masterReady()) {
+            <form class="master-quick-search" role="search" aria-label="Buscar en el master" (submit)="$event.preventDefault(); apply()">
+              <div class="master-search-field">
+                <label class="search-label">
+                  <app-icon name="search" />
+                  <input type="search" aria-label="Buscar referencia en el master" [formControl]="filters.controls.q"
+                    placeholder="Buscar referencia" maxlength="200" autocomplete="off" />
+                </label>
+                @if (filters.controls.q.value) {
+                  <button type="button" class="icon-button" aria-label="Borrar búsqueda de referencia" title="Borrar búsqueda"
+                    [disabled]="loading() || sheet?.saving()" (click)="apply('')">×</button>
+                }
+              </div>
+              <button class="button secondary" type="submit" [disabled]="loading() || sheet?.saving()">Buscar</button>
+            </form>
+          }
           <div class="master-toolbar-actions">
             @if (masterReady()) {
-              <button class="button subtle filter-toggle" (click)="filtersVisible.set(!filtersVisible())" [attr.aria-expanded]="filtersVisible()" aria-controls="master-filters"><app-icon name="filter" />{{ filtersVisible() ? 'Ocultar filtros' : 'Mostrar filtros' }}</button>
+              <button class="button secondary filter-toggle" type="button" (click)="toggleMasterColumnFilters()"
+                [attr.aria-pressed]="showMasterColumnFilters()" [disabled]="loading() || !rows().length || sheet?.saving()"
+                title="Ctrl + Shift + L" aria-keyshortcuts="Control+Shift+L"><app-icon name="filter" /> Filtros de columna</button>
+              <button class="button subtle" type="button" (click)="filtersVisible.set(!filtersVisible())"
+                [attr.aria-expanded]="filtersVisible()" aria-controls="master-filters">Filtros generales</button>
             }
             <button class="button secondary" (click)="focusedSheet.set(!focusedSheet())"><app-icon name="expand" />{{ focusedSheet() ? 'Salir de vista ampliada' : 'Ampliar master' }}</button>
             @if (canCreate()) {
@@ -159,13 +179,6 @@
           <section class="masters-panel" aria-label="Embarques del master">
             <form id="master-filters" class="filters" [hidden]="!filtersVisible()" [formGroup]="filters" (ngSubmit)="apply()">
               <div class="filter-main">
-                <label class="search-label"
-                  ><app-icon name="search" /><span class="sr-only">Buscar</span
-                  ><input
-                    formControlName="q"
-                    placeholder="Buscar referencia, documento o empresa"
-                    maxlength="200"
-                /></label>
                 <label
                   ><span class="sr-only">Estado</span
                   ><select aria-label="Estado" formControlName="status">
@@ -279,6 +292,8 @@
                 [layout]="masterLayout()"
                 [rows]="rows()"
                 [ordering]="ordering()"
+                [showColumnFilters]="showMasterColumnFilters()"
+                [columnFilters]="masterColumnFilters()"
                 [readOnly]="!canEditSheet()"
                 [readOnlyReason]="readOnlyReason()"
                 [practice]="practice()"
@@ -291,6 +306,7 @@
                 (importRequested)="openMasterImport()"
                 (updated)="updateSheetRow($event)"
                 (sorted)="sortMaster($event)"
+                (columnFiltered)="setMasterColumnFilter($event)"
               />
             }
             <footer class="table-footer">
@@ -299,7 +315,14 @@
                 Vista de operaciones</span
               >
               @if (!loading() && !error()) {
-                <span class="sheet-total">{{ rows().length }} {{ rows().length === 1 ? 'operación' : 'operaciones' }}</span>
+                <span class="sheet-total" aria-live="polite">
+                  {{ hasMasterColumnFilters() ? visibleMasterCount() + ' de ' + rows().length : rows().length }}
+                  {{ rows().length === 1 ? 'operación' : 'operaciones' }}
+                </span>
+              }
+              @if (hasMasterColumnFilters()) {
+                <button class="button subtle clear-column-filters" type="button" [disabled]="sheet?.saving()"
+                  (click)="clearMasterColumnFilters()">Quitar filtros de columna</button>
               }
               @if (ordering().key) {
                 <span class="master-order-label" [title]="sortLabel()">Orden: {{ sortLabel() }} · {{ ordering().direction === 'asc' ? 'ascendente' : 'descendente' }}</span>

@@ -3,7 +3,7 @@ import { Component, ElementRef, EventEmitter, Input, OnDestroy, OnInit, Output, 
 import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
 import { ApiService } from "./api.service";
 import { AnalyticsOverview, AnalyticsQuery, Breakdown, Currency, InvoiceSelection, MetricRow, UNASSIGNED, analyticsParams } from "./analytics.types";
-import { AnalyticsValueFilterComponent, FilterOption } from "./analytics-value-filter.component";
+import { ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { IconComponent } from "./icon.component";
 import { SortDirection, SortHeaderComponent } from "./sort-header.component";
 import { Catalogs, OPERATIONS, STATUS } from "./types";
@@ -41,7 +41,7 @@ const defaults: AnalyticsQuery = {
 @Component({
   selector: "logistics-analytics",
   standalone: true,
-  imports: [ReactiveFormsModule, IconComponent, SortHeaderComponent, AnalyticsValueFilterComponent, NgTemplateOutlet],
+  imports: [ReactiveFormsModule, IconComponent, SortHeaderComponent, ColumnValueFilterComponent, NgTemplateOutlet],
   templateUrl: "./analytics.component.html",
   styleUrl: "../analytics.css",
   encapsulation: ViewEncapsulation.None,

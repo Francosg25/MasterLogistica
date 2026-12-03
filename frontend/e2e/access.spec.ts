@@ -102,7 +102,7 @@ test("practice edits persist only in the browser, survive reopening and can be r
   await expect(page.locator('td[data-row="0"][data-field="company_code"]')).toHaveText("MXT");
   await expect(page.locator('td[data-row="0"][data-field="business_unit"]')).toHaveText("M46");
   await expect(page.locator('td[data-row="0"][data-field="operation_code"]')).toHaveText("Rectificación de pedimento");
-  await page.getByRole("button", { name: "Mostrar filtros", exact: true }).click();
+  await page.getByRole("button", { name: "Filtros generales", exact: true }).click();
   await page.getByRole("button", { name: "Actualizar", exact: true }).click();
   await expect(origin).toHaveText("Origen ficticio modificado");
   await page.getByRole("button", { name: "Ampliar master", exact: true }).click();

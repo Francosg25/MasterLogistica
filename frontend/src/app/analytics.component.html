@@ -16,12 +16,12 @@
       <div class="analytics-dimensions">
         <div class="analytics-filter-field">
           <span>BU</span>
-          <analytics-value-filter panelId="analytics-bu-filter" label="Unidad de negocio" [choices]="unitOptions"
+          <column-value-filter panelId="analytics-bu-filter" label="Unidad de negocio" [choices]="unitOptions"
             [selected]="filters.controls.business_unit.value" (applied)="applyMasterFilter('business_unit', $event)" />
         </div>
         <div class="analytics-filter-field">
           <span>Operación</span>
-          <analytics-value-filter panelId="analytics-operation-filter" label="Tipo de operación" [choices]="operationOptions"
+          <column-value-filter panelId="analytics-operation-filter" label="Tipo de operación" [choices]="operationOptions"
             [selected]="filters.controls.operation_code.value" (applied)="applyMasterFilter('operation_code', $event)" />
         </div>
         <label>Empresa<select formControlName="company">
@@ -207,7 +207,7 @@
         @if (availableRows().length) {
           <ng-template #columnFilter let-id="id" let-label="label" let-choices="choices">
             @if (showTableFilters()) {
-              <analytics-value-filter [panelId]="'analytics-column-' + id" [label]="label" [choices]="choices" [column]="true"
+              <column-value-filter [panelId]="'analytics-column-' + id" [label]="label" [choices]="choices" [column]="true"
                 [selected]="tableSelection(id)" (applied)="filterColumn(id, $event)" />
             }
           </ng-template>
