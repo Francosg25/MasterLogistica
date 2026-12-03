@@ -445,28 +445,54 @@
       Las facturas se administran con el rol de Finanzas. Puedes consultar los
       saldos de tus referencias en Provisiones.
     </p>
-  } @else if (!error() && !total()) {
+  } @else if (!error() && !total() && !hasColumnFilters()) {
     <div class="empty-state">
       <h2>No hay movimientos para esta consulta</h2>
       <p>{{ invoiceSelection ? 'Vuelve a Métricas para elegir otra categoría o periodo.' : 'Cambia los filtros o registra el primer movimiento.' }}</p>
     </div>
-  } @else if (total() && !formOpen() && !cancelTarget()) {
+  } @else if ((total() || hasColumnFilters()) && !formOpen() && !cancelTarget()) {
     @let sortDisabled = busy() || reportOpen();
+    @if (hasColumnFilters() && !reportOpen()) {
+      <div class="finance-column-actions">
+        <button class="button subtle" type="button" (click)="clearColumnFilters()" [disabled]="busy()">Quitar filtros de columna</button>
+      </div>
+    }
+    <ng-template #headerControls let-column let-title="title">
+      @if (!invoiceSelection && column.key !== 'actions') {
+        @let panelId = 'finance-column-' + section + '-' + column.key;
+        <column-value-filter [panelId]="panelId" [label]="title" [column]="true" [disabled]="sortDisabled"
+          [fields]="column.fields ?? [{ value: column.key, label: title }]" [fieldSelections]="columnFilters()"
+          [loadChoices]="columnOptions" (fieldApplied)="filterColumn($event, panelId)" />
+      }
+      <column-resize-handle [label]="column.label" (resized)="resizeListColumn($event)" />
+    </ng-template>
+    <ng-template #listHeaders let-columns>
+      <tr>
+        @for (column of columns; track column.key) {
+          @let title = invoiceSelection && column.key === 'net_amount' ? 'Importe de la selección' :
+            invoiceSelection && column.key === 'status' ? 'Estado actual' : column.label;
+          @let filterable = !invoiceSelection && column.key !== 'actions';
+          @if (column.sort; as key) {
+            <th [sortHeader]="title" [class.number]="key.endsWith('_amount')" [class.finance-filter-header]="filterable"
+              [attr.data-sort-key]="key" [first]="key === 'reference' || key === 'invoice_number' ? 'asc' : 'desc'"
+              [direction]="sortDirection(key)" [disabled]="sortDisabled" (sorted)="sortBy(key, $event)">
+              <ng-container *ngTemplateOutlet="headerControls; context: { $implicit: column, title }" />
+            </th>
+          } @else {
+            <th scope="col" [class.finance-filter-header]="filterable">
+              <span class="finance-column-label">{{ title }}</span>
+              <ng-container *ngTemplateOutlet="headerControls; context: { $implicit: column, title }" />
+            </th>
+          }
+        }
+      </tr>
+    </ng-template>
     <div class="finance-table-scroll">
       @if (section === "provisions") {
         <table class="finance-table" [class.resized-finance-table]="listColumnWidths" [style.width.px]="listTableWidth">
           @if (listColumnWidths; as widths) { <colgroup>@for (width of widths; track $index) { <col [style.width.px]="width" /> }</colgroup> }
           <thead>
-            <tr>
-              <th sortHeader="Referencia / responsable" data-sort-key="reference" [direction]="sortDirection('reference')" [disabled]="sortDisabled" (sorted)="sortBy('reference', $event)"><column-resize-handle label="Referencia / responsable" (resized)="resizeListColumn($event)" /></th>
-              <th scope="col">Proveedor / concepto<column-resize-handle label="Proveedor / concepto" (resized)="resizeListColumn($event)" /></th>
-              <th sortHeader="Fecha de provisión" data-sort-key="provision_date" first="desc" [direction]="sortDirection('provision_date')" [disabled]="sortDisabled" (sorted)="sortBy('provision_date', $event)"><column-resize-handle label="Fecha de provisión" (resized)="resizeListColumn($event)" /></th>
-              <th scope="col">Moneda<column-resize-handle label="Moneda" (resized)="resizeListColumn($event)" /></th>
-              <th class="number" sortHeader="Provisión" data-sort-key="total_amount" first="desc" [direction]="sortDirection('total_amount')" [disabled]="sortDisabled" (sorted)="sortBy('total_amount', $event)"><column-resize-handle label="Provisión" (resized)="resizeListColumn($event)" /></th>
-              <th class="number" sortHeader="Aplicado este mes" data-sort-key="released_amount" first="desc" [direction]="sortDirection('released_amount')" [disabled]="sortDisabled" (sorted)="sortBy('released_amount', $event)"><column-resize-handle label="Aplicado este mes" (resized)="resizeListColumn($event)" /></th>
-              <th class="number" sortHeader="Saldo pendiente" data-sort-key="closing_amount" first="desc" [direction]="sortDirection('closing_amount')" [disabled]="sortDisabled" (sorted)="sortBy('closing_amount', $event)"><column-resize-handle label="Saldo pendiente" (resized)="resizeListColumn($event)" /></th>
-              <th scope="col">Estado<column-resize-handle label="Estado" (resized)="resizeListColumn($event)" /></th>
-            </tr>
+            <ng-container *ngTemplateOutlet="listHeaders; context: { $implicit: provisionColumns }" />
           </thead>
           <tbody>
             @for (row of balances(); track row.id) {
@@ -504,17 +530,7 @@
         <table class="finance-table" [class.resized-finance-table]="listColumnWidths" [style.width.px]="listTableWidth">
           @if (listColumnWidths; as widths) { <colgroup>@for (width of widths; track $index) { <col [style.width.px]="width" /> }</colgroup> }
           <thead>
-            <tr>
-              <th sortHeader="Factura / proveedor" data-sort-key="invoice_number" [direction]="sortDirection('invoice_number')" [disabled]="sortDisabled" (sorted)="sortBy('invoice_number', $event)"><column-resize-handle label="Factura / proveedor" (resized)="resizeListColumn($event)" /></th>
-              <th scope="col">Referencia<column-resize-handle label="Referencia" (resized)="resizeListColumn($event)" /></th>
-              <th sortHeader="Fecha" data-sort-key="issue_date" first="desc" [direction]="sortDirection('issue_date')" [disabled]="sortDisabled" (sorted)="sortBy('issue_date', $event)"><column-resize-handle label="Fecha" (resized)="resizeListColumn($event)" /></th>
-              <th scope="col">Moneda<column-resize-handle label="Moneda" (resized)="resizeListColumn($event)" /></th>
-              <th class="number" [sortHeader]="invoiceSelection ? 'Importe de la selección' : 'Importe'" data-sort-key="net_amount" first="desc" [direction]="sortDirection('net_amount')" [disabled]="sortDisabled" (sorted)="sortBy('net_amount', $event)"><column-resize-handle label="Importe" (resized)="resizeListColumn($event)" /></th>
-              <th class="number" sortHeader="Aplicado" data-sort-key="applied_amount" first="desc" [direction]="sortDirection('applied_amount')" [disabled]="sortDisabled" (sorted)="sortBy('applied_amount', $event)"><column-resize-handle label="Aplicado" (resized)="resizeListColumn($event)" /></th>
-              <th class="number" sortHeader="Pendiente" data-sort-key="pending_amount" first="desc" [direction]="sortDirection('pending_amount')" [disabled]="sortDisabled" (sorted)="sortBy('pending_amount', $event)"><column-resize-handle label="Pendiente" (resized)="resizeListColumn($event)" /></th>
-              <th scope="col">{{ invoiceSelection ? 'Estado actual' : 'Estado' }}<column-resize-handle label="Estado" (resized)="resizeListColumn($event)" /></th>
-              <th scope="col">Acciones<column-resize-handle label="Acciones" (resized)="resizeListColumn($event)" /></th>
-            </tr>
+            <ng-container *ngTemplateOutlet="listHeaders; context: { $implicit: invoiceColumns }" />
           </thead>
           <tbody>
             @for (row of invoices(); track row.id) {
@@ -667,6 +683,10 @@
         </table>
       }
     </div>
+    @if (!total() && !error() && !reportOpen()) {
+      <p class="table-loading" role="status">No hay movimientos con los filtros seleccionados.</p>
+    }
+    @if (total()) {
     <div class="finance-pagination">
       <span
         >{{ offset() + 1 }}–{{
@@ -692,6 +712,7 @@
         Siguiente
       </button>
     </div>
+    }
   }
   }
   @if (reportOpen() && report(); as data) {

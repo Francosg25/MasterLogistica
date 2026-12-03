@@ -164,6 +164,13 @@
 .workspace .resized-finance-table :is(th, td) { overflow: hidden; text-overflow: ellipsis; }
 .workspace .resized-finance-table td:not(.number) { white-space: normal; overflow-wrap: anywhere; }
 .workspace .resized-finance-table td.reference-cell { min-width: 0; }
+.workspace .finance-table th.finance-filter-header { padding-inline-end: 39px; }
+.finance-filter-header > column-value-filter {
+  position: absolute; inset-inline-end: 11px; inset-block-start: 50%; transform: translateY(-50%);
+}
+.finance-filter-header .finance-column-label { display: block; overflow: hidden; text-overflow: ellipsis; }
+.finance-column-actions { display: flex; justify-content: flex-end; }
+.finance-column-actions .button { min-height: 30px; }
 .workspace .finance-table :is(tbody tr:hover, tbody tr:focus-within) { background: #eff6ff; }
 .sort-header > button {
   display: flex; align-items: center; justify-content: space-between; gap: 5px;

@@ -9,15 +9,17 @@ currencies require an explicitly recorded settlement exchange rate.
 
 import csv
 import io
+import json
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Generic, Literal, TypeVar
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import BigInteger, case, cast, func, or_, select
-from sqlalchemy.dialects.postgresql import insert
+from pydantic import BaseModel, Field
+from sqlalchemy import BigInteger, Numeric, Text, case, cast, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
@@ -64,6 +66,67 @@ InvoiceSort = Literal[
 BalanceSort = Literal[
     "reference", "provision_date", "total_amount", "released_amount", "closing_amount"
 ]
+InvoiceColumn = Literal[
+    "invoice_number",
+    "supplier_name",
+    "company_code",
+    "reference",
+    "charge_code",
+    "issue_date",
+    "accounting_period",
+    "currency",
+    "net_amount",
+    "applied_amount",
+    "pending_amount",
+    "status",
+]
+BalanceColumn = Literal[
+    "reference",
+    "owner_name",
+    "operation_code",
+    "supplier_name",
+    "charge_code",
+    "company_code",
+    "provision_date",
+    "currency",
+    "total_amount",
+    "released_amount",
+    "closing_amount",
+    "status",
+]
+ColumnKey = TypeVar("ColumnKey", bound=str)
+INVOICE_AMOUNTS = {"net_amount", "applied_amount", "pending_amount"}
+
+
+class ColumnQuery(BaseModel, Generic[ColumnKey]):
+    filters: dict[ColumnKey, list[str]] = Field(default_factory=dict)
+    values_for: ColumnKey | None = None
+
+
+class FinanceListQuery(BaseModel):
+    limit: Limit = 20
+    offset: Offset = 0
+    q: str = ""
+    status: str | None = None
+    currency: Currency | None = None
+    sort_direction: SortDirection = "desc"
+    supplier_id: UUID | None = None
+    company_code: str | None = None
+    charge_code: str | None = None
+
+
+class InvoiceListQuery(FinanceListQuery):
+    month: date | None = None
+    from_month: date | None = None
+    to_month: date | None = None
+    sort_by: InvoiceSort | None = None
+
+
+class BalanceListQuery(FinanceListQuery):
+    month: date
+    owner_id: UUID | None = None
+    operation_code: str | None = None
+    sort_by: BalanceSort | None = None
 
 
 def finance_writer(user=Depends(current_user)):
@@ -743,25 +806,8 @@ def invoice_order(session, field):
     return case((Invoice.status == "CANCELLED", 0), else_=Invoice.net_amount - consumed)
 
 
-@router.get("/invoices")
-def invoices(
-    session: DB,
-    user: Actor,
-    limit: Limit = 20,
-    offset: Offset = 0,
-    q: str = "",
-    status: str | None = None,
-    month: date | None = None,
-    from_month: date | None = None,
-    to_month: date | None = None,
-    currency: Currency | None = None,
-    sort_by: InvoiceSort | None = None,
-    sort_direction: SortDirection = "desc",
-    supplier_id: UUID | None = None,
-    company_code: str | None = None,
-    charge_code: str | None = None,
-):
-    finance_reader(user)
+def invoice_list_statement(query):
+    month, from_month, to_month = query.month, query.from_month, query.to_month
     statement = select(Invoice)
     if from_month is not None or to_month is not None:
         if month is not None:
@@ -776,10 +822,10 @@ def invoices(
     elif month is not None:
         statement = statement.where(Invoice.accounting_period == month_check(month))
     lines = select(InvoiceLine.invoice_id)
-    if charge_code:
-        lines = lines.where(InvoiceLine.charge_code == charge_code)
+    if query.charge_code:
+        lines = lines.where(InvoiceLine.charge_code == query.charge_code)
         statement = statement.where(Invoice.id.in_(lines))
-    if term := q.strip():
+    if term := query.q.strip():
         refs = lines.outerjoin(Shipment, Shipment.id == InvoiceLine.shipment_id).where(
             invoice_line_reference().icontains(term, autoescape=True)
         )
@@ -793,24 +839,116 @@ def invoices(
                 Invoice.supplier_id.in_(matching_suppliers),
             )
         )
-    if status:
-        statement = statement.where(Invoice.status == status)
-    if currency:
-        statement = statement.where(Invoice.currency == currency)
-    if supplier_id:
-        statement = statement.where(Invoice.supplier_id == supplier_id)
-    if company_code:
-        statement = statement.where(Invoice.company_code == company_code)
+    for key in ("status", "currency", "supplier_id", "company_code"):
+        if value := getattr(query, key):
+            statement = statement.where(getattr(Invoice, key) == value)
+    return statement
+
+
+def invoice_page(session, statement, query):
     total = session.scalar(select(func.count()).select_from(statement.subquery()))
-    if sort_by:
-        value = invoice_order(session, sort_by)
-        statement = statement.order_by(value.asc() if sort_direction == "asc" else value.desc())
+    if query.sort_by:
+        value = invoice_order(session, query.sort_by)
+        statement = statement.order_by(
+            value.asc() if query.sort_direction == "asc" else value.desc()
+        )
     rows = session.scalars(
-        statement.order_by(Invoice.created_at.desc(), Invoice.id).limit(limit).offset(offset)
+        statement.order_by(Invoice.created_at.desc(), Invoice.id)
+        .limit(query.limit)
+        .offset(query.offset)
     )
     return dict(
-        items=[invoice_snapshot(session, x) for x in rows], total=total, limit=limit, offset=offset
+        items=[invoice_snapshot(session, x) for x in rows],
+        total=total,
+        limit=query.limit,
+        offset=query.offset,
     )
+
+
+def invoice_column_value(session, key):
+    if key in INVOICE_AMOUNTS:
+        expression = invoice_order(session, key)
+        if session.get_bind().dialect.name != "sqlite":
+            expression = cast(expression, Numeric(18, 4))
+    elif key == "reference":
+        expression = invoice_line_reference()
+    elif key == "charge_code":
+        expression = InvoiceLine.charge_code
+    elif key == "supplier_name":
+        expression = (
+            select(Supplier.legal_name)
+            .where(Supplier.id == Invoice.supplier_id)
+            .correlate(Invoice)
+            .scalar_subquery()
+        )
+    else:
+        expression = (
+            Invoice.invoice_number_raw if key == "invoice_number" else getattr(Invoice, key)
+        )
+    return func.coalesce(cast(expression, Text), "")
+
+
+def invoice_column_matches(session, expression, values):
+    # Use one parameter per column even when thousands of references are selected.
+    if session.get_bind().dialect.name == "sqlite":
+        selected = select(func.json_each(json.dumps(values)).table_valued("value").c.value)
+    else:
+        selected = select(func.jsonb_array_elements_text(literal(values, type_=JSONB)))
+    return expression.in_(selected)
+
+
+@router.get("/invoices")
+def invoices(session: DB, user: Actor, query: Annotated[InvoiceListQuery, Query()]):
+    finance_reader(user)
+    return invoice_page(session, invoice_list_statement(query), query)
+
+
+@router.post("/invoices/query")
+def invoices_by_column(
+    session: DB,
+    user: Actor,
+    query: Annotated[InvoiceListQuery, Query()],
+    columns: ColumnQuery[InvoiceColumn],
+):
+    finance_reader(user)
+    statement = invoice_list_statement(query)
+    line_columns = {"reference", "charge_code"}
+    lines = select(InvoiceLine.invoice_id).outerjoin(
+        Shipment, Shipment.id == InvoiceLine.shipment_id
+    )
+    if query.charge_code:
+        lines = lines.where(InvoiceLine.charge_code == query.charge_code)
+    has_line_filter = False
+    for key, values in columns.filters.items():
+        if not values or key == columns.values_for:
+            continue
+        match = invoice_column_matches(session, invoice_column_value(session, key), values)
+        if key in line_columns:
+            lines = lines.where(match)
+            has_line_filter = True
+        else:
+            statement = statement.where(match)
+    if has_line_filter:
+        statement = statement.where(Invoice.id.in_(lines))
+    if not columns.values_for:
+        return invoice_page(session, statement, query)
+
+    key = columns.values_for
+    value = invoice_column_value(session, key)
+    if key in line_columns:
+        options = lines.with_only_columns(value, maintain_column_froms=True).where(
+            InvoiceLine.invoice_id.in_(statement.with_only_columns(Invoice.id))
+        )
+    else:
+        options = statement.with_only_columns(value, maintain_column_froms=True)
+    values = session.scalars(options.distinct())
+    scaled = key in INVOICE_AMOUNTS and session.get_bind().dialect.name == "sqlite"
+    return {
+        "values": [
+            {"value": raw, "display": format(Decimal(raw).scaleb(-4), "f") if scaled else raw}
+            for raw in values
+        ]
+    }
 
 
 @router.post("/invoices/{invoice_id}/reconcile")
@@ -1070,39 +1208,48 @@ def totals(rows):
     return [dict(currency=currency, **amounts) for currency, amounts in sorted(values.items())]
 
 
-@router.get("/balances")
-def balances(
-    session: DB,
-    user: Actor,
-    month: date,
-    q: str = "",
-    owner_id: UUID | None = None,
-    operation_code: str | None = None,
-    status: str | None = None,
-    limit: Limit = 20,
-    offset: Offset = 0,
-    currency: Currency | None = None,
-    sort_by: BalanceSort | None = None,
-    sort_direction: SortDirection = "desc",
-    supplier_id: UUID | None = None,
-    company_code: str | None = None,
-    charge_code: str | None = None,
-):
+def balance_column_value(row, key):
+    if key == "provision_date":
+        return row[key].isoformat() if row[key] else row["month_accrued"].isoformat()[:7]
+    value = row[key]
+    return format(value, ".4f") if isinstance(value, Decimal) else str(value or "")
+
+
+def balance_list(session, user, query, columns=None):
     rows = balance_rows(
         session,
         user,
-        month,
-        q,
-        owner_id,
-        operation_code,
-        currency,
-        supplier_id=supplier_id,
-        company_code=company_code,
-        charge_code=charge_code,
+        query.month,
+        query.q,
+        query.owner_id,
+        query.operation_code,
+        query.currency,
+        supplier_id=query.supplier_id,
+        company_code=query.company_code,
+        charge_code=query.charge_code,
         search_details=True,
     )
-    if status:
-        rows = [x for x in rows if x["status"] == status]
+    if query.status:
+        rows = [row for row in rows if row["status"] == query.status]
+    if columns:
+        filters = {
+            key: set(values)
+            for key, values in columns.filters.items()
+            if values and key != columns.values_for
+        }
+        rows = [
+            row
+            for row in rows
+            if all(balance_column_value(row, key) in values for key, values in filters.items())
+        ]
+        if columns.values_for:
+            return {
+                "values": [
+                    {"value": value, "display": value}
+                    for value in {balance_column_value(row, columns.values_for) for row in rows}
+                ]
+            }
+    sort_by = query.sort_by
     if sort_by:
 
         def order(row):
@@ -1112,16 +1259,31 @@ def balances(
                 return (row["reference"] or "").casefold()
             return row[sort_by]
 
-        rows.sort(key=order, reverse=sort_direction == "desc")
+        rows.sort(key=order, reverse=query.sort_direction == "desc")
     return financial_json(
         dict(
-            items=rows[offset : offset + limit],
+            items=rows[query.offset : query.offset + query.limit],
             total=len(rows),
-            limit=limit,
-            offset=offset,
+            limit=query.limit,
+            offset=query.offset,
             totals=totals(rows),
         )
     )
+
+
+@router.get("/balances")
+def balances(session: DB, user: Actor, query: Annotated[BalanceListQuery, Query()]):
+    return balance_list(session, user, query)
+
+
+@router.post("/balances/query")
+def balances_by_column(
+    session: DB,
+    user: Actor,
+    query: Annotated[BalanceListQuery, Query()],
+    columns: ColumnQuery[BalanceColumn],
+):
+    return balance_list(session, user, query, columns)
 
 
 def report_data(session, user, month, q="", owner_id=None, operation_code=None):

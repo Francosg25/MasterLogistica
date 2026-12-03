@@ -250,6 +250,53 @@ for (const { name, routeName, key, column, sample } of [
   });
 }
 
+test("finance column menus filter both lists and let users recover from an empty result", async ({ page }) => {
+  await setup(page);
+  for (const { sectionName, route, heading, sample } of [
+    { sectionName: "Facturas", route: "invoices", heading: "Factura / proveedor", sample: demoInvoices[0] },
+    { sectionName: "Provisiones", route: "balances", heading: "Proveedor / concepto", sample: demoReport.balances[0] },
+  ]) {
+    const supplier = "Proveedor de otra página";
+    const requests: { filters: Record<string, string[]>; values_for?: string }[] = [];
+    await page.route(`**/api/v1/finance/${route}/query?**`, async request => {
+      const body = request.request().postDataJSON();
+      requests.push(body);
+      const search = new URL(request.request().url()).searchParams.get("q");
+      if (body.values_for) {
+        return request.fulfill({ json: { values: [sample.supplier_name, supplier].map(value => ({ value, display: value })) } });
+      }
+      return request.fulfill({ json: {
+        items: search ? [] : [{ ...sample, supplier_name: supplier }], total: search ? 0 : 1, limit: 20, offset: 0,
+      } });
+    });
+    await section(page, sectionName);
+    const search = page.getByRole("searchbox", { name: `Buscar ${sectionName.toLowerCase()}` });
+    if (await search.inputValue()) {
+      await search.fill("");
+      await page.getByRole("button", { name: "Consultar" }).click();
+    }
+    const filter = page.getByRole("button", { name: `Filtrar ${heading}`, exact: true });
+    await filter.click();
+    const menu = page.getByRole("dialog", { name: `Filtrar ${heading}` });
+    await menu.getByRole("combobox", { name: "Filtrar por" }).selectOption("supplier_name");
+    await menu.getByRole("searchbox").fill("otra página");
+    await expect(menu.getByRole("checkbox", { name: supplier })).toBeChecked();
+    await menu.getByRole("button", { name: "Aceptar" }).click();
+    await expect(page.locator(".finance-table tbody tr")).toHaveCount(1);
+    await expect(page.locator(".finance-table tbody")).toContainText(supplier);
+    expect(requests.at(-1)?.filters).toEqual({ supplier_name: [supplier] });
+    await expect(filter).toHaveClass(/active-filter/);
+
+    await search.fill("sin coincidencia");
+    await page.getByRole("button", { name: "Consultar" }).click();
+    await expect(page.getByText("No hay movimientos con los filtros seleccionados.")).toBeVisible();
+    await expect(filter).toBeVisible();
+    await page.getByRole("button", { name: "Quitar filtros de columna" }).click();
+    await expect(filter).toBeVisible();
+    await expect(filter).not.toHaveClass(/active-filter/);
+  }
+});
+
 test("carry-forward totals and full report export", async ({ page }) => {
   await setup(page);
   await section(page, "Provisiones");

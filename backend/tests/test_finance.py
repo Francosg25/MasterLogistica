@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from uuid import UUID
 
 import pytest
 from sqlalchemy import text
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.finance import financial_json, safe_csv
 from app.finance_schemas import InvoiceCreate
+from app.models import InvoiceLine
 from tests.test_integration import create_shipment
 
 pytest_plugins = ["tests.test_integration"]
@@ -95,6 +97,63 @@ def invoice(e, shipment, amount="500", month="2026-10-01", number="F-001", **cha
 
 def balances(e, month="2026-10-01", role="finance"):
     return api(e, "get", "/balances?month=" + month, role=role)
+
+
+@pytest.mark.integration
+def test_column_filters_find_values_before_paging_and_respect_finance_scope(environment):
+    e = environment
+    first, second = create_shipment(e), create_shipment(e, "two")
+    provision(e, first, "500")
+    provision(e, second, "700")
+    own, other = first["reference_raw"], second["reference_raw"]
+    split = invoice(
+        e,
+        first,
+        number="F-DOS-REFERENCIAS",
+        lines=[
+            {"reference": own, "charge_code": "FREIGHT", "net_amount": "100.0001"},
+            {"reference": other, "charge_code": "BROKER", "net_amount": "25"},
+        ],
+    )
+    larger = invoice(e, second, "200", number="F-OTRA")
+    with e["admin_engine"].begin() as connection:
+        connection.execute(
+            InvoiceLine.__table__.update()
+            .where(InvoiceLine.id == UUID(split["lines"][0]["id"]))
+            .values(shipment_id=None)
+        )
+
+    base = "?month=2026-10-01&currency=USD&limit=1"
+    assert (
+        api(e, "get", "/invoices" + base + "&sort_by=net_amount")["items"][0]["id"] == larger["id"]
+    )
+    path = "/invoices/query" + base
+    refs = api(e, "post", path, {"values_for": "reference"})
+    assert {item["value"] for item in refs["values"]} == {own, other}
+    found = api(e, "post", path, {"filters": {"reference": [own]}})
+    assert [item["id"] for item in found["items"]] == [split["id"]]
+    assert (
+        api(e, "post", path, {"filters": {"reference": [own], "charge_code": ["BROKER"]}})["total"]
+        == 0
+    )
+    assert api(e, "post", path, {"values_for": "charge_code", "filters": {"reference": [own]}})[
+        "values"
+    ] == [{"value": "FREIGHT", "display": "FREIGHT"}]
+    amounts = api(e, "post", path, {"values_for": "pending_amount"})["values"]
+    amount = next(item["value"] for item in amounts if D(item["display"]) == D("25"))
+    found = api(e, "post", path, {"filters": {"pending_amount": [amount]}})
+    assert [item["id"] for item in found["items"]] == [split["id"]]
+    api(e, "post", path, {"values_for": "supplier_name"}, role="one", expected=403)
+
+    path = "/balances/query" + base
+    refs = api(e, "post", path, {"values_for": "reference"}, role="one")
+    assert [item["value"] for item in refs["values"]] == [own]
+    assert api(e, "post", path, {"filters": {"reference": [other]}}, role="one")["total"] == 0
+    found = api(
+        e, "post", path, {"filters": {"reference": [other], "released_amount": ["200.0000"]}}
+    )
+    assert found["total"] == 1 and found["items"][0]["reference"] == other
+    assert D(found["totals"][0]["closing_amount"]) == 500
 
 
 @pytest.mark.integration
