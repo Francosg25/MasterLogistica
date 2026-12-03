@@ -4,6 +4,12 @@ import { masterDemoShipments } from "./demo";
 import { demoInvoices, demoReport } from "./finance-demo";
 import { conceptLabel, InvoiceRow } from "./finance.types";
 
+function matchesMaster(query: AnalyticsQuery, bu: string, operation: string, reference: string | null | undefined) {
+  return (!query.business_unit.length || query.business_unit.includes(bu))
+    && (!query.operation_code.length || query.operation_code.includes(operation))
+    && (!query.reference || !!reference?.toLowerCase().includes(query.reference.toLowerCase()));
+}
+
 function referenceData(reference: string | null) {
   const shipment = masterDemoShipments.find(row => row.reference_raw === reference);
   const provision = demoReport.balances.find(row => row.reference === reference);
@@ -28,8 +34,7 @@ function demoInvoiceLines(invoice: InvoiceRow, query: AnalyticsQuery) {
       supplier: invoice.supplier_name || UNASSIGNED,
     };
     return { line, keys };
-  }).filter(({ keys }) => (!query.business_unit || keys.business_unit === query.business_unit)
-    && (!query.operation_code || keys.operation === query.operation_code));
+  }).filter(({ line, keys }) => matchesMaster(query, keys.business_unit, keys.operation, line.reference));
 }
 
 export function demoAnalyticsInvoices({ query, category }: InvoiceSelection): InvoiceRow[] {
@@ -63,16 +68,15 @@ export function demoAnalytics(query: AnalyticsQuery): AnalyticsOverview {
     if (!row) { row = empty(key); groups[kind].set(key, row); }
     return row;
   };
-  const matches = (bu: string, operation: string, company: string) =>
-    (!query.business_unit || bu === query.business_unit)
-    && (!query.operation_code || operation === query.operation_code)
-    && (!query.company || company === query.company);
   for (const shipment of masterDemoShipments) {
     const month = trend.get(shipment.ship_date?.slice(0, 7) ?? "");
     const bu = shipment.business_unit ?? UNASSIGNED;
     const operation = shipment.operation_code ?? UNASSIGNED;
-    if (!month || shipment.status === "CANCELLED" || !matches(bu, operation, shipment.company_code)) continue;
-    for (const row of [summary, month, group("business_unit", bu), group("operation", operation), group("status", shipment.status)]) row.operations++;
+    if (!month || shipment.status === "CANCELLED" || (query.company && shipment.company_code !== query.company)
+        || !matchesMaster(query, bu, operation, shipment.reference_raw)) continue;
+    const affected = [summary, month, group("business_unit", bu), group("operation", operation), group("status", shipment.status)];
+    if (query.reference && shipment.reference_raw) affected.push(group("reference", shipment.reference_raw));
+    for (const row of affected) row.operations++;
   }
   for (const invoice of demoInvoices) {
     const month = trend.get(invoice.accounting_period.slice(0, 7));
@@ -91,7 +95,8 @@ export function demoAnalytics(query: AnalyticsQuery): AnalyticsOverview {
   let balance = 0, live = 0, partial = 0, settled = 0;
   for (const provision of demoReport.balances) {
     const {bu, operation, company} = referenceData(provision.reference);
-    if (provision.currency !== query.currency || provision.month_accrued.slice(0, 7) > to || !matches(bu, operation, company)) continue;
+    if (provision.currency !== query.currency || provision.month_accrued.slice(0, 7) > to
+        || (query.company && company !== query.company) || !matchesMaster(query, bu, operation, provision.reference)) continue;
     const remaining = Number(to >= "2026-10" ? provision.closing_amount : provision.total_amount);
     balance += remaining;
     if (remaining > 0) {

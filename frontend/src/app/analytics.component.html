@@ -1,37 +1,40 @@
 <section class="analytics" aria-labelledby="analytics-title">
   <header class="analytics-heading">
-    <div>
-      <p class="section-kicker"><app-icon name="analytics" /> Control operativo <span>·</span> México</p>
-      <h1 id="analytics-title" tabindex="-1">Métricas de logística</h1>
-      <p>Identifica dónde se concentra el gasto y qué operaciones predominan.</p>
-    </div>
+    <h1 id="analytics-title" tabindex="-1">Métricas de logística</h1>
     <button class="button secondary" [disabled]="loading()" (click)="reportOpened.emit(data()?.to_month ?? '')"><app-icon name="document" /> Ir al reporte mensual</button>
   </header>
 
   <form class="analytics-filters" id="analytics-filters" [formGroup]="filters" (ngSubmit)="load()" aria-label="Filtros de métricas">
-    <div class="analytics-months">
-      <label>Mes inicial<input type="month" formControlName="from_month" min="1900-01" max="9998-12" required /></label>
-      <label>Mes final<input type="month" formControlName="to_month" min="1900-01" max="9998-12" required /></label>
-    </div>
-    <label>Unidad de negocio<select formControlName="business_unit">
-      <option value="">Todas las BU</option>
-      @for (unit of unitCodes(); track unit) { <option [value]="unit">{{ unit }}</option> }
-      <option [value]="unassigned">Sin BU</option>
-    </select></label>
-    <label>Tipo de operación<select formControlName="operation_code">
-      <option value="">Todas las operaciones</option>
-      @for (code of catalogs.operation_codes; track code) { <option [value]="code">{{ operations[code] || code }}</option> }
-      <option [value]="unassigned">Sin clasificar</option>
-    </select></label>
-    <label>Empresa<select formControlName="company">
-      <option value="">Todas</option>
-      @for (company of catalogs.company_codes; track company) { <option [value]="company">{{ company }}</option> }
-    </select></label>
-    <label>Moneda<select formControlName="currency" aria-label="Moneda"><option value="USD">USD</option><option value="MXN">MXN</option></select></label>
-    <div class="analytics-filter-actions">
-      <button class="button primary" type="submit" [disabled]="loading()"><app-icon name="filter" /> Aplicar</button>
-      <button class="button subtle" type="button" (click)="clear()" [disabled]="loading()">Restablecer</button>
-    </div>
+    <fieldset [disabled]="loading()">
+      <label class="analytics-reference-search">Referencia
+        <span><app-icon name="search" /><input type="search" formControlName="reference" placeholder="Buscar referencia" maxlength="200" autocomplete="off" /></span>
+      </label>
+      <div class="analytics-months">
+        <label>Mes inicial<input type="month" formControlName="from_month" min="1900-01" max="9998-12" required /></label>
+        <label>Mes final<input type="month" formControlName="to_month" min="1900-01" max="9998-12" required /></label>
+      </div>
+      <div class="analytics-dimensions">
+        <div class="analytics-filter-field">
+          <span>BU</span>
+          <analytics-value-filter panelId="analytics-bu-filter" label="Unidad de negocio" [choices]="unitOptions"
+            [selected]="filters.controls.business_unit.value" (applied)="applyMasterFilter('business_unit', $event)" />
+        </div>
+        <div class="analytics-filter-field">
+          <span>Operación</span>
+          <analytics-value-filter panelId="analytics-operation-filter" label="Tipo de operación" [choices]="operationOptions"
+            [selected]="filters.controls.operation_code.value" (applied)="applyMasterFilter('operation_code', $event)" />
+        </div>
+        <label>Empresa<select formControlName="company">
+          <option value="">Todas</option>
+          @for (company of catalogs.company_codes; track company) { <option [value]="company">{{ company }}</option> }
+        </select></label>
+        <label>Moneda<select formControlName="currency" aria-label="Moneda"><option value="USD">USD</option><option value="MXN">MXN</option></select></label>
+      </div>
+      <div class="analytics-filter-actions">
+        <button class="button primary" type="submit">Aplicar</button>
+        <button class="button subtle" type="button" (click)="clear()">Restablecer</button>
+      </div>
+    </fieldset>
   </form>
 
   @if (error()) {
@@ -42,6 +45,7 @@
   } @else if (data(); as d) {
     <div class="analytics-context" aria-live="polite">
       <span><strong>{{ month(d.from_month) }}</strong>@if (d.from_month !== d.to_month) { <span aria-hidden="true"> — </span><strong>{{ month(d.to_month) }}</strong> }</span>
+      @if (appliedReference(); as reference) { <span class="context-tag">Referencia · {{ reference }}</span> }
       @if (demo) { <span class="context-tag">Datos de demostración</span> }
       @if (d.operations_scope === 'own') { <span class="context-tag">Operaciones: tu master</span> }
       @if (d.operations_scope === 'own' && d.provisions_scope === 'all') { <span class="context-tag">Finanzas: consolidado</span> }
@@ -120,7 +124,7 @@
         </section>
 
         <section class="analytics-panel focus-panel" aria-labelledby="analytics-focus-title">
-          <header class="analytics-panel-head"><div><h2 id="analytics-focus-title">Dónde se concentra</h2><p>Lo más relevante de tu selección</p></div><app-icon name="target" /></header>
+          <header class="analytics-panel-head"><h2 id="analytics-focus-title">Principales categorías</h2></header>
           @for (item of highlights(); track item.title) {
             <button class="focus-row" type="button" (click)="focusBreakdown(item.dimension, item.mode)" [attr.aria-label]="'Ver desglose: ' + item.title + ', ' + item.label">
               <span class="focus-row-main"><small>{{ item.title }}</small><strong>{{ item.label }}</strong></span>
@@ -128,7 +132,7 @@
               <app-icon name="arrow" />
             </button>
           } @empty {
-            <p class="trend-empty">Los principales movimientos aparecerán aquí cuando haya actividad.</p>
+            <p class="trend-empty">Sin datos para comparar.</p>
           }
         </section>
       </div>
@@ -182,35 +186,45 @@
 
       <section class="analytics-panel breakdown-panel" id="analytics-details" tabindex="-1" aria-labelledby="analytics-breakdown-title">
         <header class="analytics-panel-head">
-          <div><h2 id="analytics-breakdown-title">Desglose del periodo</h2><p>{{ canReadBilling() ? 'Abre las facturas de cada categoría y pulsa un encabezado para cambiar el orden.' : 'Compara categorías y pulsa Operaciones para cambiar el orden.' }}</p></div>
+          <h2 id="analytics-breakdown-title">Desglose del periodo</h2>
           <button class="button secondary" type="button" (click)="download()" [disabled]="!ranked().length"><app-icon name="download" /> Descargar CSV</button>
         </header>
         <div class="breakdown-tools">
           <div class="analytics-segments breakdown-tabs" role="group" aria-label="Desglosar por">
             @for (tab of tabs(); track tab.id) { <button type="button" [attr.aria-pressed]="dimension() === tab.id" (click)="selectDimension(tab.id)">{{ tab.title }}</button> }
           </div>
-          @if (dimension() === 'reference') {
-            <label>Buscar referencia<input type="search" [value]="referenceSearch()" (input)="searchReferences($any($event.target).value)" maxlength="200" /></label>
-          }
           @if (canReadBilling() && usesOperations()) {
             <label>Ordenar por<select [value]="sort()" (change)="selectSort($any($event.target).value)"><option value="billing">Facturación</option><option value="operations">Operaciones</option></select></label>
           }
+          <div class="breakdown-filter-actions">
+            <button type="button" class="button secondary" [attr.aria-pressed]="showTableFilters()"
+              aria-keyshortcuts="Control+Shift+L" title="Ctrl + Shift + L" (click)="toggleTableFilters()">
+              <app-icon name="filter" /> Filtros de columna
+            </button>
+            @if (hasTableFilters()) { <button type="button" class="button subtle" (click)="clearTableFilters()">Quitar filtros de la tabla</button> }
+          </div>
         </div>
-        @if (visibleRows().length) {
+        @if (availableRows().length) {
+          <ng-template #columnFilter let-id="id" let-label="label" let-choices="choices">
+            @if (showTableFilters()) {
+              <analytics-value-filter [panelId]="'analytics-column-' + id" [label]="label" [choices]="choices" [column]="true"
+                [selected]="tableSelection(id)" (applied)="filterColumn(id, $event)" />
+            }
+          </ng-template>
           <div class="analytics-table-scroll" tabindex="0" role="region" aria-label="Tabla de desglose">
             <table class="analytics-table">
               <thead><tr>
-                <th scope="col">{{ dimensionTitle() }}</th>
-                @if (usesOperations()) {
-                  <th class="number metric-number" sortHeader="Operaciones" first="desc" [direction]="sortMode() === 'operations' ? sortDirection() : ''" (sorted)="selectSort('operations', $event)"></th>
+                @for (column of columns(); track column.id) {
+                  @if (column.sort; as mode) {
+                    <th class="number metric-number" [sortHeader]="column.label" first="desc" [direction]="sortMode() === mode ? sortDirection() : ''" (sorted)="selectSort(mode, $event)">
+                      <ng-container *ngTemplateOutlet="columnFilter; context: column" />
+                    </th>
+                  } @else {
+                    <th scope="col" [class.metric-number]="column.id === 'invoices' || column.id === 'pending'">
+                      {{ column.label }} <ng-container *ngTemplateOutlet="columnFilter; context: column" />
+                    </th>
+                  }
                 }
-                @if (canReadBilling()) {
-                  <th class="number metric-number" [sortHeader]="'Facturado (' + d.currency + ')'" first="desc" [direction]="sortMode() === 'billing' ? sortDirection() : ''" (sorted)="selectSort('billing', $event)"></th>
-                  <th scope="col">Participación del gasto</th>
-                  <th scope="col" class="metric-number">Facturas</th>
-                  <th scope="col" class="metric-number">Por aplicar ({{ d.currency }})</th>
-                }
-                @if (!canReadBilling()) { <th scope="col">Participación de operaciones</th> }
               </tr></thead>
               <tbody>
                 @for (row of visibleRows(); track row.key) {
@@ -237,9 +251,9 @@
                       <td><span class="share-cell volume-share"><span aria-hidden="true"><i [style.width.%]="share(row.operations, d.summary.operations)"></i></span>{{ percentage(share(row.operations, d.summary.operations)) }}</span></td>
                     }
                   </tr>
-                }
+                } @empty { <tr><td [attr.colspan]="columns().length">Sin filas con estos filtros de columna.</td></tr> }
               </tbody>
-              <tfoot><tr>
+              @if (!hasTableFilters()) { <tfoot><tr>
                 <th scope="row">Total de la selección</th>
                 @if (usesOperations()) { <td class="metric-number">{{ count(d.summary.operations) }}</td> }
                 @if (canReadBilling() && d.summary.billing; as total) {
@@ -249,7 +263,7 @@
                   <td class="metric-number">{{ money(pending(d.summary)) }}</td>
                 }
                 @if (!canReadBilling()) { <td>{{ d.summary.operations > 0 ? '100 %' : '—' }}</td> }
-              </tr></tfoot>
+              </tr></tfoot> }
             </table>
           </div>
           @if (ranked().length > pageSize) {

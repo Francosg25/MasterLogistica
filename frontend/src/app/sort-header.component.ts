@@ -25,6 +25,7 @@ export interface TableOrder<Key extends string = string> {
         <path [attr.d]="direction() === 'asc' ? 'M8 13V3M5 6l3-3 3 3' : direction() === 'desc' ? 'M8 3v10M5 10l3 3 3-3' : 'M8 3v10M5 6l3-3 3 3M5 10l3 3 3-3'" />
       </svg>
     </button>
+    <ng-content />
   `,
 })
 export class SortHeaderComponent {

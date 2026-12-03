@@ -135,6 +135,24 @@ def split_invoice_case(env):
     assert filtered["summary"]["operations"] == 1
     assert Decimal(filtered["summary"]["billing"]["billed"]) == 225
     assert Decimal(filtered["provisions"]["balance"]) == 0
+    multiple = {
+        "business_unit": ["M01", "M23"],
+        "operation_code": ["AIR IMPO", "SI"],
+        "company": "MXG",
+    }
+    assert overview(env, **multiple)["summary"]["operations"] == 2
+    reference = f" {air['reference_raw'][:-1].lower()} "
+    result = overview(env, **multiple, reference=reference)
+    assert result["summary"]["operations"] == 1
+    assert Decimal(result["summary"]["billing"]["billed"]) == 100
+    assert Decimal(result["provisions"]["balance"]) == 50
+    assert set(by(result, "reference")) == {air["reference_raw"]}
+    assert by(result, "reference")[air["reference_raw"]]["operations"] == 1
+    detail = invoice_details(env, **multiple, reference=reference)
+    assert detail["total"] == 1
+    assert Decimal(detail["items"][0]["selection"]["net_amount"]) == 100
+    assert overview(env, role="one", reference=sea["reference_raw"])["summary"]["operations"] == 0
+    assert overview(env, reference="%_")["summary"]["billing"]["invoices"] == 0
     assert overview(env, business_unit="M01", company="MXT")["summary"]["billing"]["invoices"] == 0
     pesos = overview(env, start="2026-09-01", end="2026-11-01", currency="MXN")
     assert pesos["summary"]["operations"] == data["summary"]["operations"]
@@ -218,3 +236,4 @@ def test_invoice_details_sort_across_pages_and_include_legacy_reference(
     assert ascending["lines"][0]["reference"] == shipment["reference_raw"]
     assert Decimal(ascending["selection"]["pending_amount"]) == Decimal("2.1250")
     assert invoice_details(env, offset=1, **filters)["items"][0]["id"] == legacy["id"]
+    assert invoice_details(env, reference=shipment["reference_raw"].lower())["total"] == 2

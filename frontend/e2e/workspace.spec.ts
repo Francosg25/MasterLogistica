@@ -168,11 +168,12 @@ function setupMetrics(page: Page) {
     const to = query.get("to_month") ?? "2026-11-01";
     const currency = query.get("currency") ?? "USD";
     const unit = query.get("business_unit");
+    const reference = query.get("reference");
     const row = (key: string, operations: number, billed: number, applied = billed) =>
       ({ key, operations, billing: { billed: String(billed), applied: String(applied), invoices: billed ? 1 : 0 } });
     const m01 = row("M01", 3, currency === "USD" ? 250 : 0, currency === "USD" ? 175 : 0);
     const m23 = row("M23", 7, currency === "USD" ? 750 : 10000);
-    const summary = unit === "M23" ? { ...m23, key: "" } : row("", 10, currency === "USD" ? 1000 : 10000, currency === "USD" ? 925 : 10000);
+    const summary = unit === "M23" || reference ? { ...m23, key: "" } : row("", 10, currency === "USD" ? 1000 : 10000, currency === "USD" ? 925 : 10000);
     return route.fulfill({
       json: {
         from_month: from, to_month: to, currency, operations_scope: "all", provisions_scope: "all", summary,
@@ -187,6 +188,7 @@ function setupMetrics(page: Page) {
             ? [row("Agencia Norte", 0, +m23.billing.billed, +m23.billing.applied)]
             : [row("=Proveedor de prueba", 0, 450, 375), row("Agencia Norte", 0, 425), row("Carga Express", 0, 125)],
           status: [row("IN_TRANSIT", 10, 0)],
+          reference: reference ? [{ ...m23, key: "RM-023-M23" }] : [],
         },
       },
     });
@@ -201,7 +203,7 @@ test("metrics exposes spend shares, filters the dashboard, and exports the selec
   await expect(page.locator(".metric-billing")).toContainText("1,000.00 USD");
   await expect(page.locator(".metric-matched")).toContainText("92.5 %");
   await expect(page.locator(".metric-matched")).toContainText("75.00 USD por aplicar");
-  const insights = page.getByRole("region", { name: "Dónde se concentra" });
+  const insights = page.getByRole("region", { name: "Principales categorías" });
   await expect(insights.getByRole("button", { name: /BU con mayor gasto.*M23/ })).toContainText("75 % de lo facturado");
   await insights.getByRole("button", { name: /Operación más frecuente/ }).click();
   await expect(page.getByRole("button", { name: "Por operación", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -221,7 +223,7 @@ test("metrics exposes spend shares, filters the dashboard, and exports the selec
   const drill = page.waitForRequest(url => url.url().includes("business_unit=M23"));
   await page.getByRole("rowheader", { name: "M23" }).getByRole("button").click();
   await drill;
-  await expect(page.getByLabel("Unidad de negocio")).toHaveValue("M23");
+  await expect(page.getByRole("button", { name: "Unidad de negocio", exact: true })).toContainText("M23");
   await expect(page.locator(".metric-billing")).toContainText("750.00 USD");
   await page.getByLabel("Moneda", { exact: true }).selectOption("MXN");
   await page.getByRole("button", { name: "Aplicar", exact: true }).click();
@@ -230,10 +232,65 @@ test("metrics exposes spend shares, filters the dashboard, and exports the selec
   await expect(page.locator(".metric-volume")).toContainText("7");
   await page.getByRole("button", { name: "Restablecer", exact: true }).click();
   await expect(page.locator(".metric-billing")).toContainText("1,000.00 USD");
-  await expect(page.getByLabel("Unidad de negocio")).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Unidad de negocio", exact: true })).toContainText("Todas");
   await page.getByLabel("Mes inicial").fill("2026-12");
   await page.getByRole("button", { name: "Aplicar", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("hasta 12 meses");
+});
+
+test("metrics searches by reference and carries multiple BU filters to the invoices", async ({ page }) => {
+  await setup(page);
+  await setupMetrics(page);
+  await page.route("**/api/v1/analytics/invoices?*", route => route.fulfill({
+    json: { items: [demoInvoices[0]], total: 1, limit: 20, offset: 0 },
+  }));
+  await navigate(page, "Métricas");
+  await page.getByRole("button", { name: "Unidad de negocio", exact: true }).click();
+  const menu = page.getByRole("dialog", { name: "Filtrar Unidad de negocio" });
+  await menu.getByRole("checkbox", { name: "Seleccionar todo" }).uncheck();
+  await menu.getByRole("checkbox", { name: "M01", exact: true }).check();
+  await menu.getByRole("checkbox", { name: "M23", exact: true }).check();
+  await menu.getByRole("button", { name: "Aceptar" }).click();
+  const search = page.getByRole("searchbox", { name: "Referencia", exact: true });
+  await search.fill(" 023 ");
+  await search.press("Enter");
+  await expect(page.locator(".metric-billing")).toContainText("750.00 USD");
+  await expect(page.getByRole("region", { name: "Tabla de desglose" })).toContainText("RM-023-M23");
+  const invoices = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/analytics/invoices"));
+  await page.getByRole("button", { name: "Ver facturas de la selección" }).click();
+  const params = new URL((await invoices).url()).searchParams;
+  expect(params.get("reference")).toBe("023");
+  expect(params.getAll("business_unit")).toEqual(["M01", "M23"]);
+  await page.getByRole("button", { name: "Volver a métricas" }).click();
+  await expect(search).toHaveValue("023");
+});
+
+test("metrics table filters values in its headers and toggles the controls with the shortcut", async ({ page }) => {
+  await setup(page);
+  await setupMetrics(page);
+  await navigate(page, "Métricas");
+  const table = page.getByRole("region", { name: "Tabla de desglose" });
+  await table.getByRole("button", { name: "Filtrar Unidad de negocio", exact: true }).click();
+  const unitFilter = table.getByRole("dialog", { name: "Filtrar Unidad de negocio" });
+  await unitFilter.getByRole("checkbox", { name: "Seleccionar todo" }).uncheck();
+  await unitFilter.getByRole("searchbox").fill("M23");
+  await expect(unitFilter.getByRole("checkbox", { name: "M01", exact: true })).toHaveCount(0);
+  await unitFilter.getByRole("checkbox", { name: "M23", exact: true }).check();
+  await unitFilter.getByRole("button", { name: "Aceptar" }).click();
+  await expect(table.getByRole("rowheader", { name: "M23" })).toBeVisible();
+  await expect(table.getByRole("rowheader", { name: "M01" })).toHaveCount(0);
+  await expect(page.locator(".metric-billing")).toContainText("1,000.00 USD");
+  await table.getByRole("button", { name: "Filtrar Operaciones", exact: true }).click();
+  const operationFilter = table.getByRole("dialog", { name: "Filtrar Operaciones", exact: true });
+  await operationFilter.getByRole("checkbox", { name: "7", exact: true }).uncheck();
+  await operationFilter.getByRole("button", { name: "Aceptar" }).click();
+  await expect(table).toContainText("Sin filas con estos filtros de columna");
+  await page.keyboard.press("Control+Shift+L");
+  const toggle = page.getByRole("button", { name: "Filtros de columna", exact: true });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(table.getByRole("rowheader", { name: "M01" })).toBeVisible();
+  await toggle.click();
+  await expect(table.getByRole("button", { name: "Filtrar Operaciones", exact: true })).toBeVisible();
 });
 
 test("supplier charts compare billed, applied and pending amounts and open the filtered invoices", async ({ page }) => {
@@ -294,4 +351,18 @@ test("metrics stays within a desktop viewport and opens the selected monthly rep
   await page.getByRole("button", { name: "Ir al reporte mensual" }).click();
   await expect(page.getByRole("heading", { name: "Reporte mensual", exact: true })).toBeVisible();
   await expect(page.getByLabel("Mes", { exact: true })).toHaveValue("2026-10");
+});
+
+test("metrics filter menus stay inside a narrow viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page);
+  await setupMetrics(page);
+  await page.getByRole("button", { name: "Ver métricas", exact: true }).click();
+  await page.getByRole("button", { name: "Tipo de operación", exact: true }).click();
+  const filters = page.getByRole("dialog", { name: "Filtrar Tipo de operación" });
+  await expect(filters).toBeVisible();
+  const bounds = (await filters.boundingBox())!;
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });

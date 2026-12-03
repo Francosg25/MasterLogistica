@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import Field
 from sqlalchemy import (
     BigInteger,
     Integer,
@@ -44,6 +45,9 @@ ZERO = Decimal("0")
 InvoiceBreakdown = Literal[
     "reference", "business_unit", "operation", "concept", "supplier", "status"
 ]
+BusinessUnits = Annotated[list[Annotated[str, Field(max_length=32)]] | None, Query(max_length=50)]
+OperationCodes = Annotated[list[Annotated[str, Field(max_length=100)]] | None, Query(max_length=50)]
+ReferenceSearch = Annotated[str, Query(max_length=200)]
 
 
 def move_month(month: date, offset: int) -> date:
@@ -60,16 +64,23 @@ def dimensions():
     return unit, operation
 
 
-def master_filters(unit, operation, business_unit, operation_code):
+def master_filters(unit, operation, business_units, operation_codes):
+    def filter_values(values, normalize):
+        return {
+            UNASSIGNED if value.lower() in (UNASSIGNED, "unassigned") else normalize(value)
+            for item in values or []
+            if (value := item.strip())
+        }
+
+    units = filter_values(business_units, str.upper)
+    codes = filter_values(operation_codes, canonical_operation)
+    if codes.difference(OPERATIONS, {UNASSIGNED}):
+        raise HTTPException(422, "Selecciona un tipo de operación del catálogo.")
     scope = []
-    if business_unit:
-        key = UNASSIGNED if business_unit == UNASSIGNED else business_unit.strip().upper()
-        scope.append(unit == key)
-    if operation_code:
-        key = canonical_operation(operation_code)
-        if key != UNASSIGNED and key not in OPERATIONS:
-            raise HTTPException(422, "Selecciona un tipo de operación del catálogo.")
-        scope.append(operation == key)
+    if units:
+        scope.append(unit.in_(sorted(units)))
+    if codes:
+        scope.append(operation.in_(sorted(codes)))
     return scope
 
 
@@ -134,7 +145,7 @@ def latest_month(session, user, with_invoices):
     return max((value for value in last if value is not None), default=date.today()).replace(day=1)
 
 
-def operations(session, user, start, stop, unit, operation, scope, company):
+def operations(session, user, start, stop, unit, operation, scope, company, reference):
     facts = owned(
         select(
             unit.label("business_unit"),
@@ -151,15 +162,20 @@ def operations(session, user, start, stop, unit, operation, scope, company):
     )
     if company:
         facts = facts.where(Shipment.company_code == company)
+    groups = ("month", "business_unit", "operation", "status")
+    if reference:
+        facts = facts.add_columns(func.trim(Shipment.reference_raw).label("reference"))
+        groups += ("reference",)
     return grouped(
         session,
         facts.cte("operation_facts"),
-        ("month", "business_unit", "operation", "status"),
+        groups,
         [func.count().label("operations")],
     )
 
 
-def selected_invoice_lines(start, end, currency, unit, operation, scope, company):
+def selected_invoice_lines(start, end, currency, unit, operation, scope, company, reference):
+    line_reference = invoice_line_reference()
     cancelled_in = (
         select(func.min(ReconciliationLog.after_values["period_month"].as_string()))
         .where(
@@ -173,7 +189,7 @@ def selected_invoice_lines(start, end, currency, unit, operation, scope, company
         select(
             InvoiceLine.id.label("line_id"),
             Invoice.id.label("invoice_id"),
-            func.coalesce(invoice_line_reference(), UNASSIGNED).label("reference"),
+            func.coalesce(line_reference, UNASSIGNED).label("reference"),
             unit.label("business_unit"),
             operation.label("operation"),
             month_key(Invoice.accounting_period).label("month"),
@@ -199,6 +215,8 @@ def selected_invoice_lines(start, end, currency, unit, operation, scope, company
     )
     if company:
         lines = lines.where(Invoice.company_code == company)
+    if reference:
+        lines = lines.where(line_reference.icontains(reference, autoescape=True))
     return lines
 
 
@@ -276,9 +294,10 @@ def analytics_overview(
     from_month: date | None = None,
     to_month: date | None = None,
     currency: Currency = "USD",
-    business_unit: Annotated[str, Query(max_length=32)] = "",
-    operation_code: Annotated[str, Query(max_length=100)] = "",
+    business_unit: BusinessUnits = None,
+    operation_code: OperationCodes = None,
     company: Literal["", "MXG", "MXT"] = "",
+    reference: ReferenceSearch = "",
 ):
     with_invoices = user.role in FINANCE_ROLES
     if from_month is None and to_month is None:
@@ -289,12 +308,20 @@ def analytics_overview(
     check_period(from_month, to_month)
     unit, operation = dimensions()
     scope = master_filters(unit, operation, business_unit, operation_code)
+    reference = reference.strip()
+    shipment_scope = (
+        [*scope, Shipment.reference_raw.icontains(reference, autoescape=True)]
+        if reference
+        else scope
+    )
     stop = move_month(to_month, 1)
-    operational = operations(session, user, from_month, stop, unit, operation, scope, company)
+    operational = operations(
+        session, user, from_month, stop, unit, operation, shipment_scope, company, reference
+    )
     financial = {}
     if with_invoices:
         lines = selected_invoice_lines(
-            from_month, to_month, currency, unit, operation, scope, company
+            from_month, to_month, currency, unit, operation, scope, company, reference
         )
         facts = invoice_facts(lines, to_month)
         financial = grouped(
@@ -343,7 +370,9 @@ def analytics_overview(
             "operations_scope": "all" if consolidated(user) else "own",
             "provisions_scope": "all" if with_invoices else "own",
             "summary": line("total", ""),
-            "provisions": provision_balance(session, user, to_month, currency, scope, company),
+            "provisions": provision_balance(
+                session, user, to_month, currency, shipment_scope, company
+            ),
             "trend": trend,
             "breakdowns": detail,
         }
@@ -357,9 +386,10 @@ def analytics_invoices(
     from_month: date,
     to_month: date,
     currency: Currency = "USD",
-    business_unit: Annotated[str, Query(max_length=32)] = "",
-    operation_code: Annotated[str, Query(max_length=100)] = "",
+    business_unit: BusinessUnits = None,
+    operation_code: OperationCodes = None,
     company: Literal["", "MXG", "MXT"] = "",
+    reference: ReferenceSearch = "",
     category: InvoiceBreakdown | None = None,
     category_key: Annotated[str, Query(max_length=250)] = "",
     sort_by: InvoiceSort = "net_amount",
@@ -373,7 +403,9 @@ def analytics_invoices(
         raise HTTPException(422, "Selecciona una categoría y un valor del desglose.")
     unit, operation = dimensions()
     scope = master_filters(unit, operation, business_unit, operation_code)
-    lines = selected_invoice_lines(from_month, to_month, currency, unit, operation, scope, company)
+    lines = selected_invoice_lines(
+        from_month, to_month, currency, unit, operation, scope, company, reference.strip()
+    )
     if category:
         lines = lines.where(lines.selected_columns[category] == category_key)
     selected = lines.subquery()

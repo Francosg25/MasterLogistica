@@ -125,13 +125,14 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   get invoiceContext() {
     if (!this.invoiceSelection) return "";
     const { query, category } = this.invoiceSelection;
-    const { from_month: from, to_month: to, currency, company, business_unit: bu, operation_code: operation } = query;
+    const { from_month: from, to_month: to, currency, company, business_unit: bu, operation_code: operation, reference } = query;
     return [
       from === to ? from : `${from} a ${to}`,
       currency,
       company,
-      category?.dimension !== "business_unit" && bu && (bu === UNASSIGNED ? "Sin BU" : `BU ${bu}`),
-      category?.dimension !== "operation" && operation && (operation === UNASSIGNED ? "Sin clasificar" : this.operations[operation] ?? operation),
+      category?.dimension !== "reference" && reference && `Referencia ${reference}`,
+      category?.dimension !== "business_unit" && bu.map(unit => unit === UNASSIGNED ? "Sin BU" : `BU ${unit}`).join(", "),
+      category?.dimension !== "operation" && operation.map(code => code === UNASSIGNED ? "Sin clasificar" : this.operations[code] ?? code).join(", "),
     ].filter(Boolean).join(" · ");
   }
   get month() {

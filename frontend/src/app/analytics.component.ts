@@ -1,7 +1,9 @@
-import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, ViewEncapsulation, computed, inject, signal } from "@angular/core";
+import { NgTemplateOutlet } from "@angular/common";
+import { Component, ElementRef, EventEmitter, Input, OnDestroy, OnInit, Output, ViewEncapsulation, computed, inject, signal } from "@angular/core";
 import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
 import { ApiService } from "./api.service";
 import { AnalyticsOverview, AnalyticsQuery, Breakdown, Currency, InvoiceSelection, MetricRow, UNASSIGNED, analyticsParams } from "./analytics.types";
+import { AnalyticsValueFilterComponent, FilterOption } from "./analytics-value-filter.component";
 import { IconComponent } from "./icon.component";
 import { SortDirection, SortHeaderComponent } from "./sort-header.component";
 import { Catalogs, OPERATIONS, STATUS } from "./types";
@@ -24,6 +26,8 @@ const supplierMeasures = [
   { id: "pending", label: "Pendiente de aplicar" },
 ] as const;
 type SupplierMeasure = typeof supplierMeasures[number]["id"];
+type TableColumn = "category" | "operations" | "billed" | "share" | "invoices" | "pending";
+type MasterFilter = "business_unit" | "operation_code";
 
 function amountUnits(value = "0"): bigint {
   const [whole, fraction = ""] = value.split(".");
@@ -31,16 +35,17 @@ function amountUnits(value = "0"): bigint {
 }
 
 const defaults: AnalyticsQuery = {
-  from_month: "", to_month: "", business_unit: "", operation_code: "", company: "", currency: "USD",
+  from_month: "", to_month: "", business_unit: [], operation_code: [], company: "", currency: "USD", reference: "",
 };
 
 @Component({
   selector: "logistics-analytics",
   standalone: true,
-  imports: [ReactiveFormsModule, IconComponent, SortHeaderComponent],
+  imports: [ReactiveFormsModule, IconComponent, SortHeaderComponent, AnalyticsValueFilterComponent, NgTemplateOutlet],
   templateUrl: "./analytics.component.html",
   styleUrl: "../analytics.css",
   encapsulation: ViewEncapsulation.None,
+  host: { "(document:keydown.control.shift.l)": "toggleTableFilters($any($event))" },
 })
 export class AnalyticsComponent implements OnInit, OnDestroy {
   @Input({ required: true }) catalogs!: Catalogs;
@@ -49,8 +54,14 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   @Output() invoicesOpened = new EventEmitter<InvoiceSelection>();
 
   private readonly api = inject(ApiService);
-  readonly filters = inject(FormBuilder).nonNullable.group(defaults);
-  private applied: AnalyticsQuery = defaults;
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly form = inject(FormBuilder).nonNullable;
+  readonly filters = this.form.group({
+    ...defaults,
+    business_unit: this.form.control(defaults.business_unit),
+    operation_code: this.form.control(defaults.operation_code),
+  });
+  private readonly applied = signal(defaults);
   private controller?: AbortController;
   readonly data = signal<AnalyticsOverview | null>(null);
   readonly loading = signal(true);
@@ -61,14 +72,16 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   readonly sortDirection = signal<SortDirection>("desc");
   readonly supplierMeasures = supplierMeasures;
   readonly supplierMeasure = signal<SupplierMeasure>("billed");
-  readonly referenceSearch = signal("");
+  readonly appliedReference = computed(() => this.applied().reference);
+  readonly showTableFilters = signal(true);
+  private readonly tableFilters = signal<Partial<Record<TableColumn, string[]>>>({});
+  readonly hasTableFilters = computed(() => Object.values(this.tableFilters()).some(values => values.length));
   readonly selectedMonth = signal("");
   readonly page = signal(0);
   readonly pageSize = 12;
   readonly previousPage = (page: number) => page - 1;
   readonly nextPage = (page: number) => page + 1;
   readonly operations = OPERATIONS;
-  readonly unassigned = UNASSIGNED;
 
   private readonly amounts = new Intl.NumberFormat("es-MX", {minimumFractionDigits: 2, maximumFractionDigits: 2});
   private readonly counts = new Intl.NumberFormat("es-MX", {maximumFractionDigits: 0});
@@ -78,25 +91,45 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   private readonly shortMonth = new Intl.DateTimeFormat("es-MX", {month: "short", year: "2-digit", timeZone: "UTC"});
 
   readonly canReadBilling = computed(() => !!this.data()?.summary.billing);
-  readonly usesOperations = computed(() => !["concept", "supplier", "reference"].includes(this.dimension()));
+  readonly usesOperations = computed(() => this.dimension() === "reference"
+    ? !!this.appliedReference() : !["concept", "supplier"].includes(this.dimension()));
   readonly tabs = computed(() => fields.filter(tab =>
-    this.canReadBilling() || !["concept", "supplier", "reference"].includes(tab.id),
+    this.canReadBilling() || (tab.id === "reference" ? !!this.appliedReference() : !["concept", "supplier"].includes(tab.id)),
   ));
   readonly dimensionTitle = computed(() => dimensionTitles[this.dimension()]);
-  readonly unitCodes = computed(() => [...new Set([
+  readonly unitOptions = computed(() => [...new Set([
     ...Object.keys(this.catalogs.business_units ?? {}),
     ...(this.data()?.breakdowns.business_unit ?? []).map(row => row.key).filter(key => key !== UNASSIGNED),
-  ])].sort());
+  ])].sort().concat(UNASSIGNED).map(value => ({ value, label: this.label("business_unit", value) })));
+  readonly operationOptions = () => [...new Set([...this.catalogs.operation_codes, UNASSIGNED])]
+    .map(value => ({ value, label: this.label("operation", value) }));
 
   readonly sortMode = computed(() =>
     this.canReadBilling() && (!this.usesOperations() || this.sort() === "billing") ? "billing" : "operations",
   );
+  readonly availableRows = computed(() => this.ranking(this.dimension(), this.sortMode(), this.sortDirection()));
   readonly ranked = computed(() => {
-    const rows = this.ranking(this.dimension(), this.sortMode(), this.sortDirection());
-    const query = this.referenceSearch().trim().toLocaleLowerCase("es-MX");
-    return this.dimension() === "reference" && query
-      ? rows.filter(row => this.label("reference", row.key).toLocaleLowerCase("es-MX").includes(query))
-      : rows;
+    const rows = this.availableRows();
+    const filters = Object.entries(this.tableFilters())
+      .filter(([, values]) => values.length)
+      .map(([column, values]) => ({ column: column as TableColumn, values: new Set(values) }));
+    return filters.length ? rows.filter(row => filters.every(({column, values}) => values.has(this.columnValue(column, row)))) : rows;
+  });
+  readonly columns = computed(() => {
+    const column = (id: TableColumn, label: string, sort?: "billing" | "operations") => ({
+      id, label, sort, choices: () => this.columnOptions(id),
+    });
+    const currency = this.data()?.currency ?? "USD";
+    return [
+      column("category", this.dimensionTitle()),
+      ...(this.usesOperations() ? [column("operations", "Operaciones", "operations")] : []),
+      ...(this.canReadBilling() ? [
+        column("billed", `Facturado (${currency})`, "billing"),
+        column("share", "Participación del gasto"),
+        column("invoices", "Facturas"),
+        column("pending", `Por aplicar (${currency})`),
+      ] : [column("share", "Participación de operaciones")]),
+    ];
   });
   readonly visibleRows = computed(() => this.ranked().slice(this.page() * this.pageSize, (this.page() + 1) * this.pageSize));
   readonly topUnit = computed(() => this.best("business_unit", "billing"));
@@ -180,7 +213,7 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     this.controller = controller;
     this.loading.set(true);
     this.error.set("");
-    const query = { ...values };
+    const query = { ...values, reference: values.reference.trim() };
     if (defaultPeriod) query.from_month = query.to_month = "";
     try {
       const result = this.demo
@@ -188,20 +221,21 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
         : await this.api.request<AnalyticsOverview>(`/analytics/overview?${analyticsParams(query)}`, "GET", undefined, controller.signal);
       if (controller.signal.aborted) return;
       const firstLoad = !this.data();
-      this.applied = {
+      const referenceChanged = query.reference !== this.appliedReference();
+      this.applied.set({
         ...query,
         from_month: result.from_month.slice(0, 7), to_month: result.to_month.slice(0, 7),
         currency: result.currency,
-      };
+      });
       this.data.set(result);
       if (firstLoad && this.metric(result.summary, "billing") === 0 && result.summary.operations > 0) {
         this.selectTrend("operations");
       }
-      this.filters.patchValue({
-        from_month: this.applied.from_month, to_month: this.applied.to_month,
-      });
+      const { from_month, to_month, reference } = this.applied();
+      this.filters.patchValue({ from_month, to_month, reference });
+      if (referenceChanged && reference) this.selectDimension("reference");
       if (!this.tabs().some(tab => tab.id === this.dimension())) this.selectDimension("business_unit");
-      this.page.set(0);
+      this.clearTableFilters();
       this.selectedMonth.set("");
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -223,12 +257,12 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   }
   clear() {
     this.filters.reset(defaults);
-    this.searchReferences("");
     this.selectSort("billing");
     void this.load(true);
   }
 
   selectDimension(dimension: Breakdown) {
+    if (dimension !== this.dimension()) this.clearTableFilters();
     this.dimension.set(dimension);
     this.page.set(0);
   }
@@ -237,9 +271,44 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     this.sortDirection.set(direction);
     this.page.set(0);
   }
-  searchReferences(query: string) {
-    this.referenceSearch.set(query);
+  applyMasterFilter(filter: MasterFilter, values: string[]) {
+    this.filters.controls[filter].setValue(values);
+    void this.load();
+  }
+  toggleTableFilters(event?: KeyboardEvent) {
+    if (event) {
+      if (event.repeat || this.host.nativeElement.closest("[hidden]") || !this.hasActivity()) return;
+      event.preventDefault();
+    }
+    this.showTableFilters.update(visible => !visible);
+    if (!this.showTableFilters()) this.clearTableFilters();
+  }
+  clearTableFilters() {
+    this.tableFilters.set({});
     this.page.set(0);
+  }
+  tableSelection(column: TableColumn) { return this.tableFilters()[column] ?? []; }
+  filterColumn(column: TableColumn, values: string[]) {
+    this.tableFilters.update(filters => ({ ...filters, [column]: values }));
+    this.page.set(0);
+  }
+  private columnOptions(column: TableColumn): FilterOption[] {
+    return [...new Set(this.availableRows().map(row => this.columnValue(column, row)))]
+      .map(value => ({ value, label: column === "category" ? this.label(this.dimension(), value) : value }))
+      .sort((a, b) => a.label.localeCompare(b.label, "es-MX", { numeric: true }));
+  }
+  private columnValue(column: TableColumn, row: MetricRow): string {
+    switch (column) {
+      case "category": return row.key;
+      case "operations": return this.count(row.operations);
+      case "billed": return this.money(row.billing?.billed ?? 0);
+      case "invoices": return this.count(row.billing?.invoices ?? 0);
+      case "pending": return this.money(this.pending(row));
+      case "share": {
+        const mode = this.canReadBilling() ? "billing" : "operations";
+        return this.percentage(this.share(this.metric(row, mode), this.metric(this.data()?.summary, mode)));
+      }
+    }
   }
   selectTrend(mode: "billing" | "operations") {
     this.view.set(mode);
@@ -255,8 +324,7 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
 
   drill(dimension: Breakdown, value: string) {
     if (dimension !== "business_unit" && dimension !== "operation") return;
-    this.filters.patchValue(dimension === "business_unit" ? {business_unit: value} : {operation_code: value});
-    void this.load();
+    this.applyMasterFilter(dimension === "business_unit" ? "business_unit" : "operation_code", [value]);
     document.getElementById("analytics-filters")?.scrollIntoView({block: "nearest"});
   }
   filterMonth(month: string) {
@@ -266,7 +334,7 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   openInvoices(row?: MetricRow, dimension = this.dimension(), returnTo?: InvoiceSelection["returnTo"]) {
     if (!(row ?? this.data()?.summary)?.billing?.invoices) return;
     this.invoicesOpened.emit({
-      query: this.applied,
+      query: this.applied(),
       returnTo,
       ...(row ? {
         category: { dimension, key: row.key, label: `${dimensionTitles[dimension]} · ${this.label(dimension, row.key)}` },
