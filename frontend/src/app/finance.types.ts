@@ -152,6 +152,7 @@ export const EVENTS: Record<string, string> = {
   INVOICE_CANCELLED: "Canceló una factura",
 };
 export const FIELDS: Record<string, string> = {
+  cell_fills: "Color de relleno",
   amount_basis: "Base de conciliación",
   settlement_fx: "Tipo de cambio aplicado (MXN por USD)",
   provision_amount: "Descontado de la provisión",

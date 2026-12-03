@@ -20,7 +20,7 @@ import { MasterPracticeService } from "./master-practice.service";
 import { IconComponent } from "./icon.component";
 import { ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { ColumnResizeHandleComponent } from "./column-resize-handle.component";
-import { masterOptions, masterValue, shipmentValues } from "./master-layout";
+import { CELL_FILL_PREFIX, masterOptions, masterValue, shipmentValues } from "./master-layout";
 import { MasterField, MasterLayout } from "./types";
 import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
 
@@ -29,6 +29,13 @@ type Changes = Record<string, Record<string, string | null>>;
 interface Position {
   row: number;
   col: number;
+}
+
+interface CellChange {
+  id: string;
+  key: string;
+  original: string | null;
+  value: string | null;
 }
 
 interface RangeDrag {
@@ -122,6 +129,16 @@ export class MasterSheetComponent implements OnDestroy {
   private history: Changes[] = [];
   private forward: Changes[] = [];
   readonly toolsOpen = signal(false);
+  readonly colorPalette = [
+    { label: "Amarillo", color: "#fff2b3" },
+    { label: "Naranja", color: "#fbdab9" },
+    { label: "Rojo", color: "#ffd6d6" },
+    { label: "Rosa", color: "#f8d5e7" },
+    { label: "Verde", color: "#d3edc2" },
+    { label: "Turquesa", color: "#c8efe7" },
+    { label: "Azul", color: "#cce5fc" },
+    { label: "Morado", color: "#e3d8f7" },
+  ];
   readonly findOpen = signal(false);
   readonly findText = signal("");
   readonly foundIndex = linkedSignal<Shipment[], number>({ source: this.rows, computation: () => -1 });
@@ -307,7 +324,8 @@ export class MasterSheetComponent implements OnDestroy {
   dirtyCount = computed(() => Object.keys(this.drafts()).length);
   cellCount = computed(() =>
     Object.values(this.drafts()).reduce(
-      (sum, row) => sum + Object.keys(row).length,
+      (sum, row) => sum + new Set(Object.keys(row).map(key =>
+        key.startsWith(CELL_FILL_PREFIX) ? key.slice(CELL_FILL_PREFIX.length) : key)).size,
       0,
     ),
   );
@@ -316,6 +334,10 @@ export class MasterSheetComponent implements OnDestroy {
   activeValue = computed(() => {
     const row = this.rows()[this.active().row];
     return row ? this.display(row, this.activeColumn()) : "";
+  });
+  readonly activeFill = computed(() => {
+    const row = this.rows()[this.active().row];
+    return row ? this.cellFill(row, this.activeColumn()) : null;
   });
   get canRedo(): boolean { return this.forward.length > 0; }
   get canUndo(): boolean {
@@ -384,7 +406,13 @@ export class MasterSheetComponent implements OnDestroy {
     return this.editing()?.row === row && this.editing()?.col === col;
   }
   isDirty(row: Shipment, column: Column): boolean {
-    return column.key in (this.drafts()[row.id] ?? {});
+    const patch = this.drafts()[row.id] ?? {};
+    return column.key in patch || CELL_FILL_PREFIX + column.key in patch;
+  }
+  cellFill(row: Shipment, column: Column): string | null {
+    const patch = this.drafts()[row.id];
+    const key = CELL_FILL_PREFIX + column.key;
+    return patch && key in patch ? patch[key] : row.cell_fills?.[column.key] ?? null;
   }
   editable(row: number, col: number): boolean {
     return (
@@ -649,36 +677,21 @@ export class MasterSheetComponent implements OnDestroy {
     try {
       // Validate the complete paste before staging any cell, so invalid ranges never apply partially.
       const prepared = cells.filter(cell => this.columns()[cell.col]?.kind !== "sequence").map((cell) => {
-        if (!this.rows()[cell.row] || !this.columns()[cell.col])
+        const row = this.rows()[cell.row], column = this.columns()[cell.col];
+        if (!row || !column)
           throw new Error(
             "El pegado excede las filas o columnas de esta hoja.",
           );
         if (!this.editable(cell.row, cell.col))
           throw new Error(
-            `${this.columns()[cell.col].label}: celda de solo lectura.`,
+            `${column.label}: celda de solo lectura.`,
           );
         return {
-          ...cell,
-          value: this.normalize(cell.value, this.columns()[cell.col]),
+          id: row.id, key: column.key, original: this.storedValue(row, column) || null,
+          value: this.normalize(cell.value, column),
         };
       });
-      const next: Changes = structuredClone(this.drafts());
-      for (const cell of prepared) {
-        const row = this.rows()[cell.row],
-          key = this.columns()[cell.col].key;
-        next[row.id] ??= {};
-        if ((this.storedValue(row, this.columns()[cell.col]) || null) === cell.value) delete next[row.id][key];
-        else next[row.id][key] = cell.value;
-        if (!Object.keys(next[row.id]).length) delete next[row.id];
-      }
-      if (JSON.stringify(next) !== JSON.stringify(this.drafts())) {
-        this.history.push(structuredClone(this.drafts()));
-        this.forward = [];
-        if (this.history.length > 100) this.history.shift();
-        this.drafts.set(next);
-      }
-      this.error.set("");
-      this.notice.set("");
+      this.stageChanges(prepared);
       return true;
     } catch (error) {
       this.error.set(
@@ -688,6 +701,38 @@ export class MasterSheetComponent implements OnDestroy {
       );
       return false;
     }
+  }
+  private stageChanges(cells: CellChange[]) {
+    const current = this.drafts();
+    const next: Changes = structuredClone(current);
+    for (const { id, key, original, value } of cells) {
+      next[id] ??= {};
+      if (original === value) delete next[id][key];
+      else next[id][key] = value;
+      if (!Object.keys(next[id]).length) delete next[id];
+    }
+    if (JSON.stringify(next) !== JSON.stringify(current)) {
+      this.history.push(current);
+      this.forward = [];
+      if (this.history.length > 100) this.history.shift();
+      this.drafts.set(next);
+    }
+    this.error.set("");
+    this.notice.set("");
+  }
+  paintCells(color: string | null, palette: HTMLElement): void {
+    if (this.readOnly() || this.saving() || !this.rows().length || !this.commit()) return;
+    palette.hidePopover();
+    const rows = this.rows(), columns = this.columns(), cells = this.range();
+    if (cells.some(({ row }) => this.blocked.has(rows[row].id))) {
+      this.error.set("Recarga las filas con errores antes de cambiar su color.");
+      return;
+    }
+    this.stageChanges(cells.map(({ row, col }) => ({
+      id: rows[row].id, key: CELL_FILL_PREFIX + columns[col].key,
+      original: rows[row].cell_fills?.[columns[col].key] ?? null, value: color,
+    })));
+    this.focus();
   }
   commit(): boolean {
     const cell = this.editing();

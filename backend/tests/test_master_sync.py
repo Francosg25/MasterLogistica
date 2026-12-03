@@ -160,6 +160,9 @@ def test_associated_workbook_reuses_review_and_confirm(local_financial_environme
     )
     confirm(env, preview(env, {2: row(121, G="Inicial")}, filename=filename))
     initial = get(env, SHIPMENTS)["items"][0]
+    fills = {"reference_raw": "#fff2b3", "master.part_number": "#cce5fc"}
+    painted = patch(env, initial, cell_fills=fills)
+    assert painted["cell_fills"] == fills
     body = {"owner_id": str(env["users"]["one"]["id"])}
 
     def connected(*, role="one", status=200, **options):
@@ -189,7 +192,11 @@ def test_associated_workbook_reuses_review_and_confirm(local_financial_environme
     assert get(env, SHIPMENTS)["total"] == 1
     result = confirm(env, review)
     assert (result["imported"], result["updated"], result["skipped"]) == (1, 1, 1)
-    assert get(env, f"{SHIPMENTS}/{initial['id']}")["master_data"]["part_number"] == "Actualizado"
+    updated = get(env, f"{SHIPMENTS}/{initial['id']}")
+    assert updated["master_data"]["part_number"] == "Actualizado"
+    assert updated["cell_fills"] == fills
+    cleared = patch(env, updated, cell_fills={"reference_raw": None})
+    assert cleared["cell_fills"] == {"master.part_number": "#cce5fc"}
     assert get(env, SHIPMENTS)["total"] == 2
     assert source.read_bytes() == contents
     repeated = connected()

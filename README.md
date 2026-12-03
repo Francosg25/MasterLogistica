@@ -375,6 +375,7 @@ El esquema local 6 y `0010_automatic_sec` completan SEC vacíos en registros ant
 - Haz clic en el número de fila o en la letra de columna para seleccionar toda esa fila o columna. Desde una celda, **Mayús+Espacio** selecciona su fila, **Ctrl+Espacio** su columna y **Ctrl+A** toda la hoja.
 - **Ctrl+D** rellena con la primera fila del rango; **Ctrl+R**, con su primera columna. El relleno valida el bloque completo y omite Referencia y SEC; **Ctrl+Z** deshace y **Ctrl+Y** (o Ctrl+Mayús+Z) rehace antes de guardar. **Herramientas** muestra las acciones y sus atajos.
 - Haz clic en el nombre de una columna para ordenar y vuelve a pulsarlo para invertir el orden. La letra sigue seleccionando la columna. También puedes ordenar desde **Herramientas** o elegir la dirección en **Más filtros → Ordenar por**. El orden se aplica a todos los resultados filtrados. SEC y fechas se ordenan por su valor y los campos de captura libre por su texto.
+- Selecciona una celda o un rango y elige **Color de relleno**. Para quitar el color, elige **Sin relleno**. Pulsa **Guardar cambios** para guardar el formato en el master.
 
 Los registros modificados permanecen visibles hasta actualizar o volver a aplicar los filtros.
 

@@ -137,6 +137,18 @@
   @if (readOnly()) {
     <span class="locked-label">Solo lectura</span>
   } @else {
+    <button class="button subtle sheet-color-trigger" type="button" popovertarget="sheet-color-palette"
+      [disabled]="saving() || !rows().length" aria-label="Color de relleno" title="Color de relleno"><app-icon name="paint" /></button>
+    <div #palette class="sheet-color-palette" id="sheet-color-palette" popover role="group" aria-label="Color de relleno">
+      <div class="sheet-color-swatches">
+        @for (entry of colorPalette; track entry.color) {
+          <button type="button" [style.background-color]="entry.color" [title]="entry.label"
+            [attr.aria-label]="entry.label" [attr.aria-pressed]="activeFill() === entry.color"
+            (click)="paintCells(entry.color, palette)"></button>
+        }
+      </div>
+      <button class="button subtle" type="button" (click)="paintCells(null, palette)">Sin relleno</button>
+    </div>
     <button
       class="button subtle"
       (click)="begin(active().row, active().col)"
@@ -223,6 +235,7 @@
             <button type="button" class="sheet-header-select" tabindex="-1" (click)="selectRow(r)" [attr.title]="'Seleccionar fila ' + (r + 1)">{{ r + 1 }}</button>
           </th>
           @for (column of columns(); track column.key; let c = $index) {
+            @let fill = cellFill(row, column);
             <td
               role="gridcell"
               [attr.data-row]="r"
@@ -236,6 +249,8 @@
               [class.selected-cell]="isSelected(r, c)"
               [class.active-cell]="isActive(r, c)"
               [class.dirty-cell]="isDirty(row, column)"
+              [class.filled-cell]="!!fill"
+              [style.background-color]="fill"
               [class.date-cell]="column.kind === 'date'"
               (pointerdown)="startRange($event, r, c)"
               (click)="clickCell($event, r, c)"

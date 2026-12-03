@@ -87,6 +87,20 @@ def merge_master_data(owner, current, changes):
     return result
 
 
+def merge_cell_fills(owner, current, changes):
+    layout = LAYOUTS.get(layout_code(owner), {})
+    fields = {field["key"] for field in layout.get("fields", [])}
+    if changes.keys() - fields:
+        raise ValueError("Selecciona columnas del master de este responsable.")
+    fills = dict(current)
+    for key, color in changes.items():
+        if color is None:
+            fills.pop(key, None)
+        else:
+            fills[key] = color.lower()
+    return fills
+
+
 def master_changes(before, after, code=None):
     """Expose the changed columns individually without rewriting stored audit evidence."""
     layouts = [LAYOUTS[code]] if code in LAYOUTS else LAYOUTS.values()

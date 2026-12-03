@@ -20,7 +20,7 @@ from app.auth import (
 )
 from app.catalogs import COMPANY_CODES
 from app.db import get_session
-from app.master_layouts import LAYOUTS, layout_code, merge_master_data
+from app.master_layouts import LAYOUTS, layout_code, merge_cell_fills, merge_master_data
 from app.models import (
     AccountingPeriod,
     Provision,
@@ -740,11 +740,22 @@ def patch_shipment(
     row = shipment_for(session, user, shipment_id)
     version_matches(row, data.expected_version)
     updates = data.model_dump(exclude_unset=True, exclude={"expected_version"})
-    if "master_data" in updates:
+    cell_fills = updates.pop("cell_fills", {})
+    if "master_data" in updates or cell_fills:
+        owner = session.get(User, row.owner_id)
         try:
-            updates["master_data"] = merge_master_data(
-                session.get(User, row.owner_id), row.master_data, updates["master_data"]
-            )
+            if "master_data" in updates:
+                updates["master_data"] = merge_master_data(
+                    owner, row.master_data, updates["master_data"]
+                )
+            if cell_fills:
+                metadata = dict(row.source_metadata or {})
+                colors = merge_cell_fills(owner, metadata.get("cell_fills", {}), cell_fills)
+                if colors:
+                    metadata["cell_fills"] = colors
+                else:
+                    metadata.pop("cell_fills", None)
+                updates["source_metadata"] = metadata
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
     if (

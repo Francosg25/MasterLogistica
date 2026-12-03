@@ -1624,6 +1624,7 @@ def history(
             dict(field=key, before=before.get(key), after=after.get(key))
             for key in sorted((before.keys() | after.keys()) - ignored - {"master_data"})
             if before.get(key) != after.get(key)
+            and (key != "cell_fills" or before.get(key) or after.get(key))
         ]
         changes.extend(
             master_changes(before.get("master_data"), after.get("master_data"), layout_code(owner))

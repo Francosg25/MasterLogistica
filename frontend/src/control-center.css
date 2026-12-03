@@ -219,6 +219,26 @@
 .workspace.master-workspace .sheet-actions .button { border-radius: 7px; }
 .workspace.master-workspace .masters-panel { border-radius: 10px; }
 .workspace.master-workspace .sheet-actions { background: #f5f8fc; }
+.workspace.master-workspace .formula-bar .sheet-color-trigger {
+  flex: 0 0 32px; padding-inline: 0; justify-content: center;
+}
+.sheet-color-palette {
+  padding: 8px; border: 1px solid var(--border-strong); border-radius: 8px;
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-panel);
+}
+@supports (position-area: bottom span-right) {
+  .sheet-color-palette {
+    inset: auto; margin: 4px 0; position-area: bottom span-right; align-self: start; justify-self: start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+.sheet-color-swatches { display: grid; grid-template-columns: repeat(4, 30px); gap: 5px; margin-bottom: 5px; }
+.sheet-color-swatches button { width: 30px; height: 30px; border: 1px solid #7a94aa; border-radius: 4px; cursor: pointer; }
+.sheet-color-swatches button:is(:hover, :focus-visible, [aria-pressed="true"]) { outline: 2px solid #285388; outline-offset: 1px; }
+.sheet-color-palette > .button { width: 100%; }
+.workspace.master-workspace .spreadsheet td.filled-cell.selected-cell {
+  background-image: linear-gradient(#245b931a, #245b931a);
+}
 .workspace.master-workspace .formula-bar { background: #eaf0f7; }
 .workspace.master-workspace .spreadsheet thead th { color: #213b54; background: #e6eef8; font-weight: 650; }
 .workspace.master-workspace .spreadsheet thead th.filterable-sheet-column { padding: 3px 9px 3px 6px; }

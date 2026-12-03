@@ -14,6 +14,7 @@ export class MasterPracticeService {
   private seed: Shipment[] = [];
   private saved: PracticeStore = { version: 1, rows: {} };
   private extraFields = new Map<string, { max?: number; kind: string }>();
+  private fillFields = new Set<string>();
   private readonly limits: Record<string, number> = {
     reference_raw: 160, company_code: 32, business_unit: 3, operation_code: 100,
     status: 100, ship_date: 10, eta: 10, delivery_date: 10,
@@ -22,6 +23,7 @@ export class MasterPracticeService {
   };
 
   configure(layouts: Record<string, MasterLayout>): void {
+    this.fillFields = new Set(Object.values(layouts).flatMap(layout => layout.fields.map(field => field.key)));
     this.extraFields = new Map(Object.values(layouts).flatMap(layout => layout.fields
       .filter(field => field.key.startsWith("master."))
       .map(field => [field.key.slice(7), field] as const)));
@@ -59,6 +61,14 @@ export class MasterPracticeService {
           if (!field || (text !== null && (typeof text !== "string" || text.length > (field.max ?? 10000)))) throw new Error("La práctica contiene un campo o valor no válido.");
           if (field.kind === "date") this.validateDate(text);
         }
+        continue;
+      }
+      if (key === "cell_fills") {
+        if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length > 80 ||
+            Object.entries(value).some(([name, color]) => (
+              (!this.fillFields.has(name) && !Object.hasOwn(this.limits, name)) ||
+              (color !== null && (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)))
+            ))) throw new Error("El color de relleno de la práctica no es válido.");
         continue;
       }
       if (!Object.hasOwn(this.limits, key) ||
@@ -109,6 +119,14 @@ export class MasterPracticeService {
     if (patch["master_data"]) merged["master_data"] = {
       ...latest.rows[base.id]?.patch["master_data"] as MasterData | undefined, ...patch["master_data"] as MasterData,
     };
+    if (patch["cell_fills"]) {
+      const fills = { ...latest.rows[base.id]?.patch["cell_fills"] as MasterData | undefined };
+      for (const [key, color] of Object.entries(patch["cell_fills"] as MasterData)) {
+        if (color === null) delete fills[key];
+        else fills[key] = color;
+      }
+      merged["cell_fills"] = fills;
+    }
     latest.rows[base.id] = { version: version + 1, patch: merged };
     const content = JSON.stringify(latest);
     if (content.length > 3000000)

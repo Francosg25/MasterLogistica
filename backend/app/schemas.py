@@ -153,6 +153,10 @@ class ShipmentPatch(Schema):
         Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,47}$")],
         Annotated[str, Field(max_length=10000)] | None,
     ] = Field(default_factory=dict, max_length=80)
+    cell_fills: dict[
+        Annotated[str, Field(pattern=r"^(?:master\.)?[a-z][a-z0-9_]{0,47}$")],
+        Annotated[str, Field(pattern=r"^#[a-fA-F0-9]{6}$")] | None,
+    ] = Field(default_factory=dict, max_length=80)
     reference_raw: Annotated[str, Field(min_length=1, max_length=160)] | None = None
     company_code: Annotated[str, Field(min_length=1, max_length=32)] | None = None
     process_code: Process | None = None
@@ -198,12 +202,13 @@ class ShipmentRead(VersionedRead):
             fields = {
                 name: getattr(value, name)
                 for name in cls.model_fields
-                if name != "has_excel_source"
+                if name not in {"has_excel_source", "cell_fills"}
             }
             fields["master_data"] = stored_master_data(value)
             fields["operation_code"] = canonical_operation(fields["operation_code"])
-            source = (value.source_metadata or {}).get("master_import", {})
-            fields["has_excel_source"] = "original_cells" in source
+            metadata = value.source_metadata or {}
+            fields["has_excel_source"] = "original_cells" in metadata.get("master_import", {})
+            fields["cell_fills"] = metadata.get("cell_fills", {})
             return fields
         return value
 
@@ -211,6 +216,7 @@ class ShipmentRead(VersionedRead):
     parent_shipment_id: UUID | None = None
     movement_number: int | None = None
     master_data: dict[str, str | None] = Field(default_factory=dict)
+    cell_fills: dict[str, str] = Field(default_factory=dict)
     has_excel_source: bool = False
     company_code: str
     reference_raw: str | None

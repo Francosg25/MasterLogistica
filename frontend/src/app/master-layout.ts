@@ -1,5 +1,7 @@
 import { Catalogs, MasterData, MasterField, MasterLayout, OPERATIONS, Owner, Shipment, ShipmentValues } from "./types";
 
+export const CELL_FILL_PREFIX = "cell_fills.";
+
 export function masterOptions(field: MasterField, businessUnits: string[] = []): { value: string; label: string }[] {
   if (field.kind === "unit") return businessUnits.map(value => ({ value, label: value }));
   if (field.kind === "operation") return Object.entries(OPERATIONS).map(([value, label]) => ({ value, label: `${value} · ${label}` }));
@@ -35,11 +37,13 @@ export function masterValue(row: Shipment, key: string, owner = ""): string {
 }
 
 export function shipmentValues(draft: Record<string, string | null>): ShipmentValues {
-  const values: ShipmentValues = {}, master: MasterData = {};
+  const values: ShipmentValues = {}, master: MasterData = {}, fills: MasterData = {};
   for (const [key, value] of Object.entries(draft)) {
     if (key.startsWith("master.")) master[key.slice(7)] = value;
+    else if (key.startsWith(CELL_FILL_PREFIX)) fills[key.slice(CELL_FILL_PREFIX.length)] = value;
     else values[key] = value;
   }
   if (Object.keys(master).length) values["master_data"] = master;
+  if (Object.keys(fills).length) values["cell_fills"] = fills;
   return values;
 }

@@ -1,6 +1,6 @@
 import { Component, input } from "@angular/core";
 
-export type IconName = "home" | "grid" | "wallet" | "document" | "history" | "arrow" | "plus" | "filter" | "expand" | "save" | "undo" | "download" | "upload" | "refresh" | "sign-out" | "keyboard" | "search" | "menu" | "analytics" | "check" | "target" | "calendar";
+export type IconName = "home" | "grid" | "wallet" | "document" | "history" | "arrow" | "plus" | "filter" | "expand" | "save" | "undo" | "download" | "upload" | "refresh" | "paint" | "sign-out" | "keyboard" | "search" | "menu" | "analytics" | "check" | "target" | "calendar";
 
 // Small, local SVGs keep controls sharp at every scale without loading a font.
 @Component({
@@ -26,6 +26,7 @@ export class IconComponent {
     download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
     upload: "M12 16V4m-5 5 5-5 5 5M4 16v5h16v-5",
     refresh: "M20 4v5h-5m4.8 0A8 8 0 1 0 20 15",
+    paint: "m9 3 10 10-6 6a2 2 0 0 1-2.8 0L4 12.8a2 2 0 0 1 0-2.8l6-6m-5 9h14m1 2s-2 2.4-2 4a2 2 0 0 0 4 0c0-1.6-2-4-2-4Z",
     "sign-out": "M10 4H4v16h6M10 12h11m-5-5 5 5-5 5",
     keyboard: "M3 6h18v13H3zM7 10h.01M11 10h.01M15 10h.01M18 10h.01M7 14h.01M10 15h7",
     search: "M10.5 3a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15m5.5 13 5 5",

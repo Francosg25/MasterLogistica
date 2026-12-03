@@ -1309,6 +1309,43 @@ test("the master selector refreshes its associated Excel and shows rows that nee
   await expect(cell(page, 1, "destination")).toHaveText("Manzanillo, Colima");
 });
 
+test("cell fill is saved for a selected range and follows undo and redo", async ({ page }) => {
+  const requests = await mock(page, { profiles: true, count: 2 });
+  const first = cell(page, 0, "reference_raw");
+  const second = cell(page, 1, "reference_raw");
+  const yellow = "rgb(255, 242, 179)";
+  const paint = page.getByRole("button", { name: "Color de relleno", exact: true });
+  const palette = page.getByRole("group", { name: "Color de relleno" });
+  await first.click();
+  await page.keyboard.press("Shift+ArrowDown");
+  await paint.click();
+  await palette.getByRole("button", { name: "Amarillo" }).click();
+  await expect(first).toHaveCSS("background-color", yellow);
+  await expect(second).toHaveCSS("background-color", yellow);
+  await expect(page.locator(".save-state")).toHaveText("2 celdas sin guardar");
+  await page.getByRole("button", { name: "Deshacer", exact: true }).click();
+  await expect(first).not.toHaveCSS("background-color", yellow);
+  await expect(second).not.toHaveCSS("background-color", yellow);
+  await page.getByRole("button", { name: "Rehacer", exact: true }).click();
+  await expect(first).toHaveCSS("background-color", yellow);
+  await page.getByRole("button", { name: /Guardar cambios/ }).click();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  expect(requests.filter(req => req.method === "PATCH").map(req => req.body)).toEqual([
+    { expected_version: 1, cell_fills: { reference_raw: "#fff2b3" } },
+    { expected_version: 1, cell_fills: { reference_raw: "#fff2b3" } },
+  ]);
+  await first.click();
+  await paint.click();
+  await palette.getByRole("button", { name: "Sin relleno" }).click();
+  await expect(first).not.toHaveCSS("background-color", yellow);
+  await expect(second).toHaveCSS("background-color", yellow);
+  await page.getByRole("button", { name: /Guardar cambios/ }).click();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  expect(requests.filter(req => req.method === "PATCH").at(-1)?.body).toEqual({
+    expected_version: 2, cell_fills: { reference_raw: null },
+  });
+});
+
 test("a master can append reviewed Excel rows from an empty sheet", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   const requests = await mock(page, { profiles: true, empty: true, masterImport: true, collapsed: true });
