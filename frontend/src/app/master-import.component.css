@@ -28,6 +28,8 @@
 .excel-review-tabs { display: inline-flex; flex-wrap: wrap; gap: 3px; background: #eaf1f8; border-radius: 8px; padding: 3px; }
 .excel-review-tabs button { color: #304d65; background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 4px 8px; cursor: pointer; font: inherit; font-size: 12px; }
 .excel-review-tabs button[aria-pressed=true] { color: #134899; background: white; border-color: var(--border-strong); }
+.excel-review-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.excel-review-tools input { width: min(100%, 300px); min-height: 36px; padding: 5px 9px; }
 .excel-inspection { display: flex; align-items: start; justify-content: space-between; gap: 12px; margin: 6px 0 9px; }
 .excel-mapping { font-size: 12px; color: var(--muted); margin: 3px 0; }
 .excel-mapping summary { color: var(--accent); cursor: pointer; width: fit-content; }

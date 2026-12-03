@@ -4,6 +4,7 @@ import {
 } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { ApiError, ApiService } from "./api.service";
+import { downloadReviewCsv, importSearchKey } from "./excel-import-review";
 import { IconComponent } from "./icon.component";
 type RowStatus = "NEW" | "UPDATE" | "UNCHANGED" | "REVIEW";
 interface ReviewRow {
@@ -61,15 +62,23 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
   readonly posting = signal(false);
   readonly error = signal("");
   readonly status = signal<RowStatus | "ALL">("ALL");
+  readonly search = signal("");
   readonly page = signal(0);
   readonly pageSize = 20;
   readonly labels = { NEW: "Nuevas", UPDATE: "Modificadas", UNCHANGED: "Sin cambios", REVIEW: "Por revisar" };
   readonly states = { NEW: "Nueva", UPDATE: "Modificada", UNCHANGED: "Sin cambios", REVIEW: "Por revisar" };
   readonly groups: RowStatus[] = ["UPDATE", "NEW", "UNCHANGED", "REVIEW"];
   readonly pending = computed(() => (this.review()?.counts?.NEW ?? 0) + (this.review()?.counts?.UPDATE ?? 0));
-  readonly filtered = computed(() => (this.review()?.rows ?? []).filter(row =>
-    this.status() === "ALL" || row.status === this.status(),
-  ));
+  readonly rowsToReview = computed(() => this.review()?.rows.filter(row => row.status === "REVIEW") ?? []);
+  readonly filtered = computed(() => {
+    const status = this.status();
+    const query = importSearchKey(this.search());
+    return (this.review()?.rows ?? []).filter(row => {
+      if (status !== "ALL" && row.status !== status) return false;
+      return !query || String(row.row) === query || String(row.sec ?? "") === query ||
+        importSearchKey(row.reference).includes(query);
+    });
+  });
   readonly visible = computed(() => this.filtered().slice(this.page() * this.pageSize, (this.page() + 1) * this.pageSize));
 
   ngAfterViewInit() { this.dialog.nativeElement.showModal(); }
@@ -95,6 +104,7 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
     if (!file) return;
     this.error.set("");
     this.review.set(null);
+    this.setSearch("");
     this.sheet.set("");
     this.sheets.set([]);
     this.workbook = undefined;
@@ -113,7 +123,18 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
     this.error.set("");
   }
   selectStatus(value: RowStatus | "ALL") { this.status.set(value); this.page.set(0); }
+  setSearch(value: string) { this.search.set(value); this.page.set(0); }
   step(direction: number) { this.page.update(value => value + direction); }
+  downloadPending(): void {
+    const sheet = this.review()?.sheet;
+    const rows = this.rowsToReview();
+    if (!sheet || !rows.length || this.busy() || this.posting()) return;
+
+    downloadReviewCsv("pendientes-master.csv", [
+      ["Archivo", "Hoja", "Fila en Excel", "SEC en Excel", "Referencia", "Motivo"],
+      ...rows.map(row => [this.file(), sheet, row.row, row.sec, row.reference, row.issues.join(" | ")]),
+    ]);
+  }
   async analyze() {
     const workbook = this.workbook;
     if (!workbook) return;
@@ -137,7 +158,8 @@ export class MasterImportComponent implements AfterViewInit, OnDestroy {
       this.sheets.set(response.sheets);
       this.sheet.set(response.sheet ?? "");
       this.review.set(response);
-      this.selectStatus(response.counts?.UPDATE ? "UPDATE" : response.counts?.NEW ? "NEW" : "ALL");
+      const counts = response.counts;
+      this.selectStatus(counts?.UPDATE ? "UPDATE" : counts?.NEW ? "NEW" : counts?.REVIEW ? "REVIEW" : "ALL");
     } catch (error) {
       if (controller.signal.aborted) return;
       const detail = error instanceof ApiError && error.status === 0

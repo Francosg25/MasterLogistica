@@ -2,6 +2,8 @@ import { conceptLabel } from "./finance.types";
 import { Component, Input, Output, EventEmitter, inject, signal, computed } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { ApiService } from "./api.service";
+import { downloadReviewCsv, importSearchKey } from "./excel-import-review";
+import { IconComponent } from "./icon.component";
 import { Supplier } from "./types";
 
 interface ReferenceMatch { status: string; shipment_id?: string; reference?: string; company?: string; owner_name?: string; }
@@ -18,8 +20,27 @@ interface Preview {
   reference_counts?: Record<string, number>;
   available_periods?: { period_month: string; row_count: number; invoice_count: number }[];
 }
+
+function invoiceReviewLines(group: ImportGroup): { row: ImportRow; reason: string }[] {
+  const invoiceIssues: string[] = [];
+  const rowIssues = new Map(group.rows.map(row => [row.row, [] as string[]]));
+  // The preview prefixes line-specific issues with the source row number.
+  for (const issue of group.issues) {
+    const prefix = /^Fila (\d+):\s*/.exec(issue);
+    const issues = prefix && rowIssues.get(Number(prefix[1]));
+    if (prefix && issues) issues.push(issue.slice(prefix[0].length));
+    else invoiceIssues.push(issue);
+  }
+  if (!group.issues.length) invoiceIssues.push("Revisa los datos de esta factura.");
+
+  return group.rows.flatMap(row => {
+    const reasons = [...(rowIssues.get(row.row) ?? []), ...invoiceIssues];
+    return reasons.length ? [{ row, reason: reasons.join(" | ") }] : [];
+  });
+}
+
 @Component({
-  selector: "invoice-import", standalone: true, imports: [FormsModule],
+  selector: "invoice-import", standalone: true, imports: [FormsModule, IconComponent],
   templateUrl: "./invoice-import.component.html",
 })
 export class InvoiceImportComponent {
@@ -49,27 +70,62 @@ export class InvoiceImportComponent {
   groupFound(group: ImportGroup): boolean { return group.status === "READY" || group.rows.some(row => this.referenceFound(row)); }
   found = computed(() => this.preview()?.groups.filter(group => this.groupFound(group)) ?? []);
   ready = computed(() => this.preview()?.groups.filter(group => group.status === "READY").sort((a, b) => (a.source_periods?.[0] ?? "").localeCompare(b.source_periods?.[0] ?? "") || a.key.localeCompare(b.key)) ?? []);
+  pendingInvoices = computed(() => this.preview()?.groups.filter(group => group.status === "REVIEW") ?? []);
   matchesFilter(group: ImportGroup, filter: string): boolean {
     if (filter === "FOUND") return this.groupFound(group) && group.status !== "DUPLICATE";
     if (filter === "UNMATCHED") return !this.groupFound(group) && group.status !== "DUPLICATE";
     return group.status === filter && (filter !== "REVIEW" || this.groupFound(group));
   }
   filtered = computed(() => {
-    const query = this.searchKey(this.search());
-    return this.preview()?.groups.filter(group => this.matchesFilter(group, this.filter()) &&
-      (!query || [group.invoice_number, ...group.rows.flatMap(row => [row.reference, row.reference_match?.reference ?? ""])].some(value => this.searchKey(value).includes(query)))
-    ) ?? [];
+    const query = importSearchKey(this.search());
+    const filter = this.filter();
+    return this.preview()?.groups.filter(group => {
+      if (!this.matchesFilter(group, filter)) return false;
+      return !query || importSearchKey(group.invoice_number).includes(query) || group.rows.some(row =>
+        String(row.row) === query || importSearchKey(row.reference).includes(query) ||
+        importSearchKey(row.reference_match?.reference ?? "").includes(query),
+      );
+    }) ?? [];
   });
   visible = computed(() => this.filtered().slice(this.offset(), this.offset() + 20));
   statuses = ["FOUND", "REVIEW", "DUPLICATE", "UNMATCHED"];
   referenceFound(row: ImportRow): boolean { return ["MATCHED", "OTHER_COMPANY"].includes(row.reference_match?.status ?? ""); }
-  private searchKey(value: string): string { return value.normalize("NFKC").replace(/\s/g, "").toUpperCase(); }
   count(status: string): number { return this.preview()?.groups.filter(group => this.matchesFilter(group, status)).length ?? 0; }
   async mapSupplier(group: ImportGroup, value: string) { this.supplierMap[group.source_supplier] = value; this.invalidate(); await this.analyze(); }
   async mapCompany(group: ImportGroup, value: string) { this.companyMap[group.source_company] = value; this.invalidate(); await this.analyze(); }
+  showMappings(group: ImportGroup): boolean {
+    if (group.status === "DUPLICATE" || !this.groupFound(group)) return false;
+    if (this.showAdjustments()) return true;
+    return group.status === "REVIEW" && (
+      group.supplier_action === "REVIEW" || !this.companies.includes(group.company) ||
+      group.rows.some(row => row.reference_match?.status === "OTHER_COMPANY")
+    );
+  }
   matchLabel(row: ImportRow): string {
     const match = row.reference_match;
-    return match?.status === "MATCHED" ? `Encontrada · Master de ${match.owner_name || "responsable"} · ${match.company}` : match?.status === "OTHER_COMPANY" ? `Encontrada en otra empresa: ${match.company}` : match?.status === "AMBIGUOUS" ? "Varias coincidencias · Requiere revisión" : "Sin coincidencia en los masters";
+    if (match?.status === "MATCHED") {
+      const master = match.owner_name ? `Master de ${match.owner_name}` : "Encontrada en los masters";
+      return match.company ? `${master} · ${match.company}` : master;
+    }
+    if (match?.status === "OTHER_COMPANY") {
+      return match.company ? `Registrada en otra empresa (${match.company})` : "Registrada en otra empresa";
+    }
+    if (match?.status === "AMBIGUOUS") return "Varias coincidencias";
+    return "Sin coincidencia en los masters";
+  }
+  downloadPending(): void {
+    const sheet = this.preview()?.sheet;
+    const pending = this.pendingInvoices();
+    if (!sheet || !pending.length || this.stale() || this.busy()) return;
+
+    const lines = pending.flatMap(group => invoiceReviewLines(group).map(line => ({ ...line, group })));
+    lines.sort((a, b) => a.row.row - b.row.row);
+    downloadReviewCsv("pendientes-facturas.csv", [
+      ["Archivo", "Hoja", "Fila en Excel", "Referencia", "Folio", "Proveedor", "Motivo"],
+      ...lines.map(({ row, reason, group }) => [
+        this.filename, sheet, row.row, row.reference, group.invoice_number, group.supplier_name, reason,
+      ]),
+    ]);
   }
   monthLabel(value: string): string {
     return new Intl.DateTimeFormat("es-MX", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(value.slice(0, 7) + "-01T00:00:00Z"));

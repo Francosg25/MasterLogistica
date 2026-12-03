@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect, Page } from "@playwright/test";
 import { demoCatalogs } from "../src/app/demo";
 import { demoReport, demoInvoices, demoHistory } from "../src/app/finance-demo";
@@ -18,8 +19,8 @@ test("simple consolidation uses source months and keeps failed or changed previe
       counts: { READY: confirmed ? 0 : 1, REVIEW: 1, DUPLICATE: confirmed ? 1 : 0, OUTSIDE: 0 },
       companies: ["DEMO"], suppliers: ["TRANSPORTES DEMO"],
       groups: [
-        { key: "ready", invoice_number: "EXCEL-001", company: "DEMO", supplier_name: "Transportes Demo", source_supplier: "TRANSPORTES DEMO", source_company: "DEMO", status: confirmed ? "DUPLICATE" : "READY", usd_amount: "500", issues: [], source_periods: ["2026-09-01"], rows: [{ row: 2, reference: "RM1-0001LI26-M01-MAT", charge_code: "FREIGHT", usd_amount: "500", reference_match: { status: "MATCHED" } }] },
-        { key: "review", invoice_number: "EXCEL-002", company: "DEMO", supplier_name: "Transportes Demo", source_supplier: "TRANSPORTES DEMO", source_company: "DEMO", status: "REVIEW", usd_amount: "0", issues: ["Importe cero: revisar reparto"], rows: [{ row: 3, reference: "RM1-0002LI26-M01-MAT", charge_code: "FREIGHT", usd_amount: "0", reference_match: { status: "MATCHED" } }] },
+        { key: "ready", invoice_number: "EXCEL-001", company: "MXG", supplier_name: "Transportes Demo", source_supplier: "TRANSPORTES DEMO", source_company: "DEMO", status: confirmed ? "DUPLICATE" : "READY", usd_amount: "500", issues: [], source_periods: ["2026-09-01"], rows: [{ row: 2, reference: "RM1-0001LI26-M01-MAT", charge_code: "FREIGHT", usd_amount: "500", reference_match: { status: "MATCHED" } }] },
+        { key: "review", invoice_number: "EXCEL-002", company: "MXG", supplier_name: "Transportes Demo", source_supplier: "TRANSPORTES DEMO", source_company: "DEMO", status: "REVIEW", usd_amount: "0", issues: ["Importe cero: revisar reparto"], rows: [{ row: 3, reference: "RM1-0002LI26-M01-MAT", charge_code: "FREIGHT", usd_amount: "0", reference_match: { status: "MATCHED" } }] },
       ],
     } });
   });
@@ -46,8 +47,9 @@ test("simple consolidation uses source months and keeps failed or changed previe
   await expect(save).toBeEnabled();
   await page.getByText("Ajustes de importación", { exact: true }).click();
   await page.getByLabel("Mostrar ajustes de proveedor y empresa", { exact: true }).check();
-  await page.getByText("Ajustar proveedor o empresa", { exact: true }).click();
-  await page.getByLabel("Empresa para DEMO", { exact: true }).first().selectOption("MXG");
+  const readyRow = page.getByRole("row").filter({ hasText: "EXCEL-001" });
+  await readyRow.getByText("Ajustar proveedor o empresa", { exact: true }).click();
+  await readyRow.getByLabel("Empresa para DEMO", { exact: true }).selectOption("MXG");
   await expect(save).toBeEnabled();
   await page.getByRole("button", { name: "Por revisar 1", exact: true }).click();
   await expect(page.getByText("Importe cero: revisar reparto")).toBeVisible();
@@ -625,7 +627,7 @@ test("known Excel references are ready in their source month without a month sel
       companies: ["DEMO"], suppliers: ["TRANSPORTES DEMO"],
       groups: [
         { key: "found", invoice_number: "DETECTED-TEST", company: "DEMO", supplier_name: "Transportes Demo", source_supplier: "TRANSPORTES DEMO", source_company: "DEMO", status: outside ? "OUTSIDE" : "READY", usd_amount: "500", issues: [], source_periods: ["2026-09-01"], rows: [{ row: 2, reference: "SYNTHETIC-FOUND-REFERENCE", charge_code: "FREIGHT", usd_amount: "500", source_period: "2026-09-01", reference_match: { status: "MATCHED", shipment_id: "ship-1", reference: "SYNTHETIC-FOUND-REFERENCE", company: "DEMO", owner_name: "Analista de prueba" } }] },
-        { key: "missing", invoice_number: "MISSING-TEST", company: "DEMO", supplier_name: "Transportes Demo", source_supplier: "TRANSPORTES DEMO", source_company: "DEMO", status: outside ? "OUTSIDE" : "REVIEW", usd_amount: "100", issues: ["Referencia sin coincidencia"], source_periods: ["2026-09-01"], rows: [{ row: 3, reference: "SYNTHETIC-MISSING", charge_code: "BROKER", usd_amount: "100", source_period: "2026-09-01", reference_match: { status: "NOT_FOUND" } }] },
+        { key: "missing", invoice_number: "MISSING-TEST", company: "DEMO", supplier_name: "Transportes Demo", source_supplier: "TRANSPORTES DEMO", source_company: "DEMO", status: outside ? "OUTSIDE" : "REVIEW", usd_amount: "100", issues: ["Fila 3: Referencia sin coincidencia"], source_periods: ["2026-09-01"], rows: [{ row: 3, reference: "SYNTHETIC-MISSING", charge_code: "BROKER", usd_amount: "100", source_period: "2026-09-01", reference_match: { status: "NOT_FOUND" } }] },
       ],
     } });
   });
@@ -636,15 +638,25 @@ test("known Excel references are ready in their source month without a month sel
   await expect(page.locator(".import-review-bar")).toContainText("1 factura lista");
   await expect(page.locator(".import-table")).toContainText("septiembre de 2026");
   await expect(page.locator(".import-table tbody")).toContainText("SYNTHETIC-FOUND-REFERENCE");
-  await expect(page.locator(".import-match")).toHaveText("FREIGHT · Analista de prueba");
-  await expect(page.locator(".import-match")).toHaveAttribute("title", "Encontrada · Master de Analista de prueba · DEMO");
+  await expect(page.locator(".import-reference")).toContainText("Fila 2 · FREIGHT");
+  await expect(page.locator(".import-match")).toHaveText("Master de Analista de prueba · DEMO");
   await page.setViewportSize({ width: 1366, height: 768 });
   expect((await page.locator('.import-table tbody tr').first().boundingBox())!.y).toBeLessThan(400);
   await expect(page.getByRole("button", { name: "Consolidar 1 factura", exact: true })).toBeEnabled();
-  await page.getByLabel("Buscar referencia o factura en el Excel", { exact: true }).fill(" synthetic- found-reference ");
-  await expect(page.locator(".import-table tbody tr")).toHaveCount(1);
+  const search = page.getByLabel("Buscar referencia, factura o fila en el Excel", { exact: true });
+  await search.fill(" synthetic- found-reference ");
+  await expect(page.locator(".import-table tbody")).toContainText("SYNTHETIC-FOUND-REFERENCE");
+  await search.fill("2");
+  await expect(page.locator(".import-table tbody")).toContainText("SYNTHETIC-FOUND-REFERENCE");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"), page.getByRole("button", { name: "Descargar pendientes (CSV)" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("pendientes-facturas.csv");
+  const report = await readFile(await download.path(), "utf8");
+  expect(report).toContain('"synthetic.xlsx","CONSOLIDADO 2026","3","SYNTHETIC-MISSING","MISSING-TEST","Transportes Demo","Referencia sin coincidencia"');
+  expect(report).not.toContain("SYNTHETIC-FOUND-REFERENCE");
   await expect(page.getByLabel("Mes del consolidado")).toHaveCount(0);
-  await page.getByLabel("Buscar referencia o factura en el Excel", { exact: true }).fill("");
+  await search.fill("");
   await page.screenshot({ path: "test-results/simple-consolidation.png", fullPage: true });
   await page.getByRole("button", { name: "Sin referencia 1", exact: true }).click();
   await expect(page.locator(".import-table tbody")).toContainText("SYNTHETIC-MISSING");
