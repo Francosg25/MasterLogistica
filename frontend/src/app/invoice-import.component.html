@@ -34,7 +34,7 @@
 
     @if (stale() || error()) {<button class="button secondary import-refresh" (click)="analyze()" [disabled]="busy()">Actualizar revisión</button>}
     <div class="import-review-bar">
-      <div>
+      <div class="import-review-summary">
         <strong>{{ ready().length }} {{ ready().length === 1 ? 'factura lista' : 'facturas listas' }}</strong>
         @if (pendingInvoices().length; as pendingCount) {
           <small>{{ pendingCount }} {{ pendingCount === 1 ? 'factura requiere revisión' : 'facturas requieren revisión' }} · {{ p.sheet }}</small>

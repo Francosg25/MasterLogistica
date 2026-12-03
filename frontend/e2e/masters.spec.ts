@@ -1246,6 +1246,13 @@ test("a master can append reviewed Excel rows from an empty sheet", async ({ pag
   await expect(dialog).toContainText("Encabezados en la fila 4");
   await expect(dialog.getByRole("combobox", { name: "Hoja", exact: true })).toHaveValue("Master anual");
   await expect(dialog.getByRole("button", { name: "Nuevas 1" })).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"), dialog.getByRole("button", { name: "Descargar pendientes (CSV)" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("pendientes-master.csv");
+  const report = readFileSync(await download.path(), "utf8");
+  expect(report).toContain('"Master anual.xlsx","Master anual","7","103","SIN EMPRESA","Empresa: indica MXG o MXT"');
+  expect(report).not.toContain("RM3-0458");
   await dialog.getByRole("button", { name: "Por revisar 1" }).click();
   const table = dialog.getByRole("region", { name: "Vista previa de registros" });
   await expect(table).toContainText("Empresa: indica MXG o MXT");

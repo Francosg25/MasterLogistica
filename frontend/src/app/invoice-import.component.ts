@@ -95,9 +95,11 @@ export class InvoiceImportComponent {
   async mapCompany(group: ImportGroup, value: string) { this.companyMap[group.source_company] = value; this.invalidate(); await this.analyze(); }
   showMappings(group: ImportGroup): boolean {
     if (group.status === "DUPLICATE" || !this.groupFound(group)) return false;
-    return this.showAdjustments() || group.supplier_action === "REVIEW" ||
-      !this.companies.includes(group.company) ||
-      group.rows.some(row => row.reference_match?.status === "OTHER_COMPANY");
+    if (this.showAdjustments()) return true;
+    return group.status === "REVIEW" && (
+      group.supplier_action === "REVIEW" || !this.companies.includes(group.company) ||
+      group.rows.some(row => row.reference_match?.status === "OTHER_COMPANY")
+    );
   }
   matchLabel(row: ImportRow): string {
     const match = row.reference_match;
