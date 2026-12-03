@@ -113,6 +113,16 @@ class ReferenceCounter(Base):
     __table_args__ = (CheckConstraint("last_value >= 0", name="ck_reference_counter_positive"),)
 
 
+class MasterPendingWorkbook(VersionedMixin, Base):
+    __tablename__ = "master_pending_workbooks"
+    owner_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True
+    )
+    source_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    row_count: Mapped[int] = mapped_column(Integer)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
 class Supplier(IdentityMixin, VersionedMixin, Base):
     __tablename__ = "suppliers"
     code: Mapped[str] = mapped_column(String(40), unique=True)

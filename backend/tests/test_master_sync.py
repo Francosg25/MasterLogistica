@@ -19,6 +19,7 @@ HEADER = {
     "G": "NP",
     "H": "Observaciones",
     "J": "Dato extra",
+    "Z": "USD Standard Cost",
 }
 FILENAME = "Master anual.xlsx"
 
@@ -106,6 +107,7 @@ def test_reupload_updates_original_records_with_reordered_rows(local_financial_e
         "imported": 1,
         "updated": 2,
         "unchanged": 1,
+        "pending": 0,
         "skipped": 0,
         "sheet": "Master template",
     }
@@ -191,7 +193,15 @@ def test_associated_workbook_reuses_review_and_confirm(local_financial_environme
     assert review["counts"] == {"NEW": 1, "UPDATE": 1, "UNCHANGED": 0, "REVIEW": 1}
     assert get(env, SHIPMENTS)["total"] == 1
     result = confirm(env, review)
-    assert (result["imported"], result["updated"], result["skipped"]) == (1, 1, 1)
+    assert (result["imported"], result["updated"], result["pending"], result["skipped"]) == (
+        1,
+        1,
+        1,
+        0,
+    )
+    saved = get(env, f"{WORKBOOK}/pending", **body)
+    assert [(book["filename"], book["sheet"]) for book in saved] == [(filename, "Master template")]
+    assert saved[0]["rows"][0]["values"]["G"] == "Falta empresa"
     updated = get(env, f"{SHIPMENTS}/{initial['id']}")
     assert updated["master_data"]["part_number"] == "Actualizado"
     assert updated["cell_fills"] == fills
@@ -202,6 +212,52 @@ def test_associated_workbook_reuses_review_and_confirm(local_financial_environme
     repeated = connected()
     assert repeated["counts"] == {"NEW": 0, "UPDATE": 0, "UNCHANGED": 2, "REVIEW": 1}
     assert repeated["review_token"] is None
+
+
+def test_pending_cells_are_saved_and_valid_parts_are_integrated(local_financial_environment):
+    env = local_financial_environment
+    owner = {"owner_id": str(env["users"]["one"]["id"])}
+    confirm(env, preview(env, {2: row(101, G="Inicial", Z="100")}))
+    original = get(env, SHIPMENTS)["items"][0]
+    invalid = {
+        2: row(101, G="Actualizado", Z=("NA()", "#N/A")),
+        3: row(102, 43, G="Nuevo", Z="#VALUE!"),
+        4: {"B": "103", "F": "MXG", "G": "Sin referencia", "J": "Dato sin mapear"},
+        5: {"B": "104"},
+    }
+    review = preview(env, invalid)
+    assert review["counts"] == {"NEW": 0, "UPDATE": 0, "UNCHANGED": 0, "REVIEW": 3}
+    result = confirm(env, review)
+    assert (result["imported"], result["updated"], result["pending"]) == (1, 1, 3)
+    sheet = get(env, "/api/v1/masters/shipments", sheet="true", **owner)
+    assert (sheet["total"], sheet["pending_review"]) == (2, 3)
+    updated = get(env, f"{SHIPMENTS}/{original['id']}")
+    assert updated["master_data"]["part_number"] == "Actualizado"
+    assert updated["master_data"]["usd_standard_cost"] == "100"
+    added = next(shipment for shipment in sheet["items"] if shipment["id"] != original["id"])
+    assert added["reference_raw"] == invalid[3]["D"]
+    assert added["master_data"]["part_number"] == "Nuevo"
+    assert "usd_standard_cost" not in added["master_data"]
+
+    saved = get(env, f"{WORKBOOK}/pending", **owner)[0]
+    assert saved["headers"]["J"] == "Dato extra"
+    stale, fresh, missing = saved["rows"]
+    assert stale["values"]["Z"] == "#N/A" and stale["formula_columns"] == ["Z"]
+    assert fresh["values"]["Z"] == "#VALUE!"
+    assert missing["reference"] == "" and missing["values"]["J"] == "Dato sin mapear"
+    assert missing["issues"] == ["Falta la referencia."]
+    forbidden = env["client"].get(
+        f"{WORKBOOK}/pending", params=owner, headers=env["headers"]("two")
+    )
+    assert forbidden.status_code == 403
+    assert preview(env, invalid)["review_token"] is None
+
+    corrected = {2: {**invalid[2], "Z": "150"}, 3: {**invalid[3], "Z": "200"}, 4: row(103, 44)}
+    result = confirm(env, preview(env, corrected))
+    assert (result["imported"], result["updated"], result["pending"]) == (1, 2, 0)
+    assert get(env, f"{WORKBOOK}/pending", **owner) == []
+    for shipment, cost in [(original, "150"), (added, "200")]:
+        assert get(env, f"{SHIPMENTS}/{shipment['id']}")["master_data"]["usd_standard_cost"] == cost
 
 
 def test_upload_checks_access_and_rejects_concurrent_edits(local_financial_environment):
@@ -226,10 +282,15 @@ def test_reference_and_sec_disagreement_requires_review(local_financial_environm
     env = local_financial_environment
     confirm(env, preview(env, {2: row(211, G="Primera"), 3: row(212, 43, G="Segunda")}))
     previous = get(env, SHIPMENTS)
-    review = preview(env, {2: row(211, 43, G="Dato ambiguo")})
+    data = {2: row(211, 43, G="Dato ambiguo")}
+    review = preview(env, data)
     assert review["counts"] == {"NEW": 0, "UPDATE": 0, "UNCHANGED": 0, "REVIEW": 1}
-    assert review["review_token"] is None
     assert review["rows"][0]["issues"] == ["La referencia y el SEC identifican filas distintas."]
+    stale = preview(env, data, role="admin")
+    result = confirm(env, review)
+    assert (result["imported"], result["updated"], result["pending"]) == (0, 0, 1)
+    assert "desde la revisión" in confirm(env, stale, role="admin", status=409)["detail"]
+    assert preview(env, data)["review_token"] is None
     assert get(env, SHIPMENTS) == previous
 
 

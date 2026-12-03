@@ -33,7 +33,7 @@ type UploadStatus =
   | { state: "failed"; error: { status: number; detail: string } };
 const SINGLE_REQUEST_LIMIT = 512 * 1024;
 export interface MasterImportTarget { id: string; name: string; sourceWorkbook?: string }
-interface Result { imported: number; updated: number; skipped: number; unchanged: number; sheet: string }
+interface Result { imported: number; updated: number; pending: number; unchanged: number; sheet: string }
 
 @Component({
   selector: "master-import",
@@ -69,7 +69,11 @@ export class MasterImportComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly labels = { NEW: "Nuevas", UPDATE: "Modificadas", UNCHANGED: "Sin cambios", REVIEW: "Por revisar" };
   readonly states = { NEW: "Nueva", UPDATE: "Modificada", UNCHANGED: "Sin cambios", REVIEW: "Por revisar" };
   readonly groups: RowStatus[] = ["UPDATE", "NEW", "UNCHANGED", "REVIEW"];
-  readonly pending = computed(() => (this.review()?.counts?.NEW ?? 0) + (this.review()?.counts?.UPDATE ?? 0));
+  readonly affectedRows = computed(() => {
+    const preview = this.review();
+    const counts = preview?.counts;
+    return preview?.review_token && counts ? counts.NEW + counts.UPDATE + counts.REVIEW : 0;
+  });
   readonly rowsToReview = computed(() => this.review()?.rows.filter(row => row.status === "REVIEW") ?? []);
   readonly filtered = computed(() => {
     const status = this.status();
@@ -171,7 +175,7 @@ export class MasterImportComponent implements OnInit, AfterViewInit, OnDestroy {
       if (linked && response.sheet && counts) {
         this.busy.set(false);
         if (response.review_token) await this.confirm();
-        else this.finish({ imported: 0, updated: 0, skipped: counts.REVIEW, unchanged: counts.UNCHANGED, sheet: response.sheet });
+        else this.finish({ imported: 0, updated: 0, pending: counts.REVIEW, unchanged: counts.UNCHANGED, sheet: response.sheet });
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -275,7 +279,7 @@ export class MasterImportComponent implements OnInit, AfterViewInit, OnDestroy {
   }
   async confirm() {
     const preview = this.review();
-    if (!preview?.review_token || !this.pending() || this.busy() || this.posting()) return;
+    if (!preview?.review_token || this.busy() || this.posting()) return;
     this.posting.set(true);
     this.error.set("");
     try {
@@ -293,7 +297,7 @@ export class MasterImportComponent implements OnInit, AfterViewInit, OnDestroy {
   private finish(result: Result) {
     if (this.target().sourceWorkbook) {
       this.completed.set(result);
-      this.selectStatus(result.skipped ? "REVIEW" : result.updated ? "UPDATE" : result.imported ? "NEW" : "ALL");
+      this.selectStatus(result.pending ? "REVIEW" : result.updated ? "UPDATE" : result.imported ? "NEW" : "ALL");
     } else this.dialog.nativeElement.close();
     this.imported.emit(result);
   }

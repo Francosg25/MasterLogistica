@@ -34,7 +34,7 @@
       </button>
     </section>
     }
-    <p class="excel-source-caption">{{ file() || 'Formato .xlsx · Hasta 128 MB y 10,000 filas con referencia por hoja' }}</p>
+    <p class="excel-source-caption">{{ file() || 'Formato .xlsx · Hasta 128 MB y 10,000 filas con datos por hoja' }}</p>
     @if (busy() || (linked && posting())) {
       <p class="excel-feedback" role="status"><span class="spinner"></span>
         {{ posting() ? 'Guardando cambios…' : progress() === null ? 'Leyendo y comparando el Excel…' : 'Enviando Excel ' + progress() + '%' }}
@@ -44,7 +44,7 @@
     @if (completed(); as summary) {
       <p class="success" role="status">
         Agregadas <strong>{{ summary.imported }}</strong> · Actualizadas <strong>{{ summary.updated }}</strong> ·
-        Sin cambios <strong>{{ summary.unchanged }}</strong> · Por revisar <strong>{{ summary.skipped }}</strong>
+        Sin cambios <strong>{{ summary.unchanged }}</strong> · Por revisar <strong>{{ summary.pending }}</strong>
       </p>
     }
     @if (review(); as result) {
@@ -128,9 +128,9 @@
   </div>
   @if (!linked) {
   <footer class="excel-footer">
-    <span aria-live="polite">{{ posting() ? 'Guardando cambios…' : rowsToReview().length ? 'Corrige las filas por revisar y vuelve a cargar el Excel.' : 'Las celdas vacías se omiten.' }}</span>
-    <button class="button primary" type="button" (click)="confirm()" [disabled]="busy() || posting() || !pending()">
-      <app-icon name="save" /> {{ pending() ? 'Aplicar a ' + pending() + (pending() === 1 ? ' fila' : ' filas') : 'Aplicar cambios' }}
+    <span aria-live="polite">{{ posting() ? 'Guardando cambios…' : rowsToReview().length ? 'Las filas por revisar se guardan en el master con sus datos de Excel.' : 'Las celdas vacías se omiten.' }}</span>
+    <button class="button primary" type="button" (click)="confirm()" [disabled]="busy() || posting() || !review()?.review_token">
+      <app-icon name="save" /> {{ affectedRows() ? 'Aplicar a ' + affectedRows() + (affectedRows() === 1 ? ' fila' : ' filas') : 'Aplicar cambios' }}
     </button>
   </footer>
   }

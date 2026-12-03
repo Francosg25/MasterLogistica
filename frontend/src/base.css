@@ -1368,8 +1368,9 @@ textarea {
   .master-workspace .main-content { flex: 1; min-height: 0; padding: 6px 14px 8px; display: flex; flex-direction: column; }
   .master-workspace .main-content > :not(.masters-panel) { flex-shrink: 0; }
   .master-workspace .masters-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-  .master-workspace .masters-panel > :not(master-sheet) { flex-shrink: 0; }
+  .master-workspace .masters-panel > :not(master-sheet, master-pending-rows) { flex-shrink: 0; }
   .master-workspace master-sheet { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .master-workspace master-pending-rows { flex: 1; min-height: 0; overflow: auto; }
   .master-workspace master-sheet > :not(.sheet-scroll) { flex-shrink: 0; }
   .master-workspace .sheet-scroll { flex: 1; min-height: 100px; max-height: none; }
   .master-workspace .save-state { padding: 0 6px; font-size: 11px; }

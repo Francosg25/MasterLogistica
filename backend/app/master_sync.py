@@ -25,14 +25,15 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.analysts import MASTER_ANALYST_CODES
-from app.api import DB, MasterWriter, edit_reference, shipment_supplier_values
-from app.auth import can_edit_masters
+from app.api import DB, Actor, MasterWriter, edit_reference, shipment_supplier_values
+from app.auth import can_edit_masters, consolidated
 from app.catalogs import COMPANY_CODES
 from app.finance import audit_event
 from app.master_excel import (
     AUTOMATIC,
     ERROR_VALUES,
     MAX_RECORDS,
+    ROW_MARKERS,
     STATUSES,
     Headers,
     inspect_sheet,
@@ -54,7 +55,7 @@ from app.master_import import (
 from app.master_layouts import LAYOUTS, layout_code, merge_master_data, stored_master_data
 from app.master_sequences import positive_sequence
 from app.master_uploads import UPLOAD_TTL, WorkbookUpload
-from app.models import Shipment, Supplier, User
+from app.models import MasterPendingWorkbook, Shipment, Supplier, User
 from app.observability import logger
 from app.references import DEPARTMENTS, PROCESSES, normalize_reference, operation_classification
 from app.schemas import Schema
@@ -121,6 +122,14 @@ class RowPlan:
     def needs_review(self, issue):
         self.status = "REVIEW"
         self.issues.append(issue)
+
+    @property
+    def will_insert(self):
+        return self.insert is not None and self.insert.status == "READY"
+
+    @property
+    def will_update(self):
+        return self.target is not None and bool(self.fields)
 
     def public(self):
         return {
@@ -224,9 +233,19 @@ def read_workbook(path, options, code):
         sheet_rows, numbers = [], set()
         reference_column = headers.mapping["reference_raw"]["column"]
         sec_column = headers.mapping.get("master.sec", {}).get("column")
-        for number, cells, formulas in workbook.rows(sheet, reference_column=reference_column):
+        marker_columns = {
+            item["column"] for name, item in headers.mapping.items() if name in ROW_MARKERS
+        }
+        data_columns = headers.labels.keys() - marker_columns - {reference_column}
+        for number, cells, formulas in workbook.rows(sheet):
             reference = (cells.get(reference_column) or "").strip()
-            if number <= headers.row or not reference:
+            if number <= headers.row or (
+                not reference
+                and not any(
+                    cell not in formulas and (cells.get(cell) or "").strip()
+                    for cell in data_columns
+                )
+            ):
                 continue
             if number in numbers:
                 raise ValueError("Hay números de fila repetidos en la hoja.")
@@ -244,9 +263,7 @@ def read_workbook(path, options, code):
                 )
             )
             if len(sheet_rows) > MAX_RECORDS:
-                raise ValueError("Importa hasta 10,000 filas con referencia por hoja.")
-        if not sheet_rows:
-            raise ValueError("La hoja no contiene filas con referencia.")
+                raise ValueError("Importa hasta 10,000 filas con datos por hoja.")
         return Workbook(list(choices), sheet, headers, workbook.date1904, sheet_rows)
 
 
@@ -303,9 +320,9 @@ def plan_updates(
     plan, owner, workbook, source, previous, columns, units, linked, suppliers, rename
 ):
     row, shipment = plan.row, plan.target
-    if previous.get("sha256") == source["sha256"]:
-        return
+    previously_invalid = set(previous.get("unapplied_fields", ()))
     prior = previous.get("original_cells", {})
+    invalid = set()
     if rename:
         if linked:
             plan.needs_review("El cambio de referencia requiere revisar su familia de movimientos.")
@@ -318,11 +335,13 @@ def plan_updates(
         if name == "reference_raw" or name in AUTOMATIC:
             continue
         raw = row.cells.get(definition["column"])
-        old_excel = prior.get(columns.get(name))
-        if not str(raw or "").strip() or raw == old_excel:
+        old_excel = None if name in previously_invalid else prior.get(columns.get(name))
+        if not str(raw or "").strip():
             continue
         try:
             value = typed_value(raw, definition, workbook.date1904)
+            if raw == old_excel and workbook.date1904 == previous.get("date1904", False):
+                continue
             if old_excel:
                 try:
                     if value == typed_value(old_excel, definition, previous.get("date1904", False)):
@@ -360,7 +379,8 @@ def plan_updates(
                     plan.fields[param] = value
                     describe(plan, definition["label"], current, value)
         except ValueError as error:
-            plan.warnings.append(f"{definition['label']}: {error}")
+            invalid.add(name)
+            plan.needs_review(f"{definition['label']}: {error}")
 
     if new_master:
         try:
@@ -370,7 +390,8 @@ def plan_updates(
             for label, old, new in new_master.values():
                 describe(plan, label, old, new)
         except ValueError as error:
-            plan.warnings.append(str(error))
+            invalid.update("master." + name for name in new_master)
+            plan.needs_review(str(error))
 
     mapped = {item["column"] for item in workbook.headers.mapping.values()}
     previous_labels = {
@@ -385,10 +406,16 @@ def plan_updates(
             describe(plan, f"Excel · {header or column}", before, value)
 
     if plan.changes:
-        plan.status = "UPDATE"
+        if not invalid:
+            plan.status = "UPDATE"
         plan.fields["source_metadata"] = {
             **(shipment.source_metadata or {}),
-            "master_import": {**source, "row": row.number, **row.source},
+            "master_import": {
+                **source,
+                "row": row.number,
+                **row.source,
+                "unapplied_fields": sorted(invalid),
+            },
         }
 
 
@@ -451,7 +478,11 @@ def make_plan(session, owner, workbook, options, source, units, *, lock=False):
             plan.needs_review(f"El responsable en Excel indica {owner_name}.")
             continue
         if not row.normalized:
-            plan.needs_review("La fila requiere una referencia válida de hasta 160 caracteres.")
+            plan.needs_review(
+                "La fila requiere una referencia válida de hasta 160 caracteres."
+                if row.reference
+                else "Falta la referencia."
+            )
             continue
         known = matches.get(row.normalized, set())
         local = known & shipments.keys()
@@ -507,6 +538,7 @@ def make_plan(session, owner, workbook, options, source, units, *, lock=False):
                 units,
                 options.default_company,
                 workbook.date1904,
+                allow_cell_errors=True,
             )
             if plan.insert is not None:
                 new.append(plan)
@@ -545,17 +577,50 @@ def make_plan(session, owner, workbook, options, source, units, *, lock=False):
         owner,
         [plan.insert for plan in new],
         allow_repeated=True,
-        parent_updates={p.target.id: p.fields for p in plans if p.status == "UPDATE"},
+        parent_updates={p.target.id: p.fields for p in plans if p.will_update},
     )
     for plan in new:
         insert = plan.insert
-        plan.status = "NEW" if insert.status == "READY" else "REVIEW"
+        plan.status = "NEW" if plan.will_insert and not insert.cell_issues else "REVIEW"
         plan.issues.extend(insert.problems)
+        plan.issues.extend(insert.cell_issues.values())
         plan.warnings.extend(insert.warnings)
     return plans
 
 
-def signature(plans):
+def pending_key(source):
+    identity = [source["filename"].casefold(), source["sheet"]]
+    return hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
+
+
+def pending_snapshot(plans, source, workbook):
+    return {
+        "filename": source["filename"],
+        "sheet": source["sheet"],
+        "date1904": workbook.date1904,
+        "headers": workbook.headers.labels,
+        "rows": [
+            {
+                "row": plan.row.number,
+                "reference": plan.row.reference,
+                "sec": plan.row.sec or None,
+                "issues": plan.issues,
+                "values": plan.row.cells,
+                "formula_columns": plan.row.source["formula_columns"],
+            }
+            for plan in plans
+            if plan.status == "REVIEW"
+        ],
+    }
+
+
+def pending_changed(saved, latest):
+    if saved is None:
+        return bool(latest["rows"])
+    return bool(saved.row_count or latest["rows"]) and saved.snapshot != latest
+
+
+def signature(plans, saved_pending):
     rows = [
         [
             p.row.number,
@@ -563,11 +628,28 @@ def signature(plans):
             p.target.id if p.target else None,
             p.target.row_version if p.target else None,
             p.changes,
-            p.insert.parent_id if p.status == "NEW" else None,
+            p.issues,
+            p.insert.parent_id if p.will_insert else None,
         ]
         for p in plans
     ]
-    return hashlib.sha256(json.dumps(rows, default=str, ensure_ascii=False).encode()).hexdigest()
+    revision = saved_pending.row_version if saved_pending else None
+    return hashlib.sha256(
+        json.dumps([revision, rows], default=str, ensure_ascii=False).encode()
+    ).hexdigest()
+
+
+@router.get("/pending")
+def pending_workbooks(owner_id: UUID, session: DB, user: Actor):
+    if owner_id != user.id and not consolidated(user):
+        raise HTTPException(403, "Selecciona un master de tu área de acceso.")
+    return list(
+        session.scalars(
+            select(MasterPendingWorkbook.snapshot)
+            .where(MasterPendingWorkbook.owner_id == owner_id, MasterPendingWorkbook.row_count > 0)
+            .order_by(MasterPendingWorkbook.updated_at.desc(), MasterPendingWorkbook.source_key)
+        )
+    )
 
 
 def preview_workbook(app, actor_id, code, options, workbook, digest):
@@ -592,14 +674,20 @@ def preview_workbook(app, actor_id, code, options, workbook, digest):
         owner = master_owner(session, actor, options.owner_id)
         if layout_code(owner) != code:
             raise HTTPException(409, "Cambió el master seleccionado. Vuelve a revisar.")
+        saved_pending = session.get(MasterPendingWorkbook, (owner.id, pending_key(source)))
+        if not workbook.rows and not (saved_pending and saved_pending.row_count):
+            raise HTTPException(422, "La hoja no contiene filas con datos.")
         plans = make_plan(
             session, owner, workbook, options, source, app.state.settings.business_units
         )
         counts = Counter(plan.status for plan in plans)
+        latest_pending = pending_snapshot(plans, source, workbook)
         token = None
-        if counts["NEW"] or counts["UPDATE"]:
+        if any(p.will_insert or p.will_update for p in plans) or pending_changed(
+            saved_pending, latest_pending
+        ):
             token = app.state.workbook_reviews.save(
-                Review(actor_id, code, options, workbook, source, signature(plans))
+                Review(actor_id, code, options, workbook, source, signature(plans, saved_pending))
             )
         return {
             **response,
@@ -841,6 +929,10 @@ def confirm(data: ConfirmWorkbook, request: Request, session: DB, user: MasterWr
     if layout_code(owner) != review.code:
         raise HTTPException(409, "Cambió el master seleccionado. Vuelve a revisar.")
     try:
+        source_key = pending_key(review.source)
+        saved_pending = session.get(
+            MasterPendingWorkbook, (owner.id, source_key), with_for_update=True
+        )
         plans = make_plan(
             session,
             owner,
@@ -850,16 +942,31 @@ def confirm(data: ConfirmWorkbook, request: Request, session: DB, user: MasterWr
             request.app.state.settings.business_units,
             lock=True,
         )
-        if signature(plans) != review.expected:
+        if signature(plans, saved_pending) != review.expected:
             raise HTTPException(
                 409, "El master cambió desde la revisión. Vuelve a comparar el Excel."
             )
-        new = [p.insert for p in plans if p.status == "NEW"]
-        updates = [p for p in plans if p.status == "UPDATE"]
+        new = [p.insert for p in plans if p.will_insert]
+        updates = [p for p in plans if p.will_update]
         with session.no_autoflush:
             for plan in updates:
                 apply_update(session, request, user, plan)
         added = add_shipments(session, request, user, owner, new, review.source, rule=RULE)
+        latest_pending = pending_snapshot(plans, review.source, review.workbook)
+        pending_count = len(latest_pending["rows"])
+        if pending_changed(saved_pending, latest_pending):
+            if saved_pending is None:
+                session.add(
+                    MasterPendingWorkbook(
+                        owner_id=owner.id,
+                        source_key=source_key,
+                        snapshot=latest_pending,
+                        row_count=pending_count,
+                    )
+                )
+            else:
+                saved_pending.snapshot = latest_pending
+                saved_pending.row_count = pending_count
         session.commit()
     except (IntegrityError, StaleDataError):
         session.rollback()
@@ -879,6 +986,7 @@ def confirm(data: ConfirmWorkbook, request: Request, session: DB, user: MasterWr
         "imported": added,
         "updated": len(updates),
         "unchanged": sum(p.status == "UNCHANGED" for p in plans),
-        "skipped": sum(p.status == "REVIEW" for p in plans),
+        "pending": pending_count,
+        "skipped": 0,
         "sheet": review.workbook.sheet,
     }

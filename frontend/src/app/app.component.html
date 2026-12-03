@@ -120,7 +120,7 @@
               }
             </form>
           </section>
-          @if (masterReady()) {
+          @if (masterReady() && !showPendingMaster()) {
             <form class="master-quick-search" role="search" aria-label="Buscar en el master" (submit)="$event.preventDefault(); apply()">
               <div class="master-search-field">
                 <label class="search-label">
@@ -137,7 +137,7 @@
             </form>
           }
           <div class="master-toolbar-actions">
-            @if (masterReady()) {
+            @if (masterReady() && !showPendingMaster()) {
               <button class="button secondary filter-toggle" type="button" (click)="toggleMasterColumnFilters()"
                 [attr.aria-pressed]="showMasterColumnFilters()" [disabled]="loading() || !rows().length || sheet?.saving()"
                 title="Ctrl + Shift + L" aria-keyshortcuts="Control+Shift+L"><app-icon name="filter" /> Filtros de columna</button>
@@ -182,8 +182,8 @@
             </p>
           </div>
         } @else {
-          <section class="masters-panel" aria-label="Embarques del master">
-            <form id="master-filters" class="filters" [hidden]="!filtersVisible()" [formGroup]="filters" (ngSubmit)="apply()">
+          <section class="masters-panel" aria-label="Hojas del master">
+            <form id="master-filters" class="filters" [hidden]="!filtersVisible() || showPendingMaster()" [formGroup]="filters" (ngSubmit)="apply()">
               <div class="filter-main">
                 <label
                   ><span class="sr-only">Estado</span
@@ -282,6 +282,12 @@
               <div class="table-loading" role="status">
                 <span class="spinner"></span>Cargando filas…
               </div>
+            } @else if (!error() && showPendingMaster()) {
+              @defer (on immediate) {
+                <master-pending-rows [ownerId]="masterOwner()" />
+              } @loading (after 150ms) {
+                <p class="table-loading" role="status">Cargando filas por revisar…</p>
+              }
             } @else if (!error() && !rows().length) {
               <div class="empty-state">
                 <h2>No hay embarques para mostrar</h2>
@@ -318,21 +324,31 @@
               />
             }
             <footer class="table-footer">
-              <span class="sheet-tab"
-                ><app-icon name="grid" /> {{ ownerName(masterOwner()) }} ·
-                Vista de operaciones</span
-              >
-              @if (!loading() && !error()) {
+              @if (pendingMasterCount()) {
+                <div class="master-sheet-tabs" role="group" aria-label="Cambiar hoja del master">
+                  <button class="sheet-tab" type="button" [attr.aria-pressed]="!showPendingMaster()"
+                    [disabled]="loading() || sheet?.saving()" (click)="selectMasterSheet(false)">
+                    <app-icon name="grid" /> {{ ownerName(masterOwner()) }} · Vista de operaciones
+                  </button>
+                  <button class="sheet-tab" type="button" [attr.aria-pressed]="showPendingMaster()"
+                    [disabled]="loading() || sheet?.saving()" (click)="selectMasterSheet(true)">
+                    Por revisar <strong>{{ pendingMasterCount() }}</strong>
+                  </button>
+                </div>
+              } @else {
+                <span class="sheet-tab"><app-icon name="grid" /> {{ ownerName(masterOwner()) }} · Vista de operaciones</span>
+              }
+              @if (!loading() && !error() && !showPendingMaster()) {
                 <span class="sheet-total" aria-live="polite">
                   {{ hasMasterColumnFilters() ? visibleMasterCount() + ' de ' + rows().length : rows().length }}
                   {{ rows().length === 1 ? 'operación' : 'operaciones' }}
                 </span>
               }
-              @if (hasMasterColumnFilters()) {
+              @if (!showPendingMaster() && hasMasterColumnFilters()) {
                 <button class="button subtle clear-column-filters" type="button" [disabled]="sheet?.saving()"
                   (click)="clearMasterColumnFilters()">Quitar filtros de columna</button>
               }
-              @if (ordering().key) {
+              @if (!showPendingMaster() && ordering().key) {
                 <span class="master-order-label" [title]="sortLabel()">Orden: {{ sortLabel() }} · {{ ordering().direction === 'asc' ? 'ascendente' : 'descendente' }}</span>
               }
               @if (notice()) {

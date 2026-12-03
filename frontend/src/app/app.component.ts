@@ -17,6 +17,7 @@ import { AnalyticsComponent } from "./analytics.component";
 import { InvoiceSelection } from "./analytics.types";
 import { masterValue, ownerLayout } from "./master-layout";
 import { MasterImportComponent, MasterImportTarget } from "./master-import.component";
+import { MasterPendingRowsComponent } from "./master-pending-rows.component";
 import { ApiError, ApiService } from "./api.service";
 import { FinanceWorkspaceComponent } from "./finance-workspace.component";
 import { Section } from "./finance.types";
@@ -56,6 +57,7 @@ import {
     ReferenceActivityComponent,
     AnalyticsComponent,
     MasterImportComponent,
+    MasterPendingRowsComponent,
   ],
   templateUrl: "./app.component.html",
 })
@@ -222,6 +224,8 @@ export class AppComponent implements OnInit {
       `Tu perfil de ${this.roleName()} permite consultar los masters. La edición operativa corresponde a Operaciones y Administración.`;
   });
   masterOwner = signal("");
+  readonly pendingMasterCount = signal(0);
+  readonly showPendingMaster = signal(false);
   readonly masterWorkbook = computed(() => this.owners().find(owner => owner.id === this.masterOwner())?.source_workbook);
   masterLayout = computed(() => ownerLayout(this.catalog(), this.owners().find(owner => owner.id === this.masterOwner())));
   editorLayout = computed(() => ownerLayout(this.catalog(), this.owners().find(owner => owner.id === (this.selected()?.owner_id || this.masterOwner()))));
@@ -256,6 +260,8 @@ export class AppComponent implements OnInit {
     this.detailRequest++;
     this.masterOwner.set("");
     this.rows.set([]);
+    this.pendingMasterCount.set(0);
+    this.showPendingMaster.set(false);
     this.loading.set(false);
     this.detailLoading.set(false);
     this.modal.set(false);
@@ -488,6 +494,10 @@ export class AppComponent implements OnInit {
     this.showMasterColumnFilters.update(visible => !visible);
     if (!this.showMasterColumnFilters()) this.clearMasterColumnFilters();
   }
+  selectMasterSheet(showPending: boolean): void {
+    if (this.loading() || showPending === this.showPendingMaster() || (this.sheet && !this.sheet.canLeave())) return;
+    this.showPendingMaster.set(showPending);
+  }
   async sortMaster(order: TableOrder) {
     if (!this.masterReady() || this.loading() || (this.sheet && !this.sheet.canLeave())) return;
     this.ordering.set(order);
@@ -549,7 +559,7 @@ export class AppComponent implements OnInit {
           query.set("sort_by", order.key);
           query.set("sort_direction", order.direction);
         }
-        const sheet = await this.api.request<Page<Shipment>>(
+        const sheet = await this.api.request<Page<Shipment> & { pending_review?: number }>(
           `/masters/shipments?${query}`,
           "GET",
           undefined,
@@ -560,6 +570,8 @@ export class AppComponent implements OnInit {
           throw new Error("El servidor entregó una hoja incompleta. Actualiza el servidor y vuelve a intentar.");
         }
         this.rows.set(sheet.items);
+        this.pendingMasterCount.set(sheet.pending_review ?? 0);
+        if (!this.pendingMasterCount()) this.showPendingMaster.set(false);
       }
     } catch (error) {
       if (request !== this.listRequest) return;
@@ -591,14 +603,14 @@ export class AppComponent implements OnInit {
     if (fromSource && !sourceWorkbook) return;
     this.masterImport.set({ id, name: this.ownerName(id), sourceWorkbook });
   }
-  async masterImported(result: { imported: number; updated: number; skipped: number }): Promise<void> {
+  async masterImported(result: { imported: number; updated: number; pending: number }): Promise<void> {
     if (!this.masterImport()?.sourceWorkbook) this.masterImport.set(null);
     const messages = [];
     if (result.imported) messages.push(`${result.imported} ${result.imported === 1 ? "registro agregado" : "registros agregados"}`);
     if (result.updated) messages.push(`${result.updated} ${result.updated === 1 ? "registro actualizado" : "registros actualizados"}`);
-    if (result.skipped) messages.push(`${result.skipped} ${result.skipped === 1 ? "fila por revisar" : "filas por revisar"}`);
+    if (result.pending) messages.push(`${result.pending} ${result.pending === 1 ? "fila por revisar" : "filas por revisar"}`);
     this.notice.set(messages.join(" · ") || "El master ya está actualizado.");
-    if (result.imported || result.updated) await this.refresh();
+    await this.refresh();
   }
   openCreate(): void {
     if (!this.canCreate()) return;

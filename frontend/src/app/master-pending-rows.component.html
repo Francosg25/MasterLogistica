@@ -1,0 +1,55 @@
+<section aria-labelledby="master-pending-heading">
+  <header>
+    <div>
+      <h2 id="master-pending-heading">Por revisar</h2>
+      <p>Corrige los datos en el Excel de origen y vuelve a actualizar el master.</p>
+    </div>
+    @if (rows().length) {
+      <label class="pending-search">
+        <app-icon name="search" />
+        <input #query type="search" aria-label="Buscar referencia, fila o SEC en pendientes"
+          placeholder="Buscar referencia, fila o SEC" [value]="search()" (input)="search.set(query.value)" />
+      </label>
+    }
+  </header>
+  @if (busy()) {
+    <p class="pending-feedback" role="status">Cargando filas por revisar…</p>
+  } @else if (error()) {
+    <p class="error" role="alert">{{ error() }}</p>
+    <button class="button secondary" type="button" (click)="load()">Reintentar</button>
+  } @else if (visible().length) {
+    <div class="pending-table" role="region" aria-label="Filas guardadas por revisar" tabindex="0">
+      <table>
+        <thead>
+          <tr><th scope="col">Origen</th><th scope="col">Referencia</th><th scope="col">Motivo</th><th scope="col">Datos</th></tr>
+        </thead>
+        <tbody>
+          @for (row of visible(); track row.key) {
+            <tr>
+              <td><span>{{ row.book.filename }}</span><small>{{ row.book.sheet }} · Fila {{ row.row }}@if (row.sec) { · SEC {{ row.sec }} }</small></td>
+              <th scope="row">{{ row.reference || 'Sin referencia' }}</th>
+              <td>@for (issue of row.issues; track $index) { <span class="pending-issue">{{ issue }}</span> }</td>
+              <td>
+                <button class="button subtle" type="button" [attr.aria-expanded]="expanded() === row.key" (click)="toggle(row.key)">
+                  {{ expanded() === row.key ? 'Ocultar datos' : 'Datos de la fila' }}
+                </button>
+              </td>
+            </tr>
+            @if (expanded() === row.key) {
+              <tr class="pending-detail"><td colspan="4">
+                <dl>
+                  @for (cell of cells(row, row.book.headers); track cell.column) {
+                    <div><dt>{{ cell.column }}@if (cell.header) { · {{ cell.header }} }</dt>
+                      <dd>{{ cell.value || (cell.formula ? 'Fórmula sin valor guardado' : '—') }}</dd></div>
+                  }
+                </dl>
+              </td></tr>
+            }
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p class="pending-feedback">{{ search().trim() ? 'No hay filas que coincidan con la búsqueda.' : 'No hay filas por revisar.' }}</p>
+  }
+</section>

@@ -12,10 +12,10 @@ from sqlalchemy import CheckConstraint, DefaultClause, MetaData, func, inspect, 
 
 from app.analysts import MASTER_ANALYST_CODES, align_named_master_codes_v1
 from app.master_sequences import backfill_master_sec_v1
-from app.models import Base, ReferenceCounter, Supplier, User
+from app.models import Base, MasterPendingWorkbook, ReferenceCounter, Supplier, User
 from app.storage_types import ExactNumeric
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 LOCAL_TENANT = UUID("f0000000-0000-0000-0000-000000000001")
 LOCAL_USER = UUID("f0000000-0000-0000-0000-000000000002")
 LOCAL_SUPPLIER = UUID("f0000000-0000-0000-0000-000000000003")
@@ -260,6 +260,12 @@ def initialize_local(engine, session_factory):
                 )
                 connection.exec_driver_sql("UPDATE local_schema_version SET version = 7")
                 version = [7]
+            if version == [7]:
+                pending_table = MasterPendingWorkbook.__tablename__
+                local_metadata().tables[pending_table].create(connection, checkfirst=True)
+                tables.add(pending_table)
+                connection.exec_driver_sql("UPDATE local_schema_version SET version = 8")
+                version = [8]
             if version != [SCHEMA_VERSION]:
                 raise ValueError(
                     "La versión de la base local requiere una actualización explícita; conserva el archivo."

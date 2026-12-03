@@ -109,6 +109,7 @@ async function mock(
     suppliers?: Supplier[];
     profiles?: boolean;
     masterImport?: boolean;
+    reviewOnly?: boolean;
     sourceWorkbook?: string;
   } = {},
 ) {
@@ -139,6 +140,11 @@ async function mock(
     raw_value: string;
     normalized_value: string;
   }[] = [];
+  let pendingSaved = false;
+  const pendingRow = {
+    row: 7, sec: 103, reference: "SIN EMPRESA", status: "REVIEW",
+    issues: ["Empresa: indica MXG o MXT"], warnings: [], changes: [],
+  };
   const requests: {
     path: string;
     query: URLSearchParams;
@@ -230,27 +236,38 @@ async function mock(
       return row ? json(row) : json({ detail: "Not found" }, 404);
     }
     if (options.masterImport && ["/masters/import/workbook/preview", "/masters/import/workbook/source-preview"].includes(path)) {
-      const existing = rows.find(row => row.id === "shipment-0");
+      const existing = options.reviewOnly ? undefined : rows.find(row => row.id === "shipment-0");
       return json({
         sheet: "Master anual", sheets: ["Master anual"], header_row: 4,
         columns: [{ column: "D", source: "Referencia", target: "Reference" }], ignored_columns: ["A · Nota"],
-        counts: { NEW: 1, UPDATE: existing ? 1 : 0, UNCHANGED: 0, REVIEW: 1 },
+        counts: { NEW: options.reviewOnly ? 0 : 1, UPDATE: existing ? 1 : 0, UNCHANGED: 0, REVIEW: 1 },
         review_token: "00000000-0000-4000-8000-000000000001",
         rows: [
-          { row: 5, sec: 101, reference: "RM3-0458SI26-M23-MAT", status: "NEW", issues: [], warnings: [], changes: [] },
+          ...(options.reviewOnly ? [] : [
+            { row: 5, sec: 101, reference: "RM3-0458SI26-M23-MAT", status: "NEW", issues: [], warnings: [], changes: [] },
+          ]),
           ...(existing ? [{
             row: 6, sec: 102, reference: existing.reference_raw, status: "UPDATE", issues: [], warnings: [],
             changes: [{ field: "Destino", before: existing.destination, after: "Manzanillo, Colima" }],
           }] : []),
-          { row: 7, sec: 103, reference: "SIN EMPRESA", status: "REVIEW", issues: ["Empresa: indica MXG o MXT"], warnings: [], changes: [] },
+          pendingRow,
         ],
       });
     }
     if (options.masterImport && path === "/masters/import/workbook/confirm") {
+      pendingSaved = true;
+      if (options.reviewOnly) return json({ imported: 0, updated: 0, unchanged: 0, pending: 1, sheet: "Master anual" }, 201);
       const updated = rows.some(row => row.id === "shipment-0") ? 1 : 0;
       rows = rows.map(row => row.id === "shipment-0" ? { ...row, destination: "Manzanillo, Colima", row_version: 2 } : row);
       rows = [{ ...demoShipments[0], id: "imported-1", owner_id: "owner-1", reference_raw: "RM3-0458SI26-M23-MAT", has_excel_source: true }, ...rows];
-      return json({ imported: 1, updated, unchanged: 0, skipped: 1, sheet: "Master anual" }, 201);
+      return json({ imported: 1, updated, unchanged: 0, pending: 1, sheet: "Master anual" }, 201);
+    }
+    if (options.masterImport && path === "/masters/import/workbook/pending") {
+      return json(pendingSaved && url.searchParams.get("owner_id") === "owner-1" ? [{
+        filename: options.sourceWorkbook ?? "Master anual.xlsx", sheet: "Master anual",
+        headers: { A: "Nota", D: "Referencia" },
+        rows: [{ ...pendingRow, values: { A: "Nota original de Excel", D: pendingRow.reference }, formula_columns: [] }],
+      }] : []);
     }
     if (path === "/masters/shipments" || path === "/masters/summary") {
       if (options.failure) return json({ detail: "Unavailable" }, 503);
@@ -283,6 +300,7 @@ async function mock(
         total: filtered.length,
         offset,
         limit,
+        pending_review: pendingSaved && url.searchParams.get("owner_id") === "owner-1" ? 1 : 0,
       });
     }
     return json({ detail: "Unexpected request" }, 404);
@@ -1290,13 +1308,13 @@ test("SEC stays automatic while choice cells support dropdown edits and validate
   await expect(dialog.getByLabel("I/O", { exact: true })).toHaveValue("O");
 });
 
-test("the master selector refreshes its associated Excel and shows rows that need review", async ({ page }) => {
+test("the master selector saves its associated Excel even when every row needs review", async ({ page }) => {
   const filename = "MASTER REFERENCE 2025 draft Deni.xlsx";
-  const requests = await mock(page, { profiles: true, count: 2, masterImport: true, sourceWorkbook: filename });
+  const requests = await mock(page, { profiles: true, empty: true, masterImport: true, reviewOnly: true, sourceWorkbook: filename });
   const selector = page.getByRole("region", { name: "Selección de master" });
   await selector.getByRole("button", { name: "Actualizar desde Excel", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
-  await expect(dialog.getByRole("status")).toContainText("Agregadas 1 · Actualizadas 1 · Sin cambios 0 · Por revisar 1");
+  await expect(dialog.getByRole("status")).toContainText("Agregadas 0 · Actualizadas 0 · Sin cambios 0 · Por revisar 1");
   await expect(dialog).toContainText(filename);
   await expect(dialog.getByRole("region", { name: "Vista previa de registros" })).toContainText("Empresa: indica MXG o MXT");
   await expect(dialog.getByLabel("Archivo del master")).toHaveCount(0);
@@ -1305,8 +1323,20 @@ test("the master selector refreshes its associated Excel and shows rows that nee
     ["/masters/import/workbook/confirm", { review_token: "00000000-0000-4000-8000-000000000001" }],
   ]);
   await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
-  await expect(cell(page, 0, "reference_raw")).toHaveText("RM3-0458SI26-M23-MAT");
-  await expect(cell(page, 1, "destination")).toHaveText("Manzanillo, Colima");
+  await page.getByRole("button", { name: "Por revisar 1", exact: true }).click();
+  const saved = page.getByRole("region", { name: "Filas guardadas por revisar" });
+  await expect(saved).toContainText(filename);
+  await expect(saved).toContainText("Fila 7 · SEC 103");
+  await expect(saved).toContainText("Empresa: indica MXG o MXT");
+  await saved.getByRole("button", { name: "Datos de la fila" }).click();
+  await expect(saved.getByText("Nota original de Excel", { exact: true })).toBeVisible();
+  const query = page.getByRole("searchbox", { name: "Buscar referencia, fila o SEC en pendientes" });
+  await query.fill("sin coincidencia");
+  await expect(page.getByText("No hay filas que coincidan con la búsqueda.")).toBeVisible();
+  await query.fill("103");
+  await expect(saved).toContainText("SIN EMPRESA");
+  await page.getByRole("button", { name: /Vista de operaciones/ }).click();
+  await expect(page.getByRole("heading", { name: "No hay embarques para mostrar" })).toBeVisible();
 });
 
 test("cell fill is saved for a selected range and follows undo and redo", async ({ page }) => {
@@ -1372,7 +1402,7 @@ test("a master can append reviewed Excel rows from an empty sheet", async ({ pag
   await expect(table).toContainText("Empresa: indica MXG o MXT");
   await expect(table).not.toContainText("RM3-0458");
   expect(requests.filter(r => r.path === "/masters/import/workbook/confirm")).toHaveLength(0);
-  await dialog.getByRole("button", { name: "Aplicar a 1 fila", exact: true }).click();
+  await dialog.getByRole("button", { name: "Aplicar a 2 filas", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(cell(page, 0, "reference_raw")).toContainText("RM3-0458SI26-M23-MAT");
   await expect(page.locator(".master-notice")).toContainText("1 registro agregado · 1 fila por revisar");
@@ -1407,7 +1437,7 @@ test("Herramientas reviews and applies changes from an updated master file", asy
   await dialog.getByText("Ver cambio", { exact: true }).click();
   await expect(dialog.getByText("Manzanillo, Colima", { exact: true })).toBeVisible();
   expect(requests.some(request => request.path === "/masters/import/workbook/confirm")).toBe(false);
-  await dialog.getByRole("button", { name: "Aplicar a 2 filas", exact: true }).click();
+  await dialog.getByRole("button", { name: "Aplicar a 3 filas", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(page.locator(".master-notice")).toContainText("1 registro actualizado");
   await expect(cell(page, 1, "destination")).toContainText("Manzanillo, Colima");

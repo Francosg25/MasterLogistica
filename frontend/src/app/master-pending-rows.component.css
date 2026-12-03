@@ -1,0 +1,19 @@
+:host { display: block; padding: 16px; min-width: 0; }
+header { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 12px; }
+h2 { margin: 0; font-size: 20px; }
+p { margin: 4px 0 0; color: var(--muted); }
+.pending-search { display: flex; align-items: center; gap: 8px; padding-inline: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.pending-search input { max-width: 100%; width: 235px; border: 0; padding-inline: 0; }
+.pending-table { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
+thead { background: #eef3f8; }
+th, td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+tbody tr:last-child > * { border-bottom: 0; }
+small, .pending-issue { display: block; }
+small { color: var(--muted); margin-top: 3px; }
+.pending-table button { white-space: nowrap; }
+.pending-detail { background: #f6f8fb; }
+dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 6px 18px; margin: 4px 0; }
+dt { font-weight: 600; color: var(--muted); }
+dd { margin: 0; white-space: pre-wrap; }
+.pending-feedback { padding-block: 8px; }

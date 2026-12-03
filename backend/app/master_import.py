@@ -81,6 +81,7 @@ class Row:
     values: ShipmentCreate | None = None
     preview: dict = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
+    cell_issues: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     source: dict = field(default_factory=dict)
     duplicate: bool = False
@@ -120,7 +121,18 @@ def master_owner(session, user, owner_id):
     return owner
 
 
-def row_from_excel(number, cells, formulas, headers: Headers, owner, units, company, date1904):
+def row_from_excel(
+    number,
+    cells,
+    formulas,
+    headers: Headers,
+    owner,
+    units,
+    company,
+    date1904,
+    *,
+    allow_cell_errors=False,
+):
     if not any(
         cells.get(f["column"], "") and str(cells[f["column"]]).strip()
         for name, f in headers.mapping.items()
@@ -142,8 +154,15 @@ def row_from_excel(number, cells, formulas, headers: Headers, owner, units, comp
             row.problems.append(f"Owner indica {key(raw)}, pero elegiste {layout_code(owner)}")
         try:
             value = value_from_cell(raw, f, date1904)
+            if allow_cell_errors and value and f.get("options") and name.startswith("master."):
+                if value.upper() not in {option["value"] for option in f["options"]}:
+                    raise ValueError("selecciona una opción de la lista")
         except ValueError as error:
-            row.problems.append(f"{f['label']}: {error}")
+            issue = f"{f['label']}: {error}"
+            if allow_cell_errors and name not in {"reference_raw", "company_code", "master.owner"}:
+                row.cell_issues[name] = issue
+            else:
+                row.problems.append(issue)
             continue
         if value is None:
             if column in formulas:
@@ -239,6 +258,8 @@ def row_from_excel(number, cells, formulas, headers: Headers, owner, units, comp
     try:
         fields["master_data"] = merge_master_data(owner, {}, master)
         row.values = ShipmentCreate(**fields)
+        if row.cell_issues:
+            row.source["unapplied_fields"] = sorted(row.cell_issues)
     except ValidationError as error:
         for item in error.errors(include_input=False):
             name = item["loc"][0]

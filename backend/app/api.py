@@ -23,6 +23,7 @@ from app.db import get_session
 from app.master_layouts import LAYOUTS, layout_code, merge_cell_fills, merge_master_data
 from app.models import (
     AccountingPeriod,
+    MasterPendingWorkbook,
     Provision,
     ReconciliationLog,
     ReferenceCounter,
@@ -49,6 +50,7 @@ from app.schemas import (
     AuditRead,
     IdentifierCreate,
     IdentifierRead,
+    MasterSheetPage,
     Operation,
     Page,
     PeriodCreate,
@@ -493,7 +495,7 @@ def master_order(column, direction):
     return (value.asc() if direction == "asc" else value.desc()).nulls_last()
 
 
-@router.get("/masters/shipments", response_model=Page[ShipmentRead], tags=["Masters"])
+@router.get("/masters/shipments", response_model=MasterSheetPage, tags=["Masters"])
 def master_shipments(
     session: DB,
     limit: Limit = 50,
@@ -514,7 +516,18 @@ def master_shipments(
             raise HTTPException(422, "Selecciona un responsable para cargar la hoja completa")
         # One ordered result keeps the counts and spreadsheet indexes consistent.
         rows = session.scalars(statement).all()
-        return {"items": rows, "total": len(rows), "limit": len(rows), "offset": 0}
+        pending = session.scalar(
+            select(func.coalesce(func.sum(MasterPendingWorkbook.row_count), 0)).where(
+                MasterPendingWorkbook.owner_id == owner_id
+            )
+        )
+        return {
+            "items": rows,
+            "total": len(rows),
+            "limit": len(rows),
+            "offset": 0,
+            "pending_review": pending,
+        }
     return page(session, statement, ShipmentRead, limit, offset)
 
 

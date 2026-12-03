@@ -253,6 +253,14 @@
 .workspace.master-workspace .table-footer { background: #edf2f8; }
 .workspace.master-workspace .table-footer .clear-column-filters { min-height: 25px; padding: 2px 8px; font-size: 12px; }
 .workspace.master-workspace .sheet-tab { color: #176656; border-bottom-color: #258e7a; }
+.master-sheet-tabs { display: flex; flex-wrap: wrap; align-self: stretch; gap: 4px; }
+.workspace.master-workspace .master-sheet-tabs .sheet-tab {
+  flex-basis: auto; font: inherit; font-weight: 600; border-inline: 0; border-top: 0; cursor: pointer;
+}
+.workspace.master-workspace .master-sheet-tabs .sheet-tab[aria-pressed="false"] {
+  background: transparent; border-bottom-color: transparent; color: var(--muted);
+}
+.workspace.master-workspace .master-sheet-tabs .sheet-tab:disabled { opacity: .6; cursor: default; }
 .workspace.master-workspace .spreadsheet td.selected-cell { background: #dceafd; }
 
 dialog.editor .editor-head, .reference-workspace .reference-head { background: #eef4fb; border-bottom-color: #cfdae8; }

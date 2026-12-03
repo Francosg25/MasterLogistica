@@ -250,6 +250,10 @@ class ShipmentRead(VersionedRead):
     pfa_approval_code: str | None
 
 
+class MasterSheetPage(Page[ShipmentRead]):
+    pending_review: int = 0
+
+
 class ShipmentExcelCell(Schema):
     model_config = ConfigDict(str_strip_whitespace=False)
 
