@@ -242,6 +242,7 @@ input[type="file"]::file-selector-button { border: 0; background: #fff; border-r
 .simple-import .import-review-bar { align-items: center; color: var(--text); background: transparent; border: 0; border-radius: 0; padding: 0; min-height: 36px; margin: 8px 0 12px; }
 .simple-import .import-review-bar strong { color: var(--text); font-weight: 600; font-size: 16px; }
 .simple-import .import-review-bar small { color: var(--muted); margin-top: 5px; }
+.simple-import .import-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .import-table-tools { gap: 16px; margin-bottom: 10px; }
 .simple-import .import-table-tools input { background: #fafafa; border-color: var(--border); border-radius: 9999px; min-height: 34px; padding: 6px 12px; }
 .simple-import .import-reference strong { color: var(--text); font-weight: 500; }

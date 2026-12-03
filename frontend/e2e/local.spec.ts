@@ -510,10 +510,10 @@ test("Excel upload finds a registered column G reference even when October is se
   await page.getByLabel("Archivo consolidado (.xlsx)", { exact: true }).setInputFiles({ name: "invoice-detection.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: content });
   await expect(page.getByRole("button", { name: "Coincidencias 1", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".import-table tbody")).toContainText(reference);
-  await expect(page.locator(".import-match")).toHaveAttribute("title", "Encontrada · Master de DENI · MXG");
+  await expect(page.locator(".import-match")).toHaveText("Master de DENI · MXG");
   await expect(page.locator(".import-panel")).toContainText("septiembre de 2026");
 
-  await page.getByLabel("Buscar referencia o factura en el Excel", { exact: true }).fill(" test-excel- reference-detection ");
+  await page.getByLabel("Buscar referencia, factura o fila en el Excel", { exact: true }).fill(" test-excel- reference-detection ");
   await expect(page.locator(".import-table tbody tr")).toHaveCount(1);
   await expect(page.getByLabel("Mes del consolidado")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Consolidar 1 factura", exact: true })).toBeEnabled();

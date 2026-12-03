@@ -50,6 +50,16 @@
             }
           </div>
         </div>
+        <div class="excel-review-tools">
+          <input type="search" aria-label="Buscar referencia, fila o SEC del Excel"
+            placeholder="Buscar referencia, fila o SEC" [ngModel]="search()" (ngModelChange)="setSearch($event)" />
+          @if (rowsToReview().length) {
+            <button class="button secondary" type="button" (click)="downloadPending()" [disabled]="posting()"
+              title="Incluye todas las filas por revisar de esta hoja">
+              <app-icon name="download" /> Descargar pendientes (CSV)
+            </button>
+          }
+        </div>
         <div class="excel-inspection">
           <details class="excel-mapping">
             <summary>{{ result.columns?.length }} columnas reconocidas@if (result.ignored_columns?.length) { · {{ result.ignored_columns!.length }} sin mapear }</summary>
@@ -94,7 +104,7 @@
             </table>
           </div>
 
-        } @else { <p class="excel-feedback">No hay filas en esta categoría.</p> }
+        } @else { <p class="excel-feedback">{{ search().trim() ? 'No hay filas que coincidan en esta categoría.' : 'No hay filas en esta categoría.' }}</p> }
       }
     } @else if (!busy() && !error() && !file()) {
       <div class="excel-empty">
@@ -104,7 +114,7 @@
     }
   </div>
   <footer class="excel-footer">
-    <span aria-live="polite">{{ posting() ? 'Guardando cambios…' : 'Las celdas vacías se omiten. Las filas por revisar requieren corrección en Excel.' }}</span>
+    <span aria-live="polite">{{ posting() ? 'Guardando cambios…' : rowsToReview().length ? 'Corrige las filas por revisar y vuelve a cargar el Excel.' : 'Las celdas vacías se omiten.' }}</span>
     <button class="button primary" type="button" (click)="confirm()" [disabled]="busy() || posting() || !pending()">
       <app-icon name="save" /> {{ pending() ? 'Aplicar a ' + pending() + (pending() === 1 ? ' fila' : ' filas') : 'Aplicar cambios' }}
     </button>
