@@ -124,6 +124,12 @@
 }
 .workspace .finance-filters input, .workspace .finance-filters select { border-radius: 8px; }
 .workspace .finance-filters label { font-weight: 550; }
+.finance-filter-actions { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 4px; }
+.finance-filter-actions .button, .finance-extra-filters .button { padding-inline: 10px; white-space: nowrap; }
+.finance-extra-filters {
+  display: grid; grid-column: 1 / -1; grid-template-columns: minmax(180px, 1.6fr) repeat(2, minmax(94px, 1fr)) auto;
+  gap: 8px; align-items: end; padding-top: 8px; border-top: 1px solid var(--border);
+}
 .invoice-month-range {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; grid-column: span 2;
 }
@@ -148,11 +154,16 @@
 }
 @media (max-width: 760px) {
   .invoice-month-range { grid-column: 1 / -1; }
+  .finance-extra-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .workspace :is(.finance-table-scroll, .finance-scroll) {
   border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-panel); overflow: auto;
 }
 .workspace .finance-table th { color: #30495f; background: #e8eff7; font-weight: 680; }
+.workspace .finance-table.resized-finance-table { table-layout: fixed; min-width: 0; }
+.workspace .resized-finance-table :is(th, td) { overflow: hidden; text-overflow: ellipsis; }
+.workspace .resized-finance-table td:not(.number) { white-space: normal; overflow-wrap: anywhere; }
+.workspace .resized-finance-table td.reference-cell { min-width: 0; }
 .workspace .finance-table :is(tbody tr:hover, tbody tr:focus-within) { background: #eff6ff; }
 .sort-header > button {
   display: flex; align-items: center; justify-content: space-between; gap: 5px;
@@ -202,7 +213,7 @@
 .workspace.master-workspace .sheet-actions { background: #f5f8fc; }
 .workspace.master-workspace .formula-bar { background: #eaf0f7; }
 .workspace.master-workspace .spreadsheet thead th { color: #213b54; background: #e6eef8; font-weight: 650; }
-.workspace.master-workspace .spreadsheet thead th.filterable-sheet-column { padding: 3px 4px 3px 6px; }
+.workspace.master-workspace .spreadsheet thead th.filterable-sheet-column { padding: 3px 9px 3px 6px; }
 .spreadsheet .filterable-sheet-column > button {
   display: inline-flex; width: calc(100% - 27px); min-height: 24px; vertical-align: middle; gap: 3px;
 }

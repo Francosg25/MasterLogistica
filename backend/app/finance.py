@@ -757,6 +757,9 @@ def invoices(
     currency: Currency | None = None,
     sort_by: InvoiceSort | None = None,
     sort_direction: SortDirection = "desc",
+    supplier_id: UUID | None = None,
+    company_code: str | None = None,
+    charge_code: str | None = None,
 ):
     finance_reader(user)
     statement = select(Invoice)
@@ -772,22 +775,32 @@ def invoices(
         statement = statement.where(Invoice.accounting_period.between(from_month, to_month))
     elif month is not None:
         statement = statement.where(Invoice.accounting_period == month_check(month))
-    if q.strip():
-        refs = (
-            select(InvoiceLine.invoice_id)
-            .join(Shipment)
-            .where(Shipment.reference_raw.icontains(q.strip(), autoescape=True))
+    lines = select(InvoiceLine.invoice_id)
+    if charge_code:
+        lines = lines.where(InvoiceLine.charge_code == charge_code)
+        statement = statement.where(Invoice.id.in_(lines))
+    if term := q.strip():
+        refs = lines.outerjoin(Shipment, Shipment.id == InvoiceLine.shipment_id).where(
+            invoice_line_reference().icontains(term, autoescape=True)
+        )
+        matching_suppliers = select(Supplier.id).where(
+            Supplier.legal_name.icontains(term, autoescape=True)
         )
         statement = statement.where(
             or_(
-                Invoice.invoice_number_raw.icontains(q.strip(), autoescape=True),
+                Invoice.invoice_number_raw.icontains(term, autoescape=True),
                 Invoice.id.in_(refs),
+                Invoice.supplier_id.in_(matching_suppliers),
             )
         )
     if status:
         statement = statement.where(Invoice.status == status)
     if currency:
         statement = statement.where(Invoice.currency == currency)
+    if supplier_id:
+        statement = statement.where(Invoice.supplier_id == supplier_id)
+    if company_code:
+        statement = statement.where(Invoice.company_code == company_code)
     total = session.scalar(select(func.count()).select_from(statement.subquery()))
     if sort_by:
         value = invoice_order(session, sort_by)
@@ -915,7 +928,20 @@ def cancel_invoice(
     return invoice_snapshot(session, row)
 
 
-def balance_rows(session, user, month, q="", owner_id=None, operation_code=None, currency=None):
+def balance_rows(
+    session,
+    user,
+    month,
+    q="",
+    owner_id=None,
+    operation_code=None,
+    currency=None,
+    *,
+    supplier_id=None,
+    company_code=None,
+    charge_code=None,
+    search_details=False,
+):
     month_check(month)
     sums = (
         select(
@@ -951,14 +977,29 @@ def balance_rows(session, user, month, q="", owner_id=None, operation_code=None,
         .where(Provision.month_accrued <= month),
         user,
     )
-    if q.strip():
-        statement = statement.where(Shipment.reference_raw.icontains(q.strip(), autoescape=True))
+    if term := q.strip():
+        reference = Shipment.reference_raw.icontains(term, autoescape=True)
+        statement = statement.where(
+            or_(
+                reference,
+                Supplier.legal_name.icontains(term, autoescape=True),
+                User.display_name.icontains(term, autoescape=True),
+            )
+            if search_details
+            else reference
+        )
     if owner_id:
         statement = statement.where(Shipment.owner_id == owner_id)
     if operation_code:
         statement = statement.where(operation_matches(Shipment.operation_code, operation_code))
     if currency:
         statement = statement.where(Provision.currency == currency)
+    if supplier_id:
+        statement = statement.where(Provision.supplier_id == supplier_id)
+    if company_code:
+        statement = statement.where(Shipment.company_code == company_code)
+    if charge_code:
+        statement = statement.where(Provision.charge_code == charge_code)
     result = []
     for p, s, supplier, owner, prior, movement in session.execute(
         statement.order_by(Provision.month_accrued, Shipment.reference_raw, Provision.id)
@@ -1043,8 +1084,23 @@ def balances(
     currency: Currency | None = None,
     sort_by: BalanceSort | None = None,
     sort_direction: SortDirection = "desc",
+    supplier_id: UUID | None = None,
+    company_code: str | None = None,
+    charge_code: str | None = None,
 ):
-    rows = balance_rows(session, user, month, q, owner_id, operation_code, currency)
+    rows = balance_rows(
+        session,
+        user,
+        month,
+        q,
+        owner_id,
+        operation_code,
+        currency,
+        supplier_id=supplier_id,
+        company_code=company_code,
+        charge_code=charge_code,
+        search_details=True,
+    )
     if status:
         rows = [x for x in rows if x["status"] == status]
     if sort_by:

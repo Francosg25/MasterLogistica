@@ -2,6 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 import pytest
@@ -18,7 +19,15 @@ from app.auth import current_user
 from app.config import Settings
 from app.local_schema import LOCAL_SUPPLIER, LOCAL_TENANT, SCHEMA_VERSION
 from app.main import create_app
-from app.models import AccountingPeriod, Base, Provision, ReferenceCounter, Supplier, User
+from app.models import (
+    AccountingPeriod,
+    Base,
+    InvoiceLine,
+    Provision,
+    ReferenceCounter,
+    Supplier,
+    User,
+)
 from tests import test_finance as finance_cases
 from tests import test_invoice_import as import_cases
 
@@ -536,6 +545,49 @@ def test_local_provision_order_preserves_exact_money_and_filters(local_financial
     assert asc["items"][0]["id"] == smaller["id"]
     scoped = finance_cases.api(e, "get", base + "&sort_by=closing_amount", role="one")
     assert [row["id"] for row in scoped["items"]] == [smaller["id"]]
+
+
+def test_local_finance_search_combines_supplier_company_and_concept(local_financial_environment):
+    from tests.test_integration import create_shipment
+
+    e = local_financial_environment
+    own = create_shipment(e, company_code="MXG")
+    other = create_shipment(e, "two", company_code="MXT")
+    provision = finance_cases.provision(e, own, "500")
+    finance_cases.provision(e, other, "700")
+    freight = finance_cases.invoice(e, own, "120", company_code="MXG")
+    finance_cases.invoice(e, other, "300", company_code="MXT", number="OTRA-EMPRESA")
+    finance_cases.invoice(
+        e,
+        own,
+        company_code="MXG",
+        number="OTRO-CONCEPTO",
+        lines=[dict(reference=own["reference_raw"], charge_code="BROKER", net_amount="100")],
+    )
+
+    def search(route, text, role="finance", **filters):
+        query = urlencode({"month": "2026-10-01", "q": text, **filters})
+        return finance_cases.api(e, "get", f"/{route}?{query}", role=role)
+
+    supplier = {"supplier_id": str(e["supplier_id"])}
+    criteria = {**supplier, "company_code": "MXG", "charge_code": "FREIGHT", "limit": 1}
+    by_supplier = search("invoices", freight["supplier_name"].lower(), **criteria)
+    assert by_supplier["total"] == 1 and by_supplier["items"][0]["id"] == freight["id"]
+    assert (
+        search("balances", freight["supplier_name"].lower(), **criteria)["items"][0]["id"]
+        == provision["id"]
+    )
+    assert search("balances", freight["supplier_name"], role="one", **supplier)["total"] == 1
+    assert search("balances", own["reference_raw"], **criteria)["total"] == 1
+
+    with e["admin_engine"].begin() as conn:
+        conn.execute(
+            InvoiceLine.__table__.update()
+            .where(InvoiceLine.id == UUID(freight["lines"][0]["id"]))
+            .values(shipment_id=None)
+        )
+    detached = search("invoices", own["reference_raw"].lower(), **criteria)
+    assert detached["total"] == 1 and detached["items"][0]["id"] == freight["id"]
 
 
 FINANCIAL_CASES = [

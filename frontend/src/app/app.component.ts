@@ -168,6 +168,7 @@ export class AppComponent implements OnInit {
   filtersVisible = signal(false);
   readonly showMasterColumnFilters = signal(true);
   readonly masterColumnFilters = signal<Partial<Record<string, string[]>>>({});
+  readonly masterColumnWidths = signal<Partial<Record<string, number>>>({});
   readonly hasMasterColumnFilters = computed(() => Object.keys(this.masterColumnFilters()).length > 0);
   catalog = signal<Catalogs | null>(null);
   suppliers = signal<Supplier[]>([]);
@@ -262,6 +263,7 @@ export class AppComponent implements OnInit {
     this.error.set("");
     this.filters.reset();
     this.masterColumnFilters.set({});
+    this.masterColumnWidths.set({});
     this.applied = {};
     this.activeStatus.set("");
     this.ordering.set({ key: "", direction: "asc" });
@@ -472,6 +474,9 @@ export class AppComponent implements OnInit {
       else delete next[key];
       return next;
     });
+  }
+  setMasterColumnWidth({ key, width }: { key: string; width: number }) {
+    this.masterColumnWidths.update(widths => ({ ...widths, [key]: width }));
   }
   clearMasterColumnFilters() {
     if (this.sheet?.saving() || this.sheet?.editing()) return;

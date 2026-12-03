@@ -52,6 +52,7 @@
       </div>
     </div>
   } @else {
+  @let financeList = !reportOpen() && (section === 'provisions' || section === 'invoices' && canReadInvoices);
   <form class="finance-filters" [hidden]="importOpen()" [class.history-filters]="section === 'history'" [class.money-filters]="section !== 'history' && !reportOpen()" [class.demo-filters]="demo" [formGroup]="filters" (ngSubmit)="apply()">
     @if (section === "invoices" && !reportOpen()) {
       <div class="invoice-month-range" role="group" aria-label="Periodo contable">
@@ -68,8 +69,10 @@
       /></label>
     }
     <label class="finance-search"
-      >{{ section === "invoices" && !reportOpen() ? "Factura o referencia" : "Referencia"
-      }}<input [formControl]="section === 'invoices' && reportOpen() ? filters.controls.report_q : filters.controls.q" placeholder="Buscar…" maxlength="160"
+      >{{ financeList ? (section === 'invoices' ? 'Buscar facturas' : 'Buscar provisiones') : 'Referencia' }}
+      <input type="search" [formControl]="section === 'invoices' && reportOpen() ? filters.controls.report_q : filters.controls.q"
+        [placeholder]="financeList ? (section === 'invoices' ? 'Folio, referencia o proveedor' : 'Referencia, proveedor o responsable') : 'Buscar referencia'"
+        maxlength="160"
     /></label>
     @if (section !== "invoices" && !demo) {
       <label
@@ -116,8 +119,8 @@
           <option value="">Todos</option>
           @for (
             code of section === "provisions"
-              ? ["OPEN", "PARTIALLY_MATCHED", "CLOSED", "DRAFT"]
-              : ["UNDER_REVIEW", "APPROVED", "CANCELLED"];
+              ? ["OPEN", "PARTIALLY_MATCHED", "CLOSED", "DRAFT", "CANCELLED"]
+              : ["RECEIVED", "UNDER_REVIEW", "APPROVED", "REJECTED", "CANCELLED"];
             track code
           ) {
             <option [value]="code">{{ section === "invoices" && code === "APPROVED" ? "Aplicada" : section === "invoices" && code === "UNDER_REVIEW" ? "Pendiente" : labels[code] }}</option>
@@ -125,13 +128,34 @@
         </select></label
       >
     }
-    <button
-      class="button secondary"
-      type="submit"
-      [disabled]="loading() || busy()"
-    >
-      Consultar
-    </button>
+    <div class="finance-filter-actions">
+      @if (financeList) {
+        <button class="button subtle" type="button" (click)="toggleExtraFilters()"
+          [attr.aria-expanded]="extraFiltersOpen()" aria-controls="finance-extra-filters"><app-icon name="filter" /> Más filtros</button>
+      }
+      <button class="button secondary" type="submit" [disabled]="loading() || busy()">Consultar</button>
+    </div>
+    @if (financeList) {
+      <div class="finance-extra-filters" id="finance-extra-filters" [hidden]="!extraFiltersOpen()">
+        @if (!demo) {
+          <label>Proveedor<select formControlName="supplier_id" aria-label="Filtrar por proveedor">
+            <option value="">Todos</option>
+            @for (supplier of suppliers; track supplier.id) { <option [value]="supplier.id">{{ supplier.legal_name }}</option> }
+          </select></label>
+        }
+        <label>Empresa<select formControlName="company_code" aria-label="Filtrar por empresa">
+          <option value="">Todas</option>
+          @for (company of catalogs.company_codes; track company) { <option [value]="company">{{ company }}</option> }
+        </select></label>
+        <label>Concepto<select formControlName="charge_code" aria-label="Filtrar por concepto">
+          <option value="">Todos</option>
+          @for (concept of invoiceConcepts; track concept.value) {
+            @if (section === 'invoices' || concepts.includes(concept.value)) { <option [value]="concept.value">{{ concept.label }}</option> }
+          }
+        </select></label>
+        <button class="button subtle" type="button" [disabled]="loading() || busy()" (click)="clearListFilters()">Limpiar filtros</button>
+      </div>
+    }
   </form>
   }
   @if (section === "provisions" && totals().length) {
@@ -430,17 +454,18 @@
     @let sortDisabled = busy() || reportOpen();
     <div class="finance-table-scroll">
       @if (section === "provisions") {
-        <table class="finance-table">
+        <table class="finance-table" [class.resized-finance-table]="listColumnWidths" [style.width.px]="listTableWidth">
+          @if (listColumnWidths; as widths) { <colgroup>@for (width of widths; track $index) { <col [style.width.px]="width" /> }</colgroup> }
           <thead>
             <tr>
-              <th sortHeader="Referencia / responsable" data-sort-key="reference" [direction]="sortDirection('reference')" [disabled]="sortDisabled" (sorted)="sortBy('reference', $event)"></th>
-              <th>Proveedor / concepto</th>
-              <th sortHeader="Fecha de provisión" data-sort-key="provision_date" first="desc" [direction]="sortDirection('provision_date')" [disabled]="sortDisabled" (sorted)="sortBy('provision_date', $event)"></th>
-              <th>Moneda</th>
-              <th class="number" sortHeader="Provisión" data-sort-key="total_amount" first="desc" [direction]="sortDirection('total_amount')" [disabled]="sortDisabled" (sorted)="sortBy('total_amount', $event)"></th>
-              <th class="number" sortHeader="Aplicado este mes" data-sort-key="released_amount" first="desc" [direction]="sortDirection('released_amount')" [disabled]="sortDisabled" (sorted)="sortBy('released_amount', $event)"></th>
-              <th class="number" sortHeader="Saldo pendiente" data-sort-key="closing_amount" first="desc" [direction]="sortDirection('closing_amount')" [disabled]="sortDisabled" (sorted)="sortBy('closing_amount', $event)"></th>
-              <th>Estado</th>
+              <th sortHeader="Referencia / responsable" data-sort-key="reference" [direction]="sortDirection('reference')" [disabled]="sortDisabled" (sorted)="sortBy('reference', $event)"><column-resize-handle label="Referencia / responsable" (resized)="resizeListColumn($event)" /></th>
+              <th scope="col">Proveedor / concepto<column-resize-handle label="Proveedor / concepto" (resized)="resizeListColumn($event)" /></th>
+              <th sortHeader="Fecha de provisión" data-sort-key="provision_date" first="desc" [direction]="sortDirection('provision_date')" [disabled]="sortDisabled" (sorted)="sortBy('provision_date', $event)"><column-resize-handle label="Fecha de provisión" (resized)="resizeListColumn($event)" /></th>
+              <th scope="col">Moneda<column-resize-handle label="Moneda" (resized)="resizeListColumn($event)" /></th>
+              <th class="number" sortHeader="Provisión" data-sort-key="total_amount" first="desc" [direction]="sortDirection('total_amount')" [disabled]="sortDisabled" (sorted)="sortBy('total_amount', $event)"><column-resize-handle label="Provisión" (resized)="resizeListColumn($event)" /></th>
+              <th class="number" sortHeader="Aplicado este mes" data-sort-key="released_amount" first="desc" [direction]="sortDirection('released_amount')" [disabled]="sortDisabled" (sorted)="sortBy('released_amount', $event)"><column-resize-handle label="Aplicado este mes" (resized)="resizeListColumn($event)" /></th>
+              <th class="number" sortHeader="Saldo pendiente" data-sort-key="closing_amount" first="desc" [direction]="sortDirection('closing_amount')" [disabled]="sortDisabled" (sorted)="sortBy('closing_amount', $event)"><column-resize-handle label="Saldo pendiente" (resized)="resizeListColumn($event)" /></th>
+              <th scope="col">Estado<column-resize-handle label="Estado" (resized)="resizeListColumn($event)" /></th>
             </tr>
           </thead>
           <tbody>
@@ -476,18 +501,19 @@
           </tbody>
         </table>
       } @else if (section === "invoices") {
-        <table class="finance-table">
+        <table class="finance-table" [class.resized-finance-table]="listColumnWidths" [style.width.px]="listTableWidth">
+          @if (listColumnWidths; as widths) { <colgroup>@for (width of widths; track $index) { <col [style.width.px]="width" /> }</colgroup> }
           <thead>
             <tr>
-              <th sortHeader="Factura / proveedor" data-sort-key="invoice_number" [direction]="sortDirection('invoice_number')" [disabled]="sortDisabled" (sorted)="sortBy('invoice_number', $event)"></th>
-              <th>Referencia</th>
-              <th sortHeader="Fecha" data-sort-key="issue_date" first="desc" [direction]="sortDirection('issue_date')" [disabled]="sortDisabled" (sorted)="sortBy('issue_date', $event)"></th>
-              <th>Moneda</th>
-              <th class="number" [sortHeader]="invoiceSelection ? 'Importe de la selección' : 'Importe'" data-sort-key="net_amount" first="desc" [direction]="sortDirection('net_amount')" [disabled]="sortDisabled" (sorted)="sortBy('net_amount', $event)"></th>
-              <th class="number" sortHeader="Aplicado" data-sort-key="applied_amount" first="desc" [direction]="sortDirection('applied_amount')" [disabled]="sortDisabled" (sorted)="sortBy('applied_amount', $event)"></th>
-              <th class="number" sortHeader="Pendiente" data-sort-key="pending_amount" first="desc" [direction]="sortDirection('pending_amount')" [disabled]="sortDisabled" (sorted)="sortBy('pending_amount', $event)"></th>
-              <th>{{ invoiceSelection ? 'Estado actual' : 'Estado' }}</th>
-              <th>Acciones</th>
+              <th sortHeader="Factura / proveedor" data-sort-key="invoice_number" [direction]="sortDirection('invoice_number')" [disabled]="sortDisabled" (sorted)="sortBy('invoice_number', $event)"><column-resize-handle label="Factura / proveedor" (resized)="resizeListColumn($event)" /></th>
+              <th scope="col">Referencia<column-resize-handle label="Referencia" (resized)="resizeListColumn($event)" /></th>
+              <th sortHeader="Fecha" data-sort-key="issue_date" first="desc" [direction]="sortDirection('issue_date')" [disabled]="sortDisabled" (sorted)="sortBy('issue_date', $event)"><column-resize-handle label="Fecha" (resized)="resizeListColumn($event)" /></th>
+              <th scope="col">Moneda<column-resize-handle label="Moneda" (resized)="resizeListColumn($event)" /></th>
+              <th class="number" [sortHeader]="invoiceSelection ? 'Importe de la selección' : 'Importe'" data-sort-key="net_amount" first="desc" [direction]="sortDirection('net_amount')" [disabled]="sortDisabled" (sorted)="sortBy('net_amount', $event)"><column-resize-handle label="Importe" (resized)="resizeListColumn($event)" /></th>
+              <th class="number" sortHeader="Aplicado" data-sort-key="applied_amount" first="desc" [direction]="sortDirection('applied_amount')" [disabled]="sortDisabled" (sorted)="sortBy('applied_amount', $event)"><column-resize-handle label="Aplicado" (resized)="resizeListColumn($event)" /></th>
+              <th class="number" sortHeader="Pendiente" data-sort-key="pending_amount" first="desc" [direction]="sortDirection('pending_amount')" [disabled]="sortDisabled" (sorted)="sortBy('pending_amount', $event)"><column-resize-handle label="Pendiente" (resized)="resizeListColumn($event)" /></th>
+              <th scope="col">{{ invoiceSelection ? 'Estado actual' : 'Estado' }}<column-resize-handle label="Estado" (resized)="resizeListColumn($event)" /></th>
+              <th scope="col">Acciones<column-resize-handle label="Acciones" (resized)="resizeListColumn($event)" /></th>
             </tr>
           </thead>
           <tbody>

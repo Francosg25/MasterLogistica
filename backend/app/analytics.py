@@ -120,31 +120,6 @@ def grouped(session, facts, by, measures):
     return result
 
 
-def latest_month(session, user, with_invoices):
-    last = [
-        session.scalar(
-            owned(select(func.max(Shipment.ship_date)).where(Shipment.status != "CANCELLED"), user)
-        ),
-        session.scalar(
-            finance_scope(
-                select(func.max(Provision.month_accrued))
-                .join(Shipment)
-                .where(Provision.status.not_in(["DRAFT", "CANCELLED"])),
-                user,
-            )
-        ),
-    ]
-    if with_invoices:
-        last.append(
-            session.scalar(
-                select(func.max(Invoice.accounting_period)).where(
-                    Invoice.status.not_in(["REJECTED", "CANCELLED"])
-                )
-            )
-        )
-    return max((value for value in last if value is not None), default=date.today()).replace(day=1)
-
-
 def operations(session, user, start, stop, unit, operation, scope, company, reference):
     facts = owned(
         select(
@@ -301,8 +276,8 @@ def analytics_overview(
 ):
     with_invoices = user.role in FINANCE_ROLES
     if from_month is None and to_month is None:
-        to_month = latest_month(session, user, with_invoices)
-        from_month = move_month(to_month, -5)
+        to_month = date.today().replace(day=1)
+        from_month = to_month.replace(month=1)
     if not from_month or not to_month:
         raise HTTPException(422, "Selecciona un periodo de hasta 12 meses consecutivos.")
     check_period(from_month, to_month)

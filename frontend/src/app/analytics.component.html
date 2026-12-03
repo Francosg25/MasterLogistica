@@ -10,8 +10,10 @@
         <span><app-icon name="search" /><input type="search" formControlName="reference" placeholder="Buscar referencia" maxlength="200" autocomplete="off" /></span>
       </label>
       <div class="analytics-months">
-        <label>Mes inicial<input type="month" formControlName="from_month" min="1900-01" max="9998-12" required /></label>
-        <label>Mes final<input type="month" formControlName="to_month" min="1900-01" max="9998-12" required /></label>
+        <analytics-month-picker fieldId="analytics-from-month" label="Mes inicial" [value]="filters.controls.from_month.value"
+          (selected)="filters.controls.from_month.setValue($event)" />
+        <analytics-month-picker fieldId="analytics-to-month" label="Mes final" [value]="filters.controls.to_month.value"
+          (selected)="filters.controls.to_month.setValue($event)" />
       </div>
       <div class="analytics-dimensions">
         <div class="analytics-filter-field">
@@ -280,13 +282,13 @@
     <details class="analytics-method">
       <summary>Cómo se calculan los indicadores</summary>
       <ul>
-        <li><strong>Operaciones:</strong> filas del master con fecha de embarque en el periodo, incluidos movimientos separados y programados. Se excluyen las canceladas y las filas sin fecha.</li>
+        <li>Las <strong>operaciones</strong> se cuentan por fecha de embarque. Se incluyen los movimientos separados y programados cuando tienen fecha en el periodo. Se excluyen las operaciones canceladas.</li>
         @if (d.summary.billing) {
-          <li><strong>Facturación:</strong> importe por línea y periodo contable. Usa la base registrada: importe neto para capturas manuales y <code>USD AMOUNT</code> para el consolidado. Se excluyen las rechazadas y las canceladas al cierre. Facturar no equivale a pagar.</li>
-          <li><strong>Conciliación:</strong> importe aplicado al cierre dividido entre lo facturado en la selección. Una factura con varias líneas puede aparecer en más de una categoría; su importe se reparte y se cuenta una sola vez en el total de facturas.</li>
+          <li>La <strong>facturación</strong> se agrupa por periodo contable. Una factura emitida en febrero y registrada en el periodo de marzo aparece en marzo. Se suma el importe por línea en la moneda seleccionada, usando el importe neto de la captura manual o <code>USD AMOUNT</code> del consolidado. Se excluyen las facturas rechazadas y las canceladas al cierre.</li>
+          <li>La <strong>conciliación</strong> divide el importe aplicado a provisiones al cierre entre el total facturado en la selección. Una factura con varias líneas puede aparecer en más de una categoría, y se cuenta una sola vez en el total de facturas.</li>
         }
-        <li><strong>Saldo de provisiones:</strong> saldo acumulado hasta el último mes de la selección. Incluye arrastres anteriores y descuenta las aplicaciones al cierre; excluye borradores y cancelaciones efectivas.</li>
-        <li><strong>Participación:</strong> importe de la categoría entre lo facturado en la moneda seleccionada, o volumen de la categoría entre todas las operaciones de la selección. Cambiar moneda no cambia el volumen operativo.</li>
+        <li>El <strong>saldo de provisiones</strong> se calcula al cierre del mes final. Incluye saldos de meses anteriores y descuenta las aplicaciones registradas hasta ese cierre. Se excluyen los borradores y las cancelaciones efectivas.</li>
+        <li>La <strong>participación</strong> divide el importe de la categoría entre lo facturado en la moneda seleccionada, o sus operaciones entre todas las operaciones de la selección. El filtro de moneda se aplica a facturación y provisiones.</li>
       </ul>
     </details>
   }

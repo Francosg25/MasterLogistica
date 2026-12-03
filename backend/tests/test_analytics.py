@@ -1,9 +1,11 @@
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
 import pytest
 from sqlalchemy.orm import Session
 
+from app import analytics
 from app.models import InvoiceLine, Shipment
 from tests.test_finance import api, invoice, provision
 from tests.test_integration import create_shipment
@@ -200,6 +202,7 @@ def test_analytics_uses_production_database_and_roles(environment):
 
 def test_analytics_validates_periods_and_returns_zero_for_empty_selection(
     local_financial_environment,
+    monkeypatch,
 ):
     env = local_financial_environment
     overview(env, start="2026-11-01", end="2026-10-01", expected=422)
@@ -207,12 +210,21 @@ def test_analytics_validates_periods_and_returns_zero_for_empty_selection(
     overview(env, start="2025-11-01", end="2026-11-01", expected=422)
     overview(env, currency="JPY", expected=422)
     overview(env, operation_code="FAKE", expected=422)
+
+    class TodayInMarch(date):
+        @classmethod
+        def today(cls):
+            return cls(2027, 3, 15)
+
+    monkeypatch.setattr(analytics, "date", TodayInMarch)
     create_shipment(env, company_code="MXG", ship_date="2026-11-04")
+    create_shipment(env, company_code="MXG", ship_date="2027-03-04")
+    create_shipment(env, company_code="MXG", ship_date="2027-04-04")
     response = env["client"].get(URL, headers=env["headers"]("manager"))
     assert response.status_code == 200, response.text
     result = response.json()
-    assert result["from_month"] == "2026-06-01" and result["to_month"] == "2026-11-01"
-    assert len(result["trend"]) == 6 and result["trend"][-1]["operations"] == 1
+    assert result["from_month"] == "2027-01-01" and result["to_month"] == "2027-03-01"
+    assert [row["operations"] for row in result["trend"]] == [0, 0, 1]
     empty = overview(env, company="MXT")
     assert empty["summary"]["operations"] == empty["summary"]["billing"]["invoices"] == 0
     assert Decimal(empty["provisions"]["balance"]) == 0

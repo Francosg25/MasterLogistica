@@ -161,10 +161,11 @@ test("historic companies, operation aliases and retired masters stay out of capt
  await expect(company).toHaveValue("MXT");
 });
 
-function setupMetrics(page: Page) {
+async function setupMetrics(page: Page, today = "2026-11-17T12:00:00") {
+  await page.clock.setFixedTime(new Date(today));
   return page.route("**/api/v1/analytics/overview?*", route => {
     const query = new URL(route.request().url()).searchParams;
-    const from = query.get("from_month") ?? "2026-06-01";
+    const from = query.get("from_month") ?? "2026-01-01";
     const to = query.get("to_month") ?? "2026-11-01";
     const currency = query.get("currency") ?? "USD";
     const unit = query.get("business_unit");
@@ -194,6 +195,30 @@ function setupMetrics(page: Page) {
     });
   });
 }
+
+test("metrics uses January through the current month and offers Spanish month selection", async ({ page }) => {
+  await setup(page);
+  await setupMetrics(page, "2027-03-15T12:00:00");
+  const open = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/analytics/overview"));
+  await navigate(page, "Métricas");
+  expect(Object.fromEntries(new URL((await open).url()).searchParams)).toMatchObject({ from_month: "2027-01-01", to_month: "2027-03-01" });
+  await expect(page.getByRole("button", { name: "Mes inicial Enero 2027" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mes final Marzo 2027" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Mes inicial Enero 2027" }).click();
+  const picker = page.getByRole("dialog", { name: "Mes inicial" });
+  await expect(picker.getByLabel("Año")).toHaveValue("2027");
+  await picker.getByRole("combobox", { name: "Mes" }).selectOption({ label: "Febrero" });
+  await picker.getByRole("button", { name: "Aceptar" }).click();
+  const applied = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/analytics/overview"));
+  await page.getByRole("button", { name: "Aplicar", exact: true }).click();
+  expect(new URL((await applied).url()).searchParams.get("from_month")).toBe("2027-02-01");
+
+  await page.clock.setFixedTime(new Date("2027-04-01T12:00:00"));
+  await page.getByRole("button", { name: "Restablecer", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Mes inicial Enero 2027" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mes final Abril 2027" })).toBeVisible();
+});
 
 test("metrics exposes spend shares, filters the dashboard, and exports the selected breakdown", async ({ page }) => {
   await setup(page);
@@ -233,7 +258,10 @@ test("metrics exposes spend shares, filters the dashboard, and exports the selec
   await page.getByRole("button", { name: "Restablecer", exact: true }).click();
   await expect(page.locator(".metric-billing")).toContainText("1,000.00 USD");
   await expect(page.getByRole("button", { name: "Unidad de negocio", exact: true })).toContainText("Todas");
-  await page.getByLabel("Mes inicial").fill("2026-12");
+  await page.getByRole("button", { name: "Mes inicial Enero 2026" }).click();
+  const monthPicker = page.getByRole("dialog", { name: "Mes inicial" });
+  await monthPicker.getByRole("combobox", { name: "Mes" }).selectOption({ label: "Diciembre" });
+  await monthPicker.getByRole("button", { name: "Aceptar" }).click();
   await page.getByRole("button", { name: "Aplicar", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("hasta 12 meses");
 });
@@ -316,7 +344,7 @@ test("supplier charts compare billed, applied and pending amounts and open the f
   const params = new URL((await invoices).url()).searchParams;
   expect(Object.fromEntries(params)).toMatchObject({
     category: "supplier", category_key: "=Proveedor de prueba", currency: "USD",
-    from_month: "2026-06-01", to_month: "2026-11-01",
+    from_month: "2026-01-01", to_month: "2026-11-01",
   });
   await expect(page.locator(".finance-table")).toBeVisible();
   await page.getByRole("button", { name: "Volver a métricas" }).click();
@@ -344,8 +372,8 @@ test("metrics stays within a desktop viewport and opens the selected monthly rep
   await expect(october).toHaveAttribute("aria-pressed", "true");
   await expect(trend.locator(".trend-selection")).toContainText("3 operaciones");
   await trend.getByRole("button", { name: "Ver solo este mes" }).click();
-  await expect(page.getByLabel("Mes inicial")).toHaveValue("2026-10");
-  await expect(page.getByLabel("Mes final")).toHaveValue("2026-10");
+  await expect(page.getByRole("button", { name: "Mes inicial Octubre 2026" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mes final Octubre 2026" })).toBeVisible();
   await expect(trend.getByRole("button", { name: "Ver solo este mes" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   await page.getByRole("button", { name: "Ir al reporte mensual" }).click();

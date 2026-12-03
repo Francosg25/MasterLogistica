@@ -294,6 +294,7 @@
                 [ordering]="ordering()"
                 [showColumnFilters]="showMasterColumnFilters()"
                 [columnFilters]="masterColumnFilters()"
+                [columnWidths]="masterColumnWidths()"
                 [readOnly]="!canEditSheet()"
                 [readOnlyReason]="readOnlyReason()"
                 [practice]="practice()"
@@ -307,6 +308,7 @@
                 (updated)="updateSheetRow($event)"
                 (sorted)="sortMaster($event)"
                 (columnFiltered)="setMasterColumnFilter($event)"
+                (columnResized)="setMasterColumnWidth($event)"
               />
             }
             <footer class="table-footer">

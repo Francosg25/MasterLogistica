@@ -204,12 +204,31 @@ for (const { name, routeName, key, column, sample } of [
       await page.getByLabel("Mes", { exact: true }).fill("2026-10");
     }
     await page.getByRole("combobox", { name: "Moneda", exact: true }).selectOption("USD");
-    await page.getByLabel(name === "Facturas" ? "Factura o referencia" : "Referencia", { exact: true }).fill("DEMO");
+    await page.getByRole("searchbox", { name: `Buscar ${name.toLowerCase()}`, exact: true }).fill("DEMO");
+    await page.getByRole("button", { name: "Más filtros", exact: true }).click();
+    await page.getByLabel("Filtrar por proveedor", { exact: true }).selectOption("supplier-1");
+    await page.getByLabel("Filtrar por empresa", { exact: true }).selectOption("MXG");
+    await page.getByLabel("Filtrar por concepto", { exact: true }).selectOption("FREIGHT");
     await page.getByRole("button", { name: "Consultar", exact: true }).click();
     await expect(page.locator(".finance-pagination")).toContainText("1–20 de 24");
+    const resize = page.getByRole("button", {
+      name: name === "Facturas" ? "Ajustar ancho de Factura / proveedor" : "Ajustar ancho de Referencia / responsable",
+      exact: true,
+    });
+    const header = resize.locator("xpath=ancestor::th");
+    const originalWidth = (await header.boundingBox())!.width;
+    const handle = (await resize.boundingBox())!;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + handle.width / 2 + 75, handle.y + handle.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(async () => (await header.boundingBox())!.width).toBeGreaterThan(originalWidth + 60);
     await page.getByRole("button", { name: "Siguiente", exact: true }).click();
     await expect(page.locator(".finance-pagination")).toContainText("21–24 de 24");
-    expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({ ...period, offset: "20" });
+    expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({
+      ...period, offset: "20", supplier_id: "supplier-1", company_code: "MXG", charge_code: "FREIGHT",
+    });
+    expect((await header.boundingBox())!.width).toBeGreaterThan(originalWidth + 60);
 
     const sort = page.getByRole("button", { name: `Ordenar por ${column}`, exact: true });
     await sort.press("Enter");
@@ -224,6 +243,10 @@ for (const { name, routeName, key, column, sample } of [
     await expect(sort.locator("..")).toHaveAttribute("aria-sort", "ascending");
     await expect(page.locator(".finance-table tbody tr").first()).toContainText("DEMO-0");
     expect(queries.at(-1)!.get("sort_direction")).toBe("asc");
+    await page.getByRole("button", { name: "Limpiar filtros", exact: true }).click();
+    await expect.poll(() => queries.at(-1)!.has("supplier_id")).toBe(false);
+    expect(Object.fromEntries(queries.at(-1)!)).toMatchObject(period);
+    expect([...queries.at(-1)!.keys()]).not.toContain("q");
   });
 }
 
@@ -694,13 +717,13 @@ test("monthly report opens on the final month and preserves the invoice filters 
   const from = page.getByLabel("Mes inicial", { exact: true });
   const to = page.getByLabel("Mes final", { exact: true });
   const consult = page.getByRole("button", { name: "Consultar", exact: true });
-  const invoiceSearch = page.getByLabel("Factura o referencia", { exact: true });
+  const invoiceSearch = page.getByRole("searchbox", { name: "Buscar facturas", exact: true });
   await from.fill("2026-12");
   await to.fill("2026-11");
   await consult.click();
   await expect(page.getByRole("alert")).toContainText("El mes inicial debe ser anterior o igual al mes final");
   await from.fill("2026-10");
-  await page.getByLabel("Factura o referencia", { exact: true }).fill("DEMO-001");
+  await page.getByRole("searchbox", { name: "Buscar facturas", exact: true }).fill("DEMO-001");
   await consult.click();
   await page.getByRole("button", { name: "Ver reporte del mes final", exact: true }).click();
   await expect(page.locator(".report-balances")).toContainText("Viva · parcial");

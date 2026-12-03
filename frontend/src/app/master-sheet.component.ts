@@ -19,6 +19,7 @@ import { Shipment, STATUS, Supplier, OPERATIONS, masterOperationValue, masterSta
 import { MasterPracticeService } from "./master-practice.service";
 import { IconComponent } from "./icon.component";
 import { ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
+import { ColumnResizeHandleComponent } from "./column-resize-handle.component";
 import { masterOptions, masterValue, shipmentValues } from "./master-layout";
 import { MasterField, MasterLayout } from "./types";
 import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
@@ -53,7 +54,7 @@ const ROW_OVERSCAN = 6;
 @Component({
   selector: "master-sheet",
   standalone: true,
-  imports: [IconComponent, SortHeaderComponent, ColumnValueFilterComponent],
+  imports: [IconComponent, SortHeaderComponent, ColumnValueFilterComponent, ColumnResizeHandleComponent],
   templateUrl: "./master-sheet.component.html",
 })
 export class MasterSheetComponent implements OnDestroy {
@@ -66,6 +67,7 @@ export class MasterSheetComponent implements OnDestroy {
   ordering = input<TableOrder>({ key: "", direction: "asc" });
   showColumnFilters = input(false);
   columnFilters = input<Readonly<Partial<Record<string, string[]>>>>({});
+  columnWidths = input<Readonly<Partial<Record<string, number>>>>({});
   readOnly = input(true);
   readOnlyReason = input("Tu perfil permite consultar esta hoja. La edición requiere permisos de Operaciones o Administración.");
   practice = input(false);
@@ -79,6 +81,7 @@ export class MasterSheetComponent implements OnDestroy {
   updated = output<Shipment>();
   sorted = output<TableOrder>();
   columnFiltered = output<{ key: string; values: string[] }>();
+  columnResized = output<{ key: string; width: number }>();
   drafts = signal<Changes>({});
   saving = signal(false);
   error = signal("");
@@ -229,7 +232,13 @@ export class MasterSheetComponent implements OnDestroy {
     try { localStorage.setItem("masterlogistica.sheet-zoom", value); } catch { /* Preference is optional. */ }
     this.focus();
   }
-  tableWidth = computed(() => 44 + this.columns().reduce((sum, column) => sum + column.width * this.zoom() / 100, 0));
+  tableWidth = computed(() => 44 + this.columns().reduce((sum, column) => sum + this.columnWidth(column), 0));
+  columnWidth(column: Column) {
+    return (this.columnWidths()[column.key] ?? column.width) * this.zoom() / 100;
+  }
+  resizeColumn(key: string, width: number) {
+    this.columnResized.emit({ key, width: width * 100 / this.zoom() });
+  }
   ngOnDestroy(): void {
     this.resizeObserver?.disconnect();
     cancelAnimationFrame(this.focusFrame);

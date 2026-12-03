@@ -20,6 +20,7 @@ import { ApiError, ApiService } from "./api.service";
 import { InvoiceImportComponent } from "./invoice-import.component";
 import { ReferenceActivityComponent } from "./reference-activity.component";
 import { IconComponent } from "./icon.component";
+import { ColumnResize, ColumnResizeHandleComponent } from "./column-resize-handle.component";
 import { ReferencePickerComponent } from "./reference-picker.component";
 import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
 import {
@@ -55,7 +56,7 @@ const validMonth = (value: string) => /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(val
 @Component({
   selector: "finance-workspace",
   standalone: true,
-  imports: [ReactiveFormsModule, InvoiceImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent],
+  imports: [ReactiveFormsModule, InvoiceImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent],
   templateUrl: "./finance-workspace.component.html",
 })
 export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
@@ -79,6 +80,8 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   private injector = inject(Injector);
   private fb = new FormBuilder().nonNullable;
   loading = signal(false);
+  readonly extraFiltersOpen = signal(false);
+  private readonly columnWidths = signal<Partial<Record<"invoices" | "provisions", number[]>>>({});
   busy = signal(false);
   error = signal("");
   notice = signal("");
@@ -157,6 +160,9 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     operation_code: [""],
     status: [""],
     currency: [""],
+    supplier_id: [""],
+    company_code: [""],
+    charge_code: [""],
     actor: [""],
     action: [""],
     date_from: [""],
@@ -222,6 +228,8 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     if (Object.keys(changes).every(key => key === "suppliers")) return;
     if (changes["section"] || changes["invoiceSelection"]) {
       this.ordering.set({ key: this.invoiceSelection ? "net_amount" : "", direction: "desc" });
+      this.extraFiltersOpen.set(false);
+      this.filters.patchValue({ supplier_id: "", company_code: "", charge_code: "" });
     }
     if (changes["invoiceSelection"] && this.invoiceSelection) {
       afterNextRender(() => {
@@ -328,6 +336,28 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   query(extra: Record<string, string> = {}) {
     return new URLSearchParams({ ...this.applied, ...extra }).toString();
   }
+  get listColumnWidths() {
+    const section = this.section;
+    return section === "invoices" || section === "provisions" ? this.columnWidths()[section] : undefined;
+  }
+  get listTableWidth() {
+    return this.listColumnWidths?.reduce((total, width) => total + width, 0) ?? null;
+  }
+  resizeListColumn({ header, width }: ColumnResize) {
+    const section = this.section;
+    const row = header.parentElement;
+    if (!(row instanceof HTMLTableRowElement) || (section !== "invoices" && section !== "provisions")) return;
+    const widths = this.listColumnWidths ?? Array.from(row.cells, cell => Math.round(cell.getBoundingClientRect().width));
+    this.columnWidths.update(current => ({ ...current, [section]: widths.map((value, index) => index === header.cellIndex ? width : value) }));
+  }
+  toggleExtraFilters() {
+    this.extraFiltersOpen.update(open => !open);
+  }
+  async clearListFilters() {
+    if (this.busy() || this.loading() || !this.canLeave()) return;
+    this.filters.patchValue({ q: "", status: "", currency: "", owner_id: "", operation_code: "", supplier_id: "", company_code: "", charge_code: "" });
+    await this.apply();
+  }
   async apply() {
     if (this.busy()) return;
     const v = this.filters.getRawValue();
@@ -359,10 +389,10 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
             "operation_code",
           ]
         : this.section === "invoices"
-          ? ["q", "status", "currency"]
-          : ["q", "owner_id", "operation_code", "status", "currency"];
+          ? ["q", "status", "currency", "supplier_id", "company_code", "charge_code"]
+          : ["q", "owner_id", "operation_code", "status", "currency", "supplier_id", "company_code", "charge_code"];
     this.applied = Object.fromEntries(
-      keys.map((k) => [k, v[k as keyof typeof v]]).filter(([, v]) => !!v),
+      keys.map((k) => [k, v[k as keyof typeof v].trim()]).filter(([, v]) => !!v),
     );
     if (this.section === "provisions") this.applied["month"] = this.month;
     if (invoiceList) {
@@ -738,14 +768,16 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     const { demoReport, demoInvoices, demoHistory } =
       await import("./finance-demo");
     if (generation !== this.requestNumber) return;
-    const q = (this.applied["q"] ?? "").toLowerCase(),
-      status = this.applied["status"], currency = this.applied["currency"];
+    const q = (this.applied["q"] ?? "").toLowerCase();
+    const { status, currency, company_code: company, charge_code: concept } = this.applied;
+    const matchesText = (value: string | null | undefined) => (value ?? "").toLowerCase().includes(q);
     if (this.section === "provisions") {
       const rows = demoReport.balances.filter(
         (r) =>
-          r.reference.toLowerCase().includes(q) &&
+          [r.reference, r.supplier_name, r.owner_name].some(matchesText) &&
           (!status || r.status === status) &&
-          (!currency || r.currency === currency),
+          (!currency || r.currency === currency) &&
+          (!company || r.company_code === company) && (!concept || r.charge_code === concept),
       );
       this.balances.set(this.orderDemoRows(rows).slice(this.offset(), this.offset() + this.limit));
       this.totals.set(
@@ -780,10 +812,11 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
         : demoInvoices.filter(
           (r) =>
             r.accounting_period >= from_month && r.accounting_period <= to_month &&
-            (r.invoice_number.toLowerCase().includes(q) ||
-              r.lines.some((l) => l.reference?.toLowerCase().includes(q))) &&
+            ([r.invoice_number, r.supplier_name].some(matchesText) ||
+              r.lines.some(line => (!concept || line.charge_code === concept) && matchesText(line.reference))) &&
             (!status || r.status === status) &&
-            (!currency || r.currency === currency),
+            (!currency || r.currency === currency) &&
+            (!company || r.company_code === company) && (!concept || r.lines.some(line => line.charge_code === concept)),
         );
       if (generation !== this.requestNumber) return;
       this.invoices.set(this.orderDemoRows(rows).slice(this.offset(), this.offset() + this.limit));

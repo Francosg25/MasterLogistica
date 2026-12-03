@@ -1084,6 +1084,19 @@ test("reference column D scrolls together with the other data columns", async ({
   await page.keyboard.press("ArrowLeft");
   await expect(reference).toBeFocused();
   await expect(page.locator(".cell-address")).toHaveText("D1");
+
+  const handle = page.getByRole("button", { name: "Ajustar ancho de Reference", exact: true });
+  await handle.scrollIntoViewIfNeeded();
+  const edge = (await handle.boundingBox())!;
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(edge.x + edge.width / 2 + 68, edge.y + edge.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await reference.boundingBox())!.width).toBeGreaterThan(before!.width + 60);
+  const sort = page.getByRole("button", { name: "Ordenar por Reference", exact: true });
+  await sort.click();
+  await expect(sort.locator("..")).toHaveAttribute("aria-sort", "ascending");
+  expect((await reference.boundingBox())!.width).toBeGreaterThan(before!.width + 60);
 });
 
 test("master explains server permissions instead of enabling editing from the displayed role", async ({ page }) => {

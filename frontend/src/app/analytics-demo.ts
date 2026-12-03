@@ -51,7 +51,7 @@ export function demoAnalyticsInvoices({ query, category }: InvoiceSelection): In
 }
 
 export function demoAnalytics(query: AnalyticsQuery): AnalyticsOverview {
-  const from = query.from_month || "2026-05";
+  const from = query.from_month || "2026-01";
   const to = query.to_month || "2026-10";
   const groups: Record<Breakdown, Map<string, MetricRow>> = {
     business_unit: new Map(), operation: new Map(), reference: new Map(), concept: new Map(), supplier: new Map(), status: new Map(),

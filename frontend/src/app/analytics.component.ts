@@ -4,6 +4,7 @@ import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
 import { ApiService } from "./api.service";
 import { AnalyticsOverview, AnalyticsQuery, Breakdown, Currency, InvoiceSelection, MetricRow, UNASSIGNED, analyticsParams } from "./analytics.types";
 import { ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
+import { AnalyticsMonthPickerComponent } from "./analytics-month-picker.component";
 import { IconComponent } from "./icon.component";
 import { SortDirection, SortHeaderComponent } from "./sort-header.component";
 import { Catalogs, OPERATIONS, STATUS } from "./types";
@@ -41,7 +42,7 @@ const defaults: AnalyticsQuery = {
 @Component({
   selector: "logistics-analytics",
   standalone: true,
-  imports: [ReactiveFormsModule, IconComponent, SortHeaderComponent, ColumnValueFilterComponent, NgTemplateOutlet],
+  imports: [ReactiveFormsModule, IconComponent, SortHeaderComponent, ColumnValueFilterComponent, AnalyticsMonthPickerComponent, NgTemplateOutlet],
   templateUrl: "./analytics.component.html",
   styleUrl: "../analytics.css",
   encapsulation: ViewEncapsulation.None,
@@ -214,7 +215,12 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     this.loading.set(true);
     this.error.set("");
     const query = { ...values, reference: values.reference.trim() };
-    if (defaultPeriod) query.from_month = query.to_month = "";
+    if (defaultPeriod && !this.demo) {
+      const today = new Date();
+      const year = today.getFullYear();
+      query.from_month = `${year}-01`;
+      query.to_month = `${year}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+    }
     try {
       const result = this.demo
         ? (await import("./analytics-demo")).demoAnalytics(query)
