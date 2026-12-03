@@ -394,7 +394,7 @@ def filtered_shipments(
 
 
 @router.get("/masters/owners", tags=["Masters"])
-def master_owners(session: DB, user: Actor):
+def master_owners(session: DB, user: Actor, request: Request):
     statement = (
         select(User)
         .where(User.analyst_code.in_(MASTER_ANALYST_CODES.values()), User.is_active.is_(True))
@@ -406,15 +406,20 @@ def master_owners(session: DB, user: Actor):
         statement = statement.where(
             or_(User.analyst_code.is_not(None), User.id.in_(select(Shipment.owner_id)))
         )
-    return [
-        {
+    sources = request.app.state.settings.master_excel_sources if can_edit_masters(user) else {}
+    owners = []
+    for row in session.scalars(statement):
+        code = layout_code(row)
+        entry = {
             "id": row.id,
             "display_name": row.display_name,
             "analyst_code": row.analyst_code,
-            "layout_code": layout_code(row),
+            "layout_code": code,
         }
-        for row in session.scalars(statement)
-    ]
+        if source := sources.get(code):
+            entry["source_workbook"] = source.name
+        owners.append(entry)
+    return owners
 
 
 @router.get("/shipments/summary", tags=["Masters"])

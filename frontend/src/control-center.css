@@ -196,6 +196,7 @@
 .workspace.master-workspace:not(.sheet-focus) .topbar { height: 52px; min-height: 52px; }
 .workspace.master-workspace .master-toolbar { padding: 1px 0; flex-wrap: wrap; }
 .workspace.master-workspace .master-selector select { border-radius: 8px; }
+.master-selector .master-workbook-refresh { white-space: nowrap; }
 .master-quick-search {
   display: flex; align-items: center; gap: 5px; flex: 1 1 220px;
   max-width: 350px; min-width: 0;

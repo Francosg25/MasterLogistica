@@ -391,6 +391,20 @@ Los tipos de operación y estados se guardan aunque no pertenezcan a una lista; 
 
 **Datos del Excel** muestra las columnas originales y los últimos valores guardados de las fórmulas. Los encabezados se reconocen en español e inglés aunque cambien de orden. Para encabezados repetidos como BL, conserva las posiciones T y AE del formato original o usa títulos distintos.
 
+### Actualizar desde un Excel compartido
+
+Crea `masters-excel.json` junto a `INICIAR_LOCAL.cmd`. Usa una ruta absoluta por master y reinicia el piloto o la API para cargar la configuración.
+
+```json
+{
+  "DENI": "X:/Carpeta compartida/MASTER REFERENCE 2025 draft Deni.xlsx"
+}
+```
+
+Puedes agregar `MAG`, `NAT`, `ANDREA` y `ALEXA` con sus archivos. Si la API se ejecuta como servicio de Windows, usa la ruta UNC con el servidor y el recurso compartido, por ejemplo `//SERVIDOR/RECURSO/Carpeta/archivo.xlsx`. La cuenta que ejecuta la API necesita acceso de lectura. Una instalación que administra su configuración por variables de entorno puede usar `MASTER_EXCEL_SOURCES` con el mismo JSON.
+
+En **Referencias**, selecciona un master con archivo asignado y pulsa **Actualizar desde Excel** junto al selector. Se lee la versión guardada del archivo, se aplican las filas válidas y se muestra el total de filas **Por revisar**, con su motivo y la descarga de pendientes. Si el libro tiene varias hojas compatibles sin una plantilla principal, elige la hoja para continuar.
+
 ## Provisiones, facturas e historial
 
 El menú principal incorpora **Provisiones**, **Facturas** e **Historial**. La demostración incluye ejemplos financieros ficticios de octubre de 2026 y continúa siendo de solo lectura.

@@ -107,6 +107,12 @@
                   }
                 </select></label
               >
+              @if (canCreate() && masterWorkbook(); as workbook) {
+                <button class="button secondary master-workbook-refresh" type="button" (click)="openMasterImport(true)"
+                  [disabled]="loading() || sheet?.saving()" [title]="'Actualizar desde ' + workbook">
+                  <app-icon name="refresh" /> Actualizar desde Excel
+                </button>
+              }
               @if (masterReady()) {
                 <span class="access-label">{{
                   practice() ? "Práctica editable" : canWrite() ? "Edición habilitada" : "Solo lectura"

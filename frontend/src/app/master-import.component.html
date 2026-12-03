@@ -1,17 +1,21 @@
 <dialog #window class="master-excel" aria-labelledby="excel-master-title" (cancel)="close($event)">
+  @let linked = !!target().sourceWorkbook;
   <header class="excel-head">
-    <div><span class="section-kicker"><app-icon name="upload" /> Master de {{ target().name }}</span>
+    <div><span class="section-kicker"><app-icon [name]="linked ? 'refresh' : 'upload'" /> Master de {{ target().name }}</span>
       <h2 id="excel-master-title">Actualizar master desde Excel</h2>
-      <p>Compara el archivo con este master. Revisa qué filas se agregarán o cambiarán antes de guardar.</p>
+      @if (!linked) { <p>Compara el archivo con este master. Revisa qué filas se agregarán o cambiarán antes de guardar.</p> }
     </div>
-    <button class="button secondary" type="button" (click)="close()" [disabled]="posting()">Cerrar importación</button>
+    <button class="button secondary" type="button" (click)="close()" [disabled]="posting()">{{ linked ? 'Cerrar' : 'Cerrar importación' }}</button>
   </header>
   <div class="excel-body">
+    @if (!linked || (!busy() && !posting() && !completed())) {
     <section class="excel-source" aria-label="Archivo y hoja de origen">
+      @if (!linked) {
       <label for="master-excel-file" class="excel-file">Archivo del master
         <span class="excel-file-action"><app-icon name="upload" />{{ file() ? 'Cambiar archivo' : 'Seleccionar Excel' }}</span>
         <input id="master-excel-file" class="sr-only" type="file" accept=".xlsx" autofocus (change)="choose($event)" [disabled]="busy() || posting()" />
       </label>
+      }
       @if (sheets().length) {
         <label for="master-excel-sheet">Hoja
           <select id="master-excel-sheet" [ngModel]="sheet()" (ngModelChange)="sheet.set($event); optionsChanged()" [disabled]="busy() || posting()">
@@ -25,18 +29,27 @@
           <option value="">Solo usar la del Excel</option><option value="MXG">MXG</option><option value="MXT">MXT</option>
         </select>
       </label>
-      <button class="button secondary" type="button" (click)="analyze()" [disabled]="!file() || busy() || posting() || (sheets().length > 1 && !sheet())">Revisar Excel</button>
+      <button class="button secondary" type="button" (click)="analyze()" [disabled]="!file() || busy() || posting() || (sheets().length > 1 && !sheet())">
+        {{ linked ? 'Actualizar Excel' : 'Revisar Excel' }}
+      </button>
     </section>
+    }
     <p class="excel-source-caption">{{ file() || 'Formato .xlsx · Hasta 128 MB y 10,000 filas con referencia por hoja' }}</p>
-    @if (busy()) {
+    @if (busy() || (linked && posting())) {
       <p class="excel-feedback" role="status"><span class="spinner"></span>
-        {{ progress() === null ? 'Leyendo y comparando el Excel…' : 'Enviando Excel ' + progress() + '%' }}
+        {{ posting() ? 'Guardando cambios…' : progress() === null ? 'Leyendo y comparando el Excel…' : 'Enviando Excel ' + progress() + '%' }}
       </p>
     }
     @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+    @if (completed(); as summary) {
+      <p class="success" role="status">
+        Agregadas <strong>{{ summary.imported }}</strong> · Actualizadas <strong>{{ summary.updated }}</strong> ·
+        Sin cambios <strong>{{ summary.unchanged }}</strong> · Por revisar <strong>{{ summary.skipped }}</strong>
+      </p>
+    }
     @if (review(); as result) {
       @if (!result.sheet) {
-        <p class="notice">Encontramos varias hojas compatibles. Elige cuál quieres importar y pulsa <strong>Revisar Excel</strong>.</p>
+        <p class="notice">Encontramos varias hojas compatibles. Elige la hoja y pulsa <strong>{{ linked ? 'Actualizar Excel' : 'Revisar Excel' }}</strong>.</p>
       } @else {
         <div class="excel-review-header">
           <div>
@@ -113,10 +126,12 @@
       </div>
     }
   </div>
+  @if (!linked) {
   <footer class="excel-footer">
     <span aria-live="polite">{{ posting() ? 'Guardando cambios…' : rowsToReview().length ? 'Corrige las filas por revisar y vuelve a cargar el Excel.' : 'Las celdas vacías se omiten.' }}</span>
     <button class="button primary" type="button" (click)="confirm()" [disabled]="busy() || posting() || !pending()">
       <app-icon name="save" /> {{ pending() ? 'Aplicar a ' + pending() + (pending() === 1 ? ' fila' : ' filas') : 'Aplicar cambios' }}
     </button>
   </footer>
+  }
 </dialog>

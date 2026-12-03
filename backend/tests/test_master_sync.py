@@ -148,6 +148,55 @@ def test_reupload_updates_original_records_with_reordered_rows(local_financial_e
     assert get(env, SHIPMENTS)["total"] == 5
 
 
+def test_associated_workbook_reuses_review_and_confirm(local_financial_environment, tmp_path):
+    env = local_financial_environment
+    filename = "Master ALEXA.xlsx"
+    source = tmp_path / "Carpeta compartida" / filename
+    source.parent.mkdir()
+    env["app"].state.settings.master_excel_sources = {"ALEXA": source}
+    assert get(env, "/api/v1/masters/owners")[0]["source_workbook"] == filename
+    assert all(
+        "source_workbook" not in owner for owner in get(env, "/api/v1/masters/owners", "manager")
+    )
+    confirm(env, preview(env, {2: row(121, G="Inicial")}, filename=filename))
+    initial = get(env, SHIPMENTS)["items"][0]
+    body = {"owner_id": str(env["users"]["one"]["id"])}
+
+    def connected(*, role="one", status=200, **options):
+        response = env["client"].post(
+            f"{WORKBOOK}/source-preview", json={**body, **options}, headers=env["headers"](role)
+        )
+        assert response.status_code == status, response.text
+        return response.json()
+
+    assert "No se encontró" in connected(status=422)["detail"]
+    contents = book(
+        {
+            "Master template": {
+                1: HEADER,
+                2: row(121, G="Actualizado"),
+                3: row(122, 58, G="Nuevo"),
+                4: row(123, 59, F="", G="Falta empresa"),
+            }
+        }
+    )
+    source.write_bytes(contents)
+    connected(role="two", status=403)
+    connected(role="manager", status=403)
+    connected(path=str(tmp_path / "Otro.xlsx"), status=422)
+    review = connected()
+    assert review["counts"] == {"NEW": 1, "UPDATE": 1, "UNCHANGED": 0, "REVIEW": 1}
+    assert get(env, SHIPMENTS)["total"] == 1
+    result = confirm(env, review)
+    assert (result["imported"], result["updated"], result["skipped"]) == (1, 1, 1)
+    assert get(env, f"{SHIPMENTS}/{initial['id']}")["master_data"]["part_number"] == "Actualizado"
+    assert get(env, SHIPMENTS)["total"] == 2
+    assert source.read_bytes() == contents
+    repeated = connected()
+    assert repeated["counts"] == {"NEW": 0, "UPDATE": 0, "UNCHANGED": 2, "REVIEW": 1}
+    assert repeated["review_token"] is None
+
+
 def test_upload_checks_access_and_rejects_concurrent_edits(local_financial_environment):
     env = local_financial_environment
     first = preview(env, {2: row(201, G="Inicial")})

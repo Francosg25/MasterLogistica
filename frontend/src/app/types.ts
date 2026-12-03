@@ -39,6 +39,7 @@ export interface Supplier {
 }
 export interface Owner {
   layout_code?: string | null;
+  source_workbook?: string | null;
   analyst_code: number | null;
   id: string;
   display_name: string;

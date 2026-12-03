@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from ipaddress import ip_address
 from pathlib import Path
@@ -11,6 +12,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 
+from app.analysts import MASTER_ANALYST_CODES
 from app.catalogs import BUSINESS_UNIT_CODES, BUSINESS_UNITS, COMPANY_CODES
 
 
@@ -19,6 +21,16 @@ def local_database_url():
     return SecretStr(
         URL.create("sqlite+pysqlite", database=str(path)).render_as_string(hide_password=False)
     )
+
+
+def configured_master_workbooks():
+    config = Path(__file__).resolve().parents[2] / "masters-excel.json"
+    try:
+        return json.loads(config.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        raise ValueError("Revisa la configuración de rutas en masters-excel.json.") from None
 
 
 class Settings(BaseSettings):
@@ -39,6 +51,7 @@ class Settings(BaseSettings):
     allowed_hosts: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1"])
     company_codes: list[str] = Field(default_factory=lambda: list(COMPANY_CODES))
     business_units: dict[str, str] = Field(default_factory=lambda: dict(BUSINESS_UNITS))
+    master_excel_sources: dict[str, Path] = Field(default_factory=configured_master_workbooks)
     enforce_https: bool = False
     trusted_proxy_ips: list[str] = Field(default_factory=list)
     entra_ca_bundle: str | None = None
@@ -69,6 +82,19 @@ class Settings(BaseSettings):
         if not values or any(not v.strip() or len(v) > 32 for v in values):
             raise ValueError("Configure at least one company code, up to 32 characters")
         return values
+
+    @field_validator("master_excel_sources")
+    @classmethod
+    def valid_master_workbooks(cls, sources):
+        workbooks = {code.strip().upper(): path for code, path in sources.items()}
+        if len(workbooks) != len(sources) or workbooks.keys() - MASTER_ANALYST_CODES.keys():
+            raise ValueError("Asigna una sola ruta por master: DENI, MAG, NAT, ANDREA o ALEXA.")
+        if any(
+            not path.is_absolute() or path.suffix.lower() != ".xlsx" or len(path.name) > 255
+            for path in workbooks.values()
+        ):
+            raise ValueError("Cada master necesita la ruta absoluta a un archivo .xlsx.")
+        return workbooks
 
     @field_validator("trusted_proxy_ips")
     @classmethod

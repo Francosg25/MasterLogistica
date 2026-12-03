@@ -222,6 +222,7 @@ export class AppComponent implements OnInit {
       `Tu perfil de ${this.roleName()} permite consultar los masters. La edición operativa corresponde a Operaciones y Administración.`;
   });
   masterOwner = signal("");
+  readonly masterWorkbook = computed(() => this.owners().find(owner => owner.id === this.masterOwner())?.source_workbook);
   masterLayout = computed(() => ownerLayout(this.catalog(), this.owners().find(owner => owner.id === this.masterOwner())));
   editorLayout = computed(() => ownerLayout(this.catalog(), this.owners().find(owner => owner.id === (this.selected()?.owner_id || this.masterOwner()))));
   masterReady = computed(
@@ -579,23 +580,25 @@ export class AppComponent implements OnInit {
       ? String(this.summary()!.by_status[status] ?? 0)
       : "—";
   }
-  openMasterImport(): void {
-    if (!this.canCreate() || this.loading() || this.sheet?.saving()) return;
+  openMasterImport(fromSource = false): void {
+    if (!this.canCreate() || this.loading() || this.sheet?.saving() || this.masterImport()) return;
     if (this.sheet?.dirtyCount() || this.sheet?.editing()) {
       this.notice.set("Guarda o descarta las celdas pendientes antes de importar un Excel.");
       return;
     }
     const id = this.masterOwner();
-    this.masterImport.set({ id, name: this.ownerName(id) });
+    const sourceWorkbook = fromSource ? this.masterWorkbook() ?? undefined : undefined;
+    if (fromSource && !sourceWorkbook) return;
+    this.masterImport.set({ id, name: this.ownerName(id), sourceWorkbook });
   }
   async masterImported(result: { imported: number; updated: number; skipped: number }): Promise<void> {
-    this.masterImport.set(null);
+    if (!this.masterImport()?.sourceWorkbook) this.masterImport.set(null);
     const messages = [];
     if (result.imported) messages.push(`${result.imported} ${result.imported === 1 ? "registro agregado" : "registros agregados"}`);
     if (result.updated) messages.push(`${result.updated} ${result.updated === 1 ? "registro actualizado" : "registros actualizados"}`);
     if (result.skipped) messages.push(`${result.skipped} ${result.skipped === 1 ? "fila por revisar" : "filas por revisar"}`);
-    this.notice.set(messages.join(" · "));
-    await this.refresh();
+    this.notice.set(messages.join(" · ") || "El master ya está actualizado.");
+    if (result.imported || result.updated) await this.refresh();
   }
   openCreate(): void {
     if (!this.canCreate()) return;

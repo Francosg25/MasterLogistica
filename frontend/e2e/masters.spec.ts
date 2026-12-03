@@ -109,6 +109,7 @@ async function mock(
     suppliers?: Supplier[];
     profiles?: boolean;
     masterImport?: boolean;
+    sourceWorkbook?: string;
   } = {},
 ) {
   let rows = options.empty
@@ -179,6 +180,7 @@ async function mock(
             display_name:
               i === 0 ? "Analista de prueba" : `Integrante ${i + 1}`,
             analyst_code: options.profiles ? [3, 1, 5, 4, 2][i] : i + 1,
+            source_workbook: i === 0 ? options.sourceWorkbook : undefined,
           }),
         ),
       );
@@ -227,7 +229,7 @@ async function mock(
       }
       return row ? json(row) : json({ detail: "Not found" }, 404);
     }
-    if (options.masterImport && path === "/masters/import/workbook/preview") {
+    if (options.masterImport && ["/masters/import/workbook/preview", "/masters/import/workbook/source-preview"].includes(path)) {
       const existing = rows.find(row => row.id === "shipment-0");
       return json({
         sheet: "Master anual", sheets: ["Master anual"], header_row: 4,
@@ -1286,6 +1288,25 @@ test("SEC stays automatic while choice cells support dropdown edits and validate
   const dialog = page.getByRole("dialog");
   await expect(dialog.locator('[data-field="master.currency"] select')).toHaveValue("USD");
   await expect(dialog.getByLabel("I/O", { exact: true })).toHaveValue("O");
+});
+
+test("the master selector refreshes its associated Excel and shows rows that need review", async ({ page }) => {
+  const filename = "MASTER REFERENCE 2025 draft Deni.xlsx";
+  const requests = await mock(page, { profiles: true, count: 2, masterImport: true, sourceWorkbook: filename });
+  const selector = page.getByRole("region", { name: "Selección de master" });
+  await selector.getByRole("button", { name: "Actualizar desde Excel", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
+  await expect(dialog.getByRole("status")).toContainText("Agregadas 1 · Actualizadas 1 · Sin cambios 0 · Por revisar 1");
+  await expect(dialog).toContainText(filename);
+  await expect(dialog.getByRole("region", { name: "Vista previa de registros" })).toContainText("Empresa: indica MXG o MXT");
+  await expect(dialog.getByLabel("Archivo del master")).toHaveCount(0);
+  expect(requests.filter(req => req.path.startsWith("/masters/import/workbook/")).map(req => [req.path, req.body])).toEqual([
+    ["/masters/import/workbook/source-preview", { owner_id: "owner-1" }],
+    ["/masters/import/workbook/confirm", { review_token: "00000000-0000-4000-8000-000000000001" }],
+  ]);
+  await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
+  await expect(cell(page, 0, "reference_raw")).toHaveText("RM3-0458SI26-M23-MAT");
+  await expect(cell(page, 1, "destination")).toHaveText("Manzanillo, Colima");
 });
 
 test("a master can append reviewed Excel rows from an empty sheet", async ({ page }) => {

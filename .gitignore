@@ -18,6 +18,7 @@ build/
 *.pdf
 *.docx
 *.business-units.json
+/masters-excel.json
 upload/
 data/
 .idea/

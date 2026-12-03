@@ -10,6 +10,7 @@ from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from stat import S_ISREG
 from tempfile import TemporaryDirectory
 from threading import Lock
 from time import monotonic
@@ -66,11 +67,14 @@ EXPIRY = 30 * 60
 MAX_REVIEWS = 8
 
 
-class UploadOptions(Schema):
+class WorkbookSelection(Schema):
     owner_id: UUID
-    filename: Annotated[str, Field(min_length=1, max_length=255)]
     sheet: Annotated[str, Field(max_length=100)] | None = None
     default_company: Annotated[str, Field(pattern="^(MXG|MXT)$")] | None = None
+
+
+class UploadOptions(WorkbookSelection):
+    filename: Annotated[str, Field(min_length=1, max_length=255)]
 
 
 class StartWorkbookUpload(UploadOptions):
@@ -612,15 +616,19 @@ def preview_workbook(app, actor_id, code, options, workbook, digest):
         }
 
 
-def upload_access(session, user, options):
-    actor_id = user.id
-    owner = master_owner(session, user, options.owner_id)
-    code = layout_code(owner)
-    mentions = set(key(Path(options.filename).stem).split()) & MASTER_ANALYST_CODES.keys()
+def check_workbook_name(code, filename):
+    mentions = set(key(Path(filename).stem).split()) & MASTER_ANALYST_CODES.keys()
     if code not in LAYOUTS or (len(mentions) == 1 and code not in mentions):
         raise HTTPException(
             422, "El archivo corresponde a otro master. Revisa el responsable seleccionado."
         )
+
+
+def upload_access(session, user, options):
+    actor_id = user.id
+    owner = master_owner(session, user, options.owner_id)
+    code = layout_code(owner)
+    check_workbook_name(code, options.filename)
     session.rollback()  # Release SQLite's transaction before streaming or parsing the workbook.
     return actor_id, code
 
@@ -641,6 +649,65 @@ def review_upload(app, actor_id, code, options, path, digest):
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
     return preview_workbook(app, actor_id, code, options, workbook, digest)
+
+
+def source_access(session, user, selection, sources):
+    actor_id = user.id
+    owner = master_owner(session, user, selection.owner_id)
+    code = layout_code(owner)
+    source = sources.get(code)
+    if source is None:
+        raise HTTPException(422, "Este master todavía no tiene un Excel asociado.")
+    check_workbook_name(code, source.name)
+    options = UploadOptions(filename=source.name, **selection.model_dump())
+    session.rollback()
+    return actor_id, code, options, source
+
+
+def source_version(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def review_source(app, actor_id, code, options, source):
+    with TemporaryDirectory(prefix="master-xlsx-") as temporary:
+        path = Path(temporary) / "workbook.xlsx"
+        digest, total = hashlib.sha256(), 0
+        try:
+            before = source.stat()
+            if not S_ISREG(before.st_mode):
+                raise HTTPException(422, "La ruta del master debe apuntar a un archivo .xlsx.")
+            if before.st_size > MAX_MASTER_FILE:
+                raise HTTPException(413, "El archivo supera 128 MB.")
+            with source.open("rb") as workbook, path.open("wb") as output:
+                while block := workbook.read(1024 * 1024):
+                    total += len(block)
+                    if total > MAX_MASTER_FILE:
+                        raise HTTPException(413, "El archivo supera 128 MB.")
+                    digest.update(block)
+                    output.write(block)
+            if total != before.st_size or source_version(before) != source_version(source.stat()):
+                raise HTTPException(409, "El Excel cambió mientras se leía. Vuelve a actualizar.")
+        except FileNotFoundError:
+            raise HTTPException(
+                422, "No se encontró el Excel asociado. Revisa la ruta configurada en el servidor."
+            ) from None
+        except OSError:
+            raise HTTPException(
+                422, "No se pudo leer el Excel asociado. Revisa el acceso a la carpeta compartida."
+            ) from None
+        return review_upload(app, actor_id, code, options, path, digest.hexdigest())
+
+
+@router.post("/source-preview")
+async def preview_source(
+    data: WorkbookSelection, request: Request, session: DB, user: MasterWriter
+):
+    app = request.app
+    target = await run_in_threadpool(
+        source_access, session, user, data, app.state.settings.master_excel_sources
+    )
+    async with app.state.workbook_reviews.uploads:
+        return await run_in_threadpool(review_source, app, *target)
 
 
 @router.post("/uploads/{upload_id}")
