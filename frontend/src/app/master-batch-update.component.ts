@@ -68,7 +68,7 @@ export class MasterBatchUpdateComponent implements OnInit, AfterViewInit, OnDest
         if (signal.aborted) break;
         this.setStatus(owner, { state: "updating" });
         try {
-          const review = await previewSourceWorkbook(this.api, { owner_id: owner.id, sheet }, signal);
+          const review = await previewSourceWorkbook(this.api, { owner_id: owner.id, sheet }, signal, { includeRows: false });
           if (signal.aborted) break;
           if (review.sheet) {
             const counts = await applyWorkbookReview(this.api, review);

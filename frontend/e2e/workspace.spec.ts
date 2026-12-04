@@ -89,6 +89,7 @@ test("one action updates the linked masters from Inicio and reports results inde
         pending: body.review_token === pending.id ? 7 : 0, unchanged: 0,
       }, status: 201 });
     }
+    expect(new URL(route.request().url()).searchParams.get("include_rows")).toBe("false");
     requested.push(body);
     if (body.owner_id === missing.id && missingReads++ === 0) {
       return route.fulfill({ json: { detail: "No se encontró el Excel asociado." }, status: 422 });

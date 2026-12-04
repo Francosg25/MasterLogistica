@@ -35,8 +35,11 @@ export interface WorkbookResult {
   sheet: string;
 }
 
-export function previewSourceWorkbook(api: ApiService, options: WorkbookSelection, signal: AbortSignal) {
-  return api.request<WorkbookPreview>("/masters/import/workbook/source-preview", "POST", options, signal);
+export function previewSourceWorkbook(
+  api: ApiService, options: WorkbookSelection, signal: AbortSignal, { includeRows = true } = {},
+) {
+  const endpoint = "/masters/import/workbook/source-preview";
+  return api.request<WorkbookPreview>(includeRows ? endpoint : `${endpoint}?include_rows=false`, "POST", options, signal);
 }
 
 export async function applyWorkbookReview(api: ApiService, review: WorkbookPreview): Promise<WorkbookResult> {

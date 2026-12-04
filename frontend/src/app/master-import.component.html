@@ -34,7 +34,7 @@
       </button>
     </section>
     }
-    <p class="excel-source-caption">{{ file() || 'Formato .xlsx · Hasta 128 MB y 10,000 filas con datos por hoja' }}</p>
+    <p class="excel-source-caption">{{ file() || 'Formato .xlsx · Hasta 128 MB' }}</p>
     @if (busy() || (linked && posting())) {
       <p class="excel-feedback" role="status"><span class="spinner"></span>
         {{ posting() ? 'Guardando cambios…' : progress() === null ? 'Leyendo y comparando el Excel…' : 'Enviando Excel ' + progress() + '%' }}

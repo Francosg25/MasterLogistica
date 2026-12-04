@@ -214,6 +214,45 @@ def test_associated_workbook_reuses_review_and_confirm(local_financial_environme
     assert repeated["review_token"] is None
 
 
+def test_large_associated_workbook_saves_every_row_beyond_ten_thousand(
+    local_financial_environment, tmp_path
+):
+    env = local_financial_environment
+    source = tmp_path / "Master ALEXA.xlsx"
+    env["app"].state.settings.master_excel_sources = {"ALEXA": source}
+    total = 10_025
+    rows = {number + 1: row(number, number, G=f"NP-{number}") for number in range(1, total + 1)}
+    rows[total + 1]["Z"] = ("NA()", "#N/A")
+    rows[total + 2] = {"B": str(total + 1), "G": "Fila que necesita referencia"}
+    rows[total + 3] = {"B": str(total + 2), "Z": ("NA()", "#N/A")}
+    source.write_bytes(book({"Master template": {1: HEADER, **rows}}))
+    owner = {"owner_id": str(env["users"]["one"]["id"])}
+
+    def source_preview():
+        response = env["client"].post(
+            f"{WORKBOOK}/source-preview",
+            params={"include_rows": "false"},
+            json=owner,
+            headers=env["headers"]("one"),
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    review = source_preview()
+    assert review["rows"] == []
+    assert review["counts"] == {"NEW": total - 1, "UPDATE": 0, "UNCHANGED": 0, "REVIEW": 2}
+    result = confirm(env, review)
+    assert (result["imported"], result["updated"], result["pending"]) == (total, 0, 2)
+    assert get(env, SHIPMENTS)["total"] == total
+    saved = get(env, f"{WORKBOOK}/pending", **owner)[0]["rows"]
+    assert [(item["row"], item["reference"]) for item in saved] == [
+        (total + 1, rows[total + 1]["D"]),
+        (total + 2, ""),
+    ]
+    assert saved[0]["values"]["Z"] == "#N/A"
+    assert source_preview()["review_token"] is None
+
+
 def test_pending_cells_are_saved_and_valid_parts_are_integrated(local_financial_environment):
     env = local_financial_environment
     owner = {"owner_id": str(env["users"]["one"]["id"])}

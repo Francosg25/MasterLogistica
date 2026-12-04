@@ -386,7 +386,7 @@ Los tipos de operación y estados se guardan aunque no pertenezcan a una lista; 
 ## Actualizar un master desde Excel
 
 1. Selecciona el master de destino en **Referencias**. Abre **Herramientas → Actualizar desde Excel** en la hoja, o usa **Importar Excel** en la barra superior.
-2. Sube la versión reciente del `.xlsx` (hasta **128 MB** y **10,000 filas con datos** por hoja). La revisión usa **Master template** si está disponible. Si el libro tiene varias hojas compatibles sin una plantilla principal, elige la hoja y pulsa **Revisar Excel**.
+2. Sube la versión reciente del `.xlsx` (hasta **128 MB**). La revisión usa **Master template** si está disponible. Si el libro tiene varias hojas compatibles sin una plantilla principal, elige la hoja y pulsa **Revisar Excel**.
 3. Revisa **Modificadas**, **Nuevas**, **Sin cambios** y **Por revisar**. En cada modificada puedes comparar el valor actual con el nuevo. La referencia identifica el embarque. Para cambiar su nombre, se necesita un SEC reconocible y único en el mismo archivo y hoja. Las referencias con varias filas se distinguen por sus SEC originales.
 4. Pulsa **Aplicar** para guardar las filas del Excel en un solo lote. Se aplican los datos válidos de las referencias identificadas y se agregan las nuevas que tienen sus datos obligatorios. Cada operación conserva su identidad, documentos y vínculos financieros. Los valores vacíos se omiten y las filas ausentes del Excel siguen registradas. Las celdas iguales a la carga anterior conservan cualquier edición posterior hecha en la web.
 

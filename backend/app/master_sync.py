@@ -32,7 +32,6 @@ from app.finance import audit_event
 from app.master_excel import (
     AUTOMATIC,
     ERROR_VALUES,
-    MAX_RECORDS,
     ROW_MARKERS,
     STATUSES,
     Headers,
@@ -262,8 +261,6 @@ def read_workbook(path, options, code):
                     original_row(cells, formulas, headers),
                 )
             )
-            if len(sheet_rows) > MAX_RECORDS:
-                raise ValueError("Importa hasta 10,000 filas con datos por hoja.")
         return Workbook(list(choices), sheet, headers, workbook.date1904, sheet_rows)
 
 
@@ -652,7 +649,7 @@ def pending_workbooks(owner_id: UUID, session: DB, user: Actor):
     )
 
 
-def preview_workbook(app, actor_id, code, options, workbook, digest):
+def preview_workbook(app, actor_id, code, options, workbook, digest, *, include_rows=True):
     response = {
         "sheets": workbook.choices,
         "sheet": workbook.sheet,
@@ -700,7 +697,7 @@ def preview_workbook(app, actor_id, code, options, workbook, digest):
             ],
             "ignored_columns": workbook.headers.ignored,
             "counts": {status: counts[status] for status in STATUSES_REVIEW},
-            "rows": [plan.public() for plan in plans],
+            "rows": [plan.public() for plan in plans] if include_rows else [],
         }
 
 
@@ -728,7 +725,7 @@ def workbook_options(options: UploadOptions):
     return options.model_copy(update={"filename": filename})
 
 
-def review_upload(app, actor_id, code, options, path, digest):
+def review_upload(app, actor_id, code, options, path, digest, *, include_rows=True):
     if digest is None:
         with path.open("rb") as content:
             digest = hashlib.file_digest(content, "sha256").hexdigest()
@@ -736,7 +733,9 @@ def review_upload(app, actor_id, code, options, path, digest):
         workbook = read_workbook(path, options, code)
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
-    return preview_workbook(app, actor_id, code, options, workbook, digest)
+    return preview_workbook(
+        app, actor_id, code, options, workbook, digest, include_rows=include_rows
+    )
 
 
 def source_access(session, user, selection, sources):
@@ -756,7 +755,7 @@ def source_version(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
-def review_source(app, actor_id, code, options, source):
+def review_source(app, actor_id, code, options, source, *, include_rows=True):
     with TemporaryDirectory(prefix="master-xlsx-") as temporary:
         path = Path(temporary) / "workbook.xlsx"
         digest, total = hashlib.sha256(), 0
@@ -783,19 +782,25 @@ def review_source(app, actor_id, code, options, source):
             raise HTTPException(
                 422, "No se pudo leer el Excel asociado. Revisa el acceso a la carpeta compartida."
             ) from None
-        return review_upload(app, actor_id, code, options, path, digest.hexdigest())
+        return review_upload(
+            app, actor_id, code, options, path, digest.hexdigest(), include_rows=include_rows
+        )
 
 
 @router.post("/source-preview")
 async def preview_source(
-    data: WorkbookSelection, request: Request, session: DB, user: MasterWriter
+    data: WorkbookSelection,
+    request: Request,
+    session: DB,
+    user: MasterWriter,
+    include_rows: bool = True,
 ):
     app = request.app
     target = await run_in_threadpool(
         source_access, session, user, data, app.state.settings.master_excel_sources
     )
     async with app.state.workbook_reviews.uploads:
-        return await run_in_threadpool(review_source, app, *target)
+        return await run_in_threadpool(review_source, app, *target, include_rows=include_rows)
 
 
 @router.post("/uploads/{upload_id}")
