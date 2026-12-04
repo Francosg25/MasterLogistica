@@ -26,7 +26,7 @@ REF = "RM2-0042AI26-M23-MAT"
 XML_NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
 
 
-def book(sheets, *, use1904=False):
+def book(sheets, *, use1904=False, hidden_rows=()):
     """Build small synthetic workbooks with their original column letters, including empty columns."""
     stream = BytesIO()
     with ZipFile(stream, "w", ZIP_DEFLATED) as archive:
@@ -55,7 +55,8 @@ def book(sheets, *, use1904=False):
                         cells += (
                             f'<c r="{ref}" t="inlineStr"><is><t>{escape(str(value))}</t></is></c>'
                         )
-                xml_rows.append(f'<row r="{number}">{cells}</row>')
+                hidden = ' hidden="1"' if number in hidden_rows else ""
+                xml_rows.append(f'<row r="{number}"{hidden}>{cells}</row>')
             archive.writestr(
                 f"xl/worksheets/sheet{i}.xml",
                 f"<worksheet {XML_NS}><sheetData>{''.join(xml_rows)}</sheetData></worksheet>",

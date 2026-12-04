@@ -108,7 +108,7 @@ class Workbook:
                     yield int(node.get("r", index)), node
                     parent.remove(node)
 
-    def row_inputs(self, row, reference_column, data_columns):
+    def row_inputs(self, row, reference_column, marker_columns):
         """Read only the cached reference and nonempty literal inputs used to admit a row."""
         reference, literals = "", {}
         for cell in row:
@@ -116,7 +116,7 @@ class Workbook:
                 continue
             address = cell.get("r", "")
             column = address.rstrip("0123456789")
-            if column == address or (column != reference_column and column not in data_columns):
+            if column == address or column in marker_columns:
                 continue
             if column == reference_column:
                 reference = (self.cell_value(cell) or "").strip()

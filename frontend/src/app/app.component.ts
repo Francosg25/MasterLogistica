@@ -19,6 +19,8 @@ import { masterValue, ownerLayout } from "./master-layout";
 import { MasterImportComponent, MasterImportTarget } from "./master-import.component";
 import { MasterBatchUpdateComponent } from "./master-batch-update.component";
 import { MasterPendingRowsComponent } from "./master-pending-rows.component";
+import { MasterWorkbookSheetComponent } from "./master-workbook-sheet.component";
+import { WorkbookResult, WorkbookSheetChoice } from "./master-workbook";
 import { ApiError, ApiService } from "./api.service";
 import { FinanceWorkspaceComponent } from "./finance-workspace.component";
 import { Section } from "./finance.types";
@@ -60,6 +62,7 @@ import {
     MasterImportComponent,
     MasterBatchUpdateComponent,
     MasterPendingRowsComponent,
+    MasterWorkbookSheetComponent,
   ],
   templateUrl: "./app.component.html",
 })
@@ -230,7 +233,12 @@ export class AppComponent implements OnInit {
   });
   masterOwner = signal("");
   readonly pendingMasterCount = signal(0);
-  readonly showPendingMaster = signal(false);
+  readonly excelSheets = signal<WorkbookSheetChoice[]>([]);
+  private readonly masterSheetView = signal<"operations" | "excel" | "pending" | null>(null);
+  readonly showPendingMaster = computed(() => this.masterSheetView() === "pending");
+  readonly showExcelMaster = computed(() => !!this.excelSheets().length &&
+    (this.masterSheetView() === "excel" || this.masterSheetView() === null));
+  readonly showOperations = computed(() => !this.showExcelMaster() && !this.showPendingMaster());
   readonly masterWorkbook = computed(() => this.owners().find(owner => owner.id === this.masterOwner())?.source_workbook);
   masterLayout = computed(() => ownerLayout(this.catalog(), this.owners().find(owner => owner.id === this.masterOwner())));
   editorLayout = computed(() => ownerLayout(this.catalog(), this.owners().find(owner => owner.id === (this.selected()?.owner_id || this.masterOwner()))));
@@ -268,7 +276,8 @@ export class AppComponent implements OnInit {
     this.masterOwner.set("");
     this.rows.set([]);
     this.pendingMasterCount.set(0);
-    this.showPendingMaster.set(false);
+    this.excelSheets.set([]);
+    this.masterSheetView.set(null);
     this.loading.set(false);
     this.detailLoading.set(false);
     this.modal.set(false);
@@ -500,9 +509,9 @@ export class AppComponent implements OnInit {
     this.showMasterColumnFilters.update(visible => !visible);
     if (!this.showMasterColumnFilters()) this.clearMasterColumnFilters();
   }
-  selectMasterSheet(showPending: boolean): void {
-    if (this.loading() || showPending === this.showPendingMaster() || (this.sheet && !this.sheet.canLeave())) return;
-    this.showPendingMaster.set(showPending);
+  selectMasterSheet(view: "operations" | "excel" | "pending"): void {
+    if (this.loading() || view === this.masterSheetView() || (this.sheet && !this.sheet.canLeave())) return;
+    this.masterSheetView.set(view);
   }
   async sortMaster(order: TableOrder) {
     if (!this.masterReady() || this.loading() || (this.sheet && !this.sheet.canLeave())) return;
@@ -565,7 +574,9 @@ export class AppComponent implements OnInit {
           query.set("sort_by", order.key);
           query.set("sort_direction", order.direction);
         }
-        const sheet = await this.api.request<Page<Shipment> & { pending_review?: number }>(
+        const sheet = await this.api.request<Page<Shipment> & {
+          pending_review?: number; excel_sheets?: WorkbookSheetChoice[];
+        }>(
           `/masters/shipments?${query}`,
           "GET",
           undefined,
@@ -577,7 +588,8 @@ export class AppComponent implements OnInit {
         }
         this.rows.set(sheet.items);
         this.pendingMasterCount.set(sheet.pending_review ?? 0);
-        if (!this.pendingMasterCount()) this.showPendingMaster.set(false);
+        this.excelSheets.set(sheet.excel_sheets ?? []);
+        if (!this.pendingMasterCount() && this.showPendingMaster()) this.masterSheetView.set(null);
       }
     } catch (error) {
       if (request !== this.listRequest) return;
@@ -621,15 +633,19 @@ export class AppComponent implements OnInit {
     this.batchMasterUpdate.set(false);
     await this.openMasterFromHome(ownerId);
     if (this.section() === "masters" && this.masterOwner() === ownerId && this.pendingMasterCount()) {
-      this.selectMasterSheet(true);
+      this.selectMasterSheet("pending");
     }
   }
-  async masterImported(result: { imported: number; updated: number; pending: number }): Promise<void> {
+  async masterImported(result: WorkbookResult): Promise<void> {
     if (!this.masterImport()?.sourceWorkbook) this.masterImport.set(null);
     const messages = [];
     if (result.imported) messages.push(`${result.imported} ${result.imported === 1 ? "registro agregado" : "registros agregados"}`);
     if (result.updated) messages.push(`${result.updated} ${result.updated === 1 ? "registro actualizado" : "registros actualizados"}`);
     if (result.pending) messages.push(`${result.pending} ${result.pending === 1 ? "fila por revisar" : "filas por revisar"}`);
+    if (result.excel_rows !== undefined) {
+      messages.push(`${result.excel_rows} filas en Hoja de Excel`);
+      this.masterSheetView.set("excel");
+    }
     this.notice.set(messages.join(" · ") || "El master ya está actualizado.");
     await this.refresh();
   }
@@ -729,6 +745,7 @@ export class AppComponent implements OnInit {
       );
       this.selected.set(row);
       this.editor?.acceptSaved(row);
+      if (!previous) this.masterSheetView.set("operations");
       this.notice.set(
         previous
           ? "Cambios guardados."

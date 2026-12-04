@@ -117,12 +117,12 @@
               }
               @if (masterReady()) {
                 <span class="access-label">{{
-                  practice() ? "Práctica editable" : canWrite() ? "Edición habilitada" : "Solo lectura"
+                  showExcelMaster() ? "Hoja de Excel" : practice() ? "Práctica editable" : canWrite() ? "Edición habilitada" : "Solo lectura"
                 }}</span>
               }
             </form>
           </section>
-          @if (masterReady() && !showPendingMaster()) {
+          @if (masterReady() && showOperations()) {
             <form class="master-quick-search" role="search" aria-label="Buscar en el master" (submit)="$event.preventDefault(); apply()">
               <div class="master-search-field">
                 <label class="search-label">
@@ -139,7 +139,7 @@
             </form>
           }
           <div class="master-toolbar-actions">
-            @if (masterReady() && !showPendingMaster()) {
+            @if (masterReady() && showOperations()) {
               <button class="button secondary filter-toggle" type="button" (click)="toggleMasterColumnFilters()"
                 [attr.aria-pressed]="showMasterColumnFilters()" [disabled]="loading() || !rows().length || sheet?.saving()"
                 title="Ctrl + Shift + L" aria-keyshortcuts="Control+Shift+L"><app-icon name="filter" /> Filtros de columna</button>
@@ -185,7 +185,7 @@
           </div>
         } @else {
           <section class="masters-panel" aria-label="Hojas del master">
-            <form id="master-filters" class="filters" [hidden]="!filtersVisible() || showPendingMaster()" [formGroup]="filters" (ngSubmit)="apply()">
+            <form id="master-filters" class="filters" [hidden]="!filtersVisible() || !showOperations()" [formGroup]="filters" (ngSubmit)="apply()">
               <div class="filter-main">
                 <label
                   ><span class="sr-only">Estado</span
@@ -284,6 +284,12 @@
               <div class="table-loading" role="status">
                 <span class="spinner"></span>Cargando filas…
               </div>
+            } @else if (!error() && showExcelMaster()) {
+              @defer (on immediate) {
+                <master-workbook-sheet [ownerId]="masterOwner()" [choices]="excelSheets()" [masterName]="ownerName(masterOwner())" />
+              } @loading (after 150ms) {
+                <p class="table-loading" role="status">Cargando hoja de Excel…</p>
+              }
             } @else if (!error() && showPendingMaster()) {
               @defer (on immediate) {
                 <master-pending-rows [ownerId]="masterOwner()" />
@@ -326,31 +332,39 @@
               />
             }
             <footer class="table-footer">
-              @if (pendingMasterCount()) {
+              @if (pendingMasterCount() || excelSheets().length) {
                 <div class="master-sheet-tabs" role="group" aria-label="Cambiar hoja del master">
-                  <button class="sheet-tab" type="button" [attr.aria-pressed]="!showPendingMaster()"
-                    [disabled]="loading() || sheet?.saving()" (click)="selectMasterSheet(false)">
+                  @if (excelSheets().length) {
+                    <button class="sheet-tab" type="button" [attr.aria-pressed]="showExcelMaster()"
+                      [disabled]="loading() || sheet?.saving()" (click)="selectMasterSheet('excel')">
+                      <app-icon name="grid" /> Hoja de Excel
+                    </button>
+                  }
+                  <button class="sheet-tab" type="button" [attr.aria-pressed]="showOperations()"
+                    [disabled]="loading() || sheet?.saving()" (click)="selectMasterSheet('operations')">
                     <app-icon name="grid" /> {{ ownerName(masterOwner()) }} · Vista de operaciones
                   </button>
-                  <button class="sheet-tab" type="button" [attr.aria-pressed]="showPendingMaster()"
-                    [disabled]="loading() || sheet?.saving()" (click)="selectMasterSheet(true)">
-                    Por revisar <strong>{{ pendingMasterCount() }}</strong>
-                  </button>
+                  @if (pendingMasterCount()) {
+                    <button class="sheet-tab" type="button" [attr.aria-pressed]="showPendingMaster()"
+                      [disabled]="loading() || sheet?.saving()" (click)="selectMasterSheet('pending')">
+                      Por revisar <strong>{{ pendingMasterCount() }}</strong>
+                    </button>
+                  }
                 </div>
               } @else {
                 <span class="sheet-tab"><app-icon name="grid" /> {{ ownerName(masterOwner()) }} · Vista de operaciones</span>
               }
-              @if (!loading() && !error() && !showPendingMaster()) {
+              @if (!loading() && !error() && showOperations()) {
                 <span class="sheet-total" aria-live="polite">
                   {{ hasMasterColumnFilters() ? visibleMasterCount() + ' de ' + rows().length : rows().length }}
                   {{ rows().length === 1 ? 'operación' : 'operaciones' }}
                 </span>
               }
-              @if (!showPendingMaster() && hasMasterColumnFilters()) {
+              @if (showOperations() && hasMasterColumnFilters()) {
                 <button class="button subtle clear-column-filters" type="button" [disabled]="sheet?.saving()"
                   (click)="clearMasterColumnFilters()">Quitar filtros de columna</button>
               }
-              @if (!showPendingMaster() && ordering().key) {
+              @if (showOperations() && ordering().key) {
                 <span class="master-order-label" [title]="sortLabel()">Orden: {{ sortLabel() }} · {{ ordering().direction === 'asc' ? 'ascendente' : 'descendente' }}</span>
               }
               @if (notice()) {

@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import select
 
 from app import master_sync, master_uploads
-from app.models import ReconciliationLog, ShipmentIdentifier
+from app.models import MasterPendingWorkbook, ReconciliationLog, ShipmentIdentifier
 from tests.test_local import local_financial_environment as local_financial_environment
 from tests.test_master_import import book, get
 
@@ -110,6 +110,7 @@ def test_reupload_updates_original_records_with_reordered_rows(local_financial_e
         "updated": 2,
         "unchanged": 1,
         "pending": 0,
+        "excel_rows": 4,
         "saved_with_issues": 0,
         "needs_action": 0,
         "ignored_template": 0,
@@ -153,6 +154,82 @@ def test_reupload_updates_original_records_with_reordered_rows(local_financial_e
     assert repeated["counts"] == {"NEW": 0, "UPDATE": 0, "UNCHANGED": 4, "REVIEW": 0}
     assert repeated["review_token"] is None
     assert get(env, SHIPMENTS)["total"] == 5
+
+
+def test_complete_workbook_preserves_excel_sec_hidden_rows_and_conflicts(
+    local_financial_environment,
+):
+    env = local_financial_environment
+    owner_id = str(env["users"]["one"]["id"])
+    header = {**HEADER, "I": "Fecha de embarque"}
+    source = book(
+        {
+            "Master template": {
+                1: header,
+                2: row(2, 43, I=("45000", "45000")),
+                3: row(4, 44),
+                5: row(8, G="Referencia duplicada"),
+                6: row(8, G="Otra fila con el mismo SEC"),
+                9: {"AA": "  Nota sin referencia ni encabezado  "},
+            }
+        },
+        hidden_rows={3},
+    )
+
+    def analyze():
+        response = env["client"].post(
+            f"{WORKBOOK}/preview",
+            params={"owner_id": owner_id, "filename": FILENAME},
+            content=source,
+            headers=env["headers"]("one"),
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    result = confirm(env, analyze())
+    assert (result["imported"], result["needs_action"], result["excel_rows"]) == (2, 3, 5)
+
+    def selections():
+        return get(env, "/api/v1/masters/shipments", owner_id=owner_id, sheet=True)
+
+    sheet = selections()
+    assert sheet["total"] == 2
+    [entry] = sheet["excel_sheets"]
+    path = f"{WORKBOOK}/sheets/{entry['source_key']}"
+    data = get(env, path, owner_id=owner_id)
+    entries = data["rows"]
+    assert [(r["row"], r["values"].get("B"), r["hidden"]) for r in entries] == [
+        (2, "2", False),
+        (3, "4", True),
+        (5, "8", False),
+        (6, "8", False),
+        (9, None, False),
+    ]
+    assert entries[0]["values"]["I"] == "45000"
+    assert entries[0]["display_dates"]["I"] == "2023-03-15"
+    assert entries[-1]["values"]["AA"] == "  Nota sin referencia ni encabezado  "
+    assert entries[2]["values"]["D"] == entries[3]["values"]["D"] == REFERENCE
+    assert all(r["review_state"] == "NEEDS_ACTION" for r in entries[2:])
+    assert get(env, f"{WORKBOOK}/pending", owner_id=owner_id)[0]["rows"] == entries[2:]
+    forbidden = env["client"].get(
+        path, params={"owner_id": owner_id}, headers=env["headers"]("two")
+    )
+    assert forbidden.status_code == 403
+    assert analyze()["review_token"] is None
+
+    # A pilot synced before the complete worksheet feature has only the pending rows.
+    with env["app"].state.session_factory() as session, session.begin():
+        stored = session.scalar(select(MasterPendingWorkbook))
+        stored.snapshot = {
+            **{key: stored.snapshot[key] for key in ("filename", "sheet", "date1904", "headers")},
+            "rows": entries[2:],
+        }
+    assert not selections()["excel_sheets"]
+    upgrade = analyze()
+    assert upgrade["review_token"]
+    result = confirm(env, upgrade)
+    assert (result["imported"], result["updated"], result["excel_rows"]) == (0, 0, 5)
+    assert get(env, path, owner_id=owner_id) == data
 
 
 def test_associated_workbook_reuses_review_and_confirm(

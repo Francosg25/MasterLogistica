@@ -23,8 +23,10 @@ import { ColumnResizeHandleComponent } from "./column-resize-handle.component";
 import { CELL_FILL_PREFIX, masterOptions, masterValue, shipmentValues } from "./master-layout";
 import { MasterField, MasterLayout } from "./types";
 import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
+import { WorkbookSheetRow } from "./master-workbook";
 
 type Column = MasterField;
+type SheetRow = Shipment | (WorkbookSheetRow & { id: string });
 type Changes = Record<string, Record<string, string | null>>;
 interface Position {
   row: number;
@@ -69,7 +71,8 @@ export class MasterSheetComponent implements OnDestroy {
   private practiceStore = inject(MasterPracticeService);
   private element: ElementRef<HTMLElement> = inject(ElementRef);
   private changeDetector = inject(ChangeDetectorRef);
-  sourceRows = input.required<Shipment[]>({ alias: "rows" });
+  sourceRows = input.required<SheetRow[]>({ alias: "rows" });
+  workbookView = input(false);
   layout = input<MasterLayout | null>(null);
   ordering = input<TableOrder>({ key: "", direction: "asc" });
   showColumnFilters = input(false);
@@ -105,7 +108,7 @@ export class MasterSheetComponent implements OnDestroy {
     // Use saved cell values so editing or undoing a draft cannot move the selected row.
     return filters.length ? rows.filter(row => filters.every(({ column, values }) => values.has(this.filterValue(row, column)))) : rows;
   });
-  readonly active = linkedSignal<Shipment[], Position>({
+  readonly active = linkedSignal<SheetRow[], Position>({
     source: this.rows,
     computation: (rows, previous) => {
       if (!previous) return { row: 0, col: 0 };
@@ -115,7 +118,7 @@ export class MasterSheetComponent implements OnDestroy {
       return { row: Math.max(0, rows.findIndex(item => item.id === id)), col };
     },
   });
-  readonly anchor = linkedSignal<Shipment[], Position>({
+  readonly anchor = linkedSignal<SheetRow[], Position>({
     source: this.rows,
     computation: (rows, previous) => {
       if (previous && rows.length === previous.source.length && rows.every((row, index) => row.id === previous.source[index].id))
@@ -141,7 +144,7 @@ export class MasterSheetComponent implements OnDestroy {
   ];
   readonly findOpen = signal(false);
   readonly findText = signal("");
-  readonly foundIndex = linkedSignal<Shipment[], number>({ source: this.rows, computation: () => -1 });
+  readonly foundIndex = linkedSignal<SheetRow[], number>({ source: this.rows, computation: () => -1 });
   private searchKey(text: string) {
     return text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es-MX");
   }
@@ -213,7 +216,9 @@ export class MasterSheetComponent implements OnDestroy {
   readonly trailingRows = computed(() => this.rows().length - (this.renderedRows().at(-1)?.index ?? -1) - 1);
   readonly problemRows = computed(() => {
     const issues = this.issues();
-    return Object.keys(issues).length ? this.sourceRows().filter(row => issues[row.id]) : [];
+    return Object.keys(issues).length
+      ? this.sourceRows().filter((row): row is Shipment => !("values" in row) && !!issues[row.id])
+      : [];
   });
   constructor() {
     afterNextRender(() => {
@@ -262,7 +267,9 @@ export class MasterSheetComponent implements OnDestroy {
     this.stopDrag();
   }
   readonly status = STATUS;
-  readonly statusCodes = computed(() => [...new Set([...Object.keys(STATUS), ...this.sourceRows().map(row => row.status).filter(Boolean)])]);
+  readonly statusCodes = computed(() => [...new Set([
+    ...Object.keys(STATUS), ...this.sourceRows().flatMap(row => "values" in row ? [] : [row.status]).filter(Boolean),
+  ])]);
   readonly operations = OPERATIONS;
   readonly operationCodes = Object.keys(OPERATIONS);
   private supplierNames = computed(() => new Map(this.suppliers().map(s => [s.id, s.legal_name])));
@@ -329,7 +336,7 @@ export class MasterSheetComponent implements OnDestroy {
       0,
     ),
   );
-  address = computed(() => this.letter(this.active().col) + (this.active().row + 1));
+  address = computed(() => this.letter(this.active().col) + this.rowNumber(this.rows()[this.active().row], this.active().row));
   activeColumn = computed(() => this.columns()[this.active().col]);
   activeValue = computed(() => {
     const row = this.rows()[this.active().row];
@@ -349,19 +356,32 @@ export class MasterSheetComponent implements OnDestroy {
     for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) label = String.fromCharCode(65 + (n - 1) % 26) + label;
     return label;
   }
-  value(row: Shipment, column: Column): string {
+  rowNumber(row: SheetRow | undefined, index: number): number {
+    return row && "values" in row ? row.row : index + 1;
+  }
+  workbookIssue(row: SheetRow): string {
+    return "values" in row ? row.issues.join(" · ") : "";
+  }
+  openRow(row: SheetRow | undefined): void {
+    if (row && !("values" in row)) this.opened.emit(row);
+  }
+  showActivity(row: SheetRow | undefined): void {
+    if (row && !("values" in row)) this.activity.emit(row);
+  }
+  value(row: SheetRow, column: Column): string {
     const patch = this.drafts()[row.id];
     if (patch && column.key in patch) return String(patch[column.key] ?? "");
     return this.storedValue(row, column);
   }
-  private storedValue(row: Shipment, column: Column): string {
+  private storedValue(row: SheetRow, column: Column): string {
+    if ("values" in row) return row.display_dates?.[column.key] ?? row.values[column.key] ?? "";
     if (column.kind === "supplier") {
       const name = column.key === "carrier_broker_id" ? row.carrier_broker_name : row.shipping_line_name;
       return String(row[column.key as keyof Shipment] || name || "");
     }
     return masterValue(row, column.key, this.masterName());
   }
-  display(row: Shipment, column: Column): string {
+  display(row: SheetRow, column: Column): string {
     return this.formatValue(this.value(row, column), column);
   }
   private formatValue(value: string, column: Column): string {
@@ -373,7 +393,7 @@ export class MasterSheetComponent implements OnDestroy {
       return value.split("-").reverse().join("/");
     return value;
   }
-  private filterValue(row: Shipment, column: Column): string {
+  private filterValue(row: SheetRow, column: Column): string {
     return this.formatValue(this.storedValue(row, column), column).trim();
   }
   private filterOptions(column: Column): FilterOption[] {
@@ -405,11 +425,12 @@ export class MasterSheetComponent implements OnDestroy {
   isEditing(row: number, col: number): boolean {
     return this.editing()?.row === row && this.editing()?.col === col;
   }
-  isDirty(row: Shipment, column: Column): boolean {
+  isDirty(row: SheetRow, column: Column): boolean {
     const patch = this.drafts()[row.id] ?? {};
     return column.key in patch || CELL_FILL_PREFIX + column.key in patch;
   }
-  cellFill(row: Shipment, column: Column): string | null {
+  cellFill(row: SheetRow, column: Column): string | null {
+    if ("values" in row) return null;
     const patch = this.drafts()[row.id];
     const key = CELL_FILL_PREFIX + column.key;
     return patch && key in patch ? patch[key] : row.cell_fills?.[column.key] ?? null;
@@ -501,7 +522,10 @@ export class MasterSheetComponent implements OnDestroy {
     const address = (event.target as HTMLInputElement).value.trim().toUpperCase();
     const match = /^\$?([A-Z]+)\$?([1-9][0-9]*)$/.exec(address);
     const col = match ? this.columns().findIndex((_, c) => this.letter(c) === match[1]) : -1;
-    const index = match ? Number(match[2]) - 1 : -1;
+    const number = match ? Number(match[2]) : 0;
+    const index = this.workbookView()
+      ? this.rows().findIndex((row, i) => this.rowNumber(row, i) === number)
+      : number - 1;
     if (col < 0 || index < 0 || index >= this.rows().length) {
       this.goToError.set(`Ingresa una celda del master, por ejemplo ${this.address()}.`);
       return;
@@ -597,7 +621,7 @@ export class MasterSheetComponent implements OnDestroy {
   }
   begin(row: number, col: number, initial?: string): void {
     if (!this.editable(row, col)) {
-      this.notice.set(this.columns()[col]?.kind === "sequence" ? "SEC se asigna automáticamente al guardar la referencia." : this.readOnly() ? this.readOnlyReason() :
+      this.notice.set(this.workbookView() ? this.readOnlyReason() : this.columns()[col]?.kind === "sequence" ? "SEC se asigna automáticamente al guardar la referencia." : this.readOnly() ? this.readOnlyReason() :
         "Esta fila está bloqueada. Revisa el aviso y recárgala antes de editar.");
       return;
     }
@@ -728,10 +752,13 @@ export class MasterSheetComponent implements OnDestroy {
       this.error.set("Recarga las filas con errores antes de cambiar su color.");
       return;
     }
-    this.stageChanges(cells.map(({ row, col }) => ({
-      id: rows[row].id, key: CELL_FILL_PREFIX + columns[col].key,
-      original: rows[row].cell_fills?.[columns[col].key] ?? null, value: color,
-    })));
+    this.stageChanges(cells.map(({ row, col }) => {
+      const record = rows[row], column = columns[col].key;
+      return {
+        id: record.id, key: CELL_FILL_PREFIX + column,
+        original: "values" in record ? null : record.cell_fills?.[column] ?? null, value: color,
+      };
+    }));
     this.focus();
   }
   commit(): boolean {
@@ -829,7 +856,7 @@ export class MasterSheetComponent implements OnDestroy {
     const command = event.ctrlKey || event.metaKey;
     if (command && event.key === "Enter") {
       event.preventDefault();
-      this.opened.emit(this.rows()[this.active().row]);
+      this.openRow(this.rows()[this.active().row]);
       return;
     }
     if (command && event.key.toLowerCase() === "s") {
@@ -1166,7 +1193,8 @@ export class MasterSheetComponent implements OnDestroy {
     let saved = 0;
     for (const [id, patch] of Object.entries(this.drafts())) {
       if (this.blocked.has(id)) continue;
-      const original = this.sourceRows().find((row) => row.id === id)!;
+      const original = this.sourceRows().find((row) => row.id === id);
+      if (!original || "values" in original) continue;
       try {
         const values = shipmentValues(patch);
         for (const prefix of ["carrier_broker", "shipping_line"] as const) {

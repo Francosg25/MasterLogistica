@@ -4,9 +4,37 @@ export type WorkbookRowStatus = "NEW" | "UPDATE" | "UNCHANGED" | "REVIEW";
 export type WorkbookReviewState = "SAVED" | "NEEDS_ACTION";
 
 interface WorkbookReviewCounts {
+  excel_rows?: number;
   ignored_template?: number;
   saved_with_issues?: number;
   needs_action?: number;
+}
+
+export interface WorkbookSheetChoice {
+  source_key: string;
+  filename: string;
+  sheet: string;
+}
+
+export interface WorkbookSheetRow {
+  row: number;
+  hidden: boolean;
+  review_state?: WorkbookReviewState | null;
+  issues: string[];
+  values: Record<string, string>;
+  formula_columns: string[];
+  display_dates?: Record<string, string>;
+}
+
+export interface WorkbookSheet {
+  filename: string;
+  sheet: string;
+  header_row: number;
+  headers: Record<string, string>;
+  reference_column: string;
+  sec_column: string | null;
+  date_columns: string[];
+  rows: WorkbookSheetRow[];
 }
 
 export interface WorkbookSelection {
@@ -57,6 +85,7 @@ export async function applyWorkbookReview(api: ApiService, review: WorkbookPrevi
       imported: 0, updated: 0, pending: review.counts.REVIEW, unchanged: review.counts.UNCHANGED,
       sheet: review.sheet, ignored_template: review.ignored_template,
       saved_with_issues: review.saved_with_issues, needs_action: review.needs_action,
+      excel_rows: review.excel_rows,
     };
   }
   try {

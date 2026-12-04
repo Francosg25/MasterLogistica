@@ -30,6 +30,7 @@ from app.api import DB, Actor, MasterWriter, edit_reference, shipment_supplier_v
 from app.auth import can_edit_masters, consolidated
 from app.catalogs import COMPANY_CODES
 from app.finance import audit_event
+from app.invoice_excel import invoice_date
 from app.master_excel import (
     AUTOMATIC,
     ERROR_VALUES,
@@ -99,6 +100,7 @@ class ExcelRow:
     normalized: str
     sec: int
     source: dict
+    hidden: bool = False
 
     @property
     def cells(self):
@@ -278,7 +280,6 @@ def read_workbook(path, options, code):
         marker_columns = {
             item["column"] for name, item in headers.mapping.items() if name in ROW_MARKERS
         }
-        data_columns = headers.labels.keys() - marker_columns - {reference_column}
         defaults = TEMPLATE_DEFAULTS.get(code, {}) if key(sheet) == "MASTER TEMPLATE" else {}
         template_values = (
             {headers.mapping[name]["column"]: value for name, value in defaults.items()}
@@ -289,7 +290,7 @@ def read_workbook(path, options, code):
         for number, element in workbook.row_elements(sheet):
             if number <= headers.row:
                 continue
-            reference, literals = workbook.row_inputs(element, reference_column, data_columns)
+            reference, literals = workbook.row_inputs(element, reference_column, marker_columns)
             if not reference:
                 if not literals:
                     continue
@@ -310,6 +311,7 @@ def read_workbook(path, options, code):
                     normalized,
                     source_sec(cells, formulas, sec_column),
                     original_row(cells, formulas, headers),
+                    hidden=element.get("hidden") in {"1", "true"},
                 )
             )
         return Workbook(list(choices), sheet, headers, workbook.date1904, sheet_rows, template_rows)
@@ -643,39 +645,47 @@ def pending_key(source):
     return hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
 
 
-def pending_snapshot(plans, source, workbook):
+def workbook_snapshot(plans, source, workbook):
     return {
         "filename": source["filename"],
         "sheet": source["sheet"],
+        "sha256": source["sha256"],
         "date1904": workbook.date1904,
         "headers": workbook.headers.labels,
+        "header_row": workbook.headers.row,
+        "reference_column": workbook.headers.mapping["reference_raw"]["column"],
+        "sec_column": workbook.headers.mapping.get("master.sec", {}).get("column"),
+        "date_columns": [
+            definition["column"]
+            for definition in workbook.headers.mapping.values()
+            if definition["kind"] == "date"
+        ],
+        "excel_rows": len(plans),
         "rows": [
             {
                 "row": plan.row.number,
                 "reference": plan.row.reference,
                 "sec": plan.row.sec or None,
+                "hidden": plan.row.hidden,
                 "review_state": plan.review_state,
                 "issues": plan.issues,
                 "values": plan.row.cells,
                 "formula_columns": plan.row.source["formula_columns"],
             }
             for plan in plans
-            if plan.status == "REVIEW"
         ],
     }
 
 
-def pending_changed(saved, latest):
-    count = len(latest["rows"])
-    if saved is None:
-        return count > 0
-    return saved.row_count != count or (count > 0 and saved.snapshot != latest)
+def workbook_changed(saved, latest, pending_count):
+    return saved is None or saved.row_count != pending_count or saved.snapshot != latest
 
 
 def review_summary(workbook, pending):
     counts = Counter(row["review_state"] for row in pending["rows"])
     return {
         "ignored_template": workbook.template_rows,
+        "excel_rows": pending["excel_rows"],
         "saved_with_issues": counts["SAVED"],
         "needs_action": counts["NEEDS_ACTION"],
     }
@@ -705,13 +715,47 @@ def signature(plans, saved_pending):
 def pending_workbooks(owner_id: UUID, session: DB, user: Actor):
     if owner_id != user.id and not consolidated(user):
         raise HTTPException(403, "Selecciona un master de tu área de acceso.")
-    return list(
-        session.scalars(
-            select(MasterPendingWorkbook.snapshot)
-            .where(MasterPendingWorkbook.owner_id == owner_id, MasterPendingWorkbook.row_count > 0)
-            .order_by(MasterPendingWorkbook.updated_at.desc(), MasterPendingWorkbook.source_key)
+    books = session.scalars(
+        select(MasterPendingWorkbook.snapshot)
+        .where(MasterPendingWorkbook.owner_id == owner_id, MasterPendingWorkbook.row_count > 0)
+        .order_by(MasterPendingWorkbook.updated_at.desc(), MasterPendingWorkbook.source_key)
+    )
+    return [
+        {
+            **{key: book[key] for key in ("filename", "sheet", "date1904", "headers")},
+            "rows": [
+                row for row in book["rows"] if "excel_rows" not in book or row.get("review_state")
+            ],
+        }
+        for book in books
+    ]
+
+
+@router.get("/sheets/{source_key}")
+def excel_sheet(source_key: str, owner_id: UUID, session: DB, user: Actor):
+    if owner_id != user.id and not consolidated(user):
+        raise HTTPException(403, "Selecciona un master de tu área de acceso.")
+    stored = session.scalar(
+        select(MasterPendingWorkbook.snapshot).where(
+            MasterPendingWorkbook.owner_id == owner_id,
+            MasterPendingWorkbook.source_key == source_key,
+            MasterPendingWorkbook.snapshot["excel_rows"].as_integer().is_not(None),
         )
     )
+    if stored is None:
+        raise HTTPException(
+            404, "Esta hoja todavía no está guardada. Actualiza el master desde Excel."
+        )
+    for row in stored["rows"]:
+        dates = {}
+        for column in stored["date_columns"]:
+            raw = row["values"].get(column, "")
+            if raw.partition(".")[0].isdigit():
+                with suppress(ValueError, OverflowError):
+                    dates[column] = invoice_date(raw, stored["date1904"])
+        if dates:
+            row["display_dates"] = dates
+    return stored
 
 
 def preview_workbook(app, actor_id, code, options, workbook, digest, *, include_rows=True):
@@ -741,16 +785,16 @@ def preview_workbook(app, actor_id, code, options, workbook, digest, *, include_
             (owner.id, pending_key(source)),
             options=[load_only(MasterPendingWorkbook.row_count, MasterPendingWorkbook.row_version)],
         )
-        if not workbook.rows and not (saved_pending and saved_pending.row_count):
+        if not workbook.rows and saved_pending is None:
             raise HTTPException(422, "La hoja no contiene filas con datos.")
         plans = make_plan(
             session, owner, workbook, options, source, app.state.settings.business_units
         )
         counts = Counter(plan.status for plan in plans)
-        latest_pending = pending_snapshot(plans, source, workbook)
+        latest = workbook_snapshot(plans, source, workbook)
         token = None
-        if any(p.will_insert or p.will_update for p in plans) or pending_changed(
-            saved_pending, latest_pending
+        if any(p.will_insert or p.will_update for p in plans) or workbook_changed(
+            saved_pending, latest, counts["REVIEW"]
         ):
             token = app.state.workbook_reviews.save(
                 Review(actor_id, code, options, workbook, source, signature(plans, saved_pending))
@@ -766,7 +810,7 @@ def preview_workbook(app, actor_id, code, options, workbook, digest, *, include_
             ],
             "ignored_columns": workbook.headers.ignored,
             "counts": {status: counts[status] for status in STATUSES_REVIEW},
-            **review_summary(workbook, latest_pending),
+            **review_summary(workbook, latest),
             "rows": [plan.public() for plan in plans] if include_rows else [],
         }
 
@@ -1035,20 +1079,21 @@ def confirm(data: ConfirmWorkbook, request: Request, session: DB, user: MasterWr
             for plan in updates:
                 apply_update(session, request, user, plan)
         added = add_shipments(session, request, user, owner, new, review.source, rule=RULE)
-        latest_pending = pending_snapshot(plans, review.source, review.workbook)
-        pending_count = len(latest_pending["rows"])
-        if pending_changed(saved_pending, latest_pending):
+        latest = workbook_snapshot(plans, review.source, review.workbook)
+        summary = review_summary(review.workbook, latest)
+        pending_count = summary["saved_with_issues"] + summary["needs_action"]
+        if workbook_changed(saved_pending, latest, pending_count):
             if saved_pending is None:
                 session.add(
                     MasterPendingWorkbook(
                         owner_id=owner.id,
                         source_key=source_key,
-                        snapshot=latest_pending,
+                        snapshot=latest,
                         row_count=pending_count,
                     )
                 )
             else:
-                saved_pending.snapshot = latest_pending
+                saved_pending.snapshot = latest
                 saved_pending.row_count = pending_count
         session.commit()
     except (IntegrityError, StaleDataError):
@@ -1072,5 +1117,5 @@ def confirm(data: ConfirmWorkbook, request: Request, session: DB, user: MasterWr
         "pending": pending_count,
         "skipped": 0,
         "sheet": review.workbook.sheet,
-        **review_summary(review.workbook, latest_pending),
+        **summary,
     }

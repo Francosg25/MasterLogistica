@@ -1,0 +1,41 @@
+@if (loading()) {
+  <p class="table-loading" role="status">Cargando hoja de Excel…</p>
+} @else if (error()) {
+  <div class="error workbook-error" role="alert">
+    {{ error() }} <button class="button secondary" type="button" (click)="retry()">Reintentar</button>
+  </div>
+} @else if (workbook(); as book) {
+  <div class="workbook-controls">
+    @if (choices().length > 1) {
+      <label>Archivo y hoja
+        <select #source [value]="selectedSource()" (change)="choose(source.value)">
+          @for (entry of choices(); track entry.source_key) {
+            <option [value]="entry.source_key">{{ entry.filename }} · {{ entry.sheet }}</option>
+          }
+        </select>
+      </label>
+    } @else {
+      <strong class="workbook-source">{{ book.filename }} · {{ book.sheet }}</strong>
+    }
+    <label>
+      <span class="sr-only">Buscar referencia en el Excel</span>
+      <input #search type="search" placeholder="Buscar referencia" [value]="query()" (input)="query.set(search.value)" />
+    </label>
+    <button class="button secondary" type="button" [attr.aria-pressed]="showFilters()" (click)="toggleFilters()">
+      <app-icon name="filter" /> Filtros de columna
+    </button>
+    @if (hiddenCount()) {
+      <button class="button secondary" type="button" [attr.aria-pressed]="showHidden()" (click)="showHidden.set(!showHidden())">
+        {{ showHidden() ? 'Ocultar filas como en Excel' : 'Mostrar filas ocultas (' + hiddenCount() + ')' }}
+      </button>
+    }
+    @if (order().key) {
+      <button class="button subtle" type="button" (click)="order.set({ key: '', direction: 'asc' })">Restablecer orden del Excel</button>
+    }
+  </div>
+  <master-sheet #excel [workbookView]="true" [rows]="rows()" [layout]="layout()" [ordering]="order()"
+    [showColumnFilters]="showFilters()" [columnFilters]="filters()" [columnWidths]="widths()"
+    readOnlyReason="Edita los embarques en Vista de operaciones." [masterName]="masterName()"
+    (sorted)="order.set($event)" (columnFiltered)="setFilter($event)" (columnResized)="setWidth($event)" />
+  <div class="workbook-count" aria-live="polite">{{ excel.rows().length }} de {{ allRows().length }} filas</div>
+}

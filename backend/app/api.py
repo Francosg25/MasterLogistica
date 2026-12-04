@@ -521,12 +521,26 @@ def master_shipments(
                 MasterPendingWorkbook.owner_id == owner_id
             )
         )
+        source = MasterPendingWorkbook.snapshot
+        sheets = session.execute(
+            select(
+                MasterPendingWorkbook.source_key,
+                source["filename"].as_string().label("filename"),
+                source["sheet"].as_string().label("sheet"),
+            )
+            .where(
+                MasterPendingWorkbook.owner_id == owner_id,
+                source["excel_rows"].as_integer().is_not(None),
+            )
+            .order_by(MasterPendingWorkbook.updated_at.desc(), MasterPendingWorkbook.source_key)
+        ).mappings()
         return {
             "items": rows,
             "total": len(rows),
             "limit": len(rows),
             "offset": 0,
             "pending_review": pending,
+            "excel_sheets": list(sheets),
         }
     return page(session, statement, ShipmentRead, limit, offset)
 

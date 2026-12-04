@@ -2,6 +2,7 @@ import { expect, test, Page } from "@playwright/test";
 import { demoCatalogs, demoShipments } from "../src/app/demo";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { WorkbookSheet } from "../src/app/master-workbook";
 
 const masterLayouts = JSON.parse(readFileSync(resolve(__dirname, "../public/master-layouts.json"), "utf8")).layouts;
 import { Supplier } from "../src/app/types";
@@ -111,6 +112,7 @@ async function mock(
     masterImport?: boolean;
     reviewOnly?: boolean;
     sourceWorkbook?: string;
+    excelSheet?: WorkbookSheet;
   } = {},
 ) {
   let rows = options.empty
@@ -270,6 +272,9 @@ async function mock(
         rows: [{ ...pendingRow, values: { A: "Nota original de Excel", D: pendingRow.reference }, formula_columns: [] }],
       }] : []);
     }
+    if (options.excelSheet && path === "/masters/import/workbook/sheets/source-1") {
+      return json(options.excelSheet);
+    }
     if (path === "/masters/shipments" || path === "/masters/summary") {
       if (options.failure) return json({ detail: "Unavailable" }, 503);
       const filtered = rows.filter((row) =>
@@ -302,6 +307,9 @@ async function mock(
         offset,
         limit,
         pending_review: pendingSaved && url.searchParams.get("owner_id") === "owner-1" ? 1 : 0,
+        excel_sheets: options.excelSheet && url.searchParams.get("owner_id") === "owner-1"
+          ? [{ source_key: "source-1", filename: options.excelSheet.filename, sheet: options.excelSheet.sheet }]
+          : [],
       });
     }
     return json({ detail: "Unexpected request" }, 404);
@@ -318,6 +326,43 @@ async function mock(
   }
   return requests;
 }
+
+test("the Excel worksheet preserves original sheet order, hidden rows and duplicate references", async ({ page }) => {
+  const filename = "Master de pruebas.xlsx";
+  await mock(page, {
+    count: 2, profiles: true, collapsed: true,
+    excelSheet: {
+      filename, sheet: "Master template", header_row: 1, headers: { B: "SEC", C: "Owner", D: "Reference", E: "Observaciones" },
+      reference_column: "D", sec_column: "B", date_columns: [],
+      rows: [
+        { row: 2, hidden: true, issues: [], values: { B: "1", C: "Prueba", D: "REF-OCULTA" }, formula_columns: [] },
+        { row: 3, hidden: false, issues: [], values: { B: "2", C: "Prueba", D: "REF-ORIGINAL" }, formula_columns: [] },
+        { row: 5, hidden: false, review_state: "NEEDS_ACTION", issues: ["Coincidencia ambigua"], values: { B: "4", D: "REF-REPETIDA" }, formula_columns: [] },
+        { row: 6, hidden: false, review_state: "NEEDS_ACTION", issues: ["Coincidencia ambigua"], values: { B: "5", D: "REF-REPETIDA" }, formula_columns: [] },
+        { row: 9, hidden: false, review_state: "NEEDS_ACTION", issues: ["Falta la referencia"], values: { B: "8", E: "Texto original", AA: "Nota sin encabezado" }, formula_columns: [] },
+      ],
+    },
+  });
+  const excel = page.getByRole("grid", { name: "Hoja de Excel del master" });
+  await expect(page.getByRole("button", { name: "Hoja de Excel", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(excel.getByRole("rowheader")).toHaveText(["3", "5", "6", "9"]);
+  await expect(cell(page, 0, "B")).toHaveText("2");
+  await expect(cell(page, 0, "D")).toHaveText("REF-ORIGINAL");
+  await expect(cell(page, 3, "AA")).toHaveText("Nota sin encabezado");
+  await expect(excel.getByText("REF-REPETIDA", { exact: true })).toHaveCount(2);
+  await page.getByRole("button", { name: "Mostrar filas ocultas (1)", exact: true }).click();
+  await expect(excel.getByRole("rowheader")).toHaveText(["2", "3", "5", "6", "9"]);
+  await expect(cell(page, 0, "D")).toHaveText("REF-OCULTA");
+  await excel.getByRole("button", { name: "Ordenar por SEC", exact: true }).click();
+  await expect(cell(page, 0, "B")).toHaveText("8");
+  await page.getByRole("button", { name: "Restablecer orden del Excel", exact: true }).click();
+  await expect(cell(page, 0, "B")).toHaveText("1");
+  await page.getByRole("searchbox", { name: "Buscar referencia en el Excel" }).fill("REF-REPETIDA");
+  await expect(excel.getByRole("rowheader")).toHaveText(["5", "6"]);
+  await page.getByRole("button", { name: /Vista de operaciones/ }).click();
+  await expect(page.getByRole("grid", { name: "Embarques del master" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Guardar cambios", exact: true })).toBeVisible();
+});
 
 test("filters and reset retain the selected master", async ({ page }) => {
   await mock(page);

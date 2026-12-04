@@ -9,7 +9,9 @@ from app.references import canonical_operation
 
 Role = Literal["OPERATOR", "FINANCE", "MANAGER", "SUPER_ADMIN"]
 Process = Literal["RM", "AF", "FG", "CR", "FA"]
-Operation = Annotated[str, Field(min_length=1, max_length=100), BeforeValidator(canonical_operation)]
+Operation = Annotated[
+    str, Field(min_length=1, max_length=100), BeforeValidator(canonical_operation)
+]
 Department = Literal["PRJ", "MAT", "QUA", "MAI", "HUM", "FIX", "RAW", "CTM", "SCR"]
 OptionalDepartment = Annotated[
     Department | None,
@@ -250,8 +252,15 @@ class ShipmentRead(VersionedRead):
     pfa_approval_code: str | None
 
 
+class MasterWorkbookSheet(Schema):
+    source_key: str
+    filename: str
+    sheet: str
+
+
 class MasterSheetPage(Page[ShipmentRead]):
     pending_review: int = 0
+    excel_sheets: list[MasterWorkbookSheet] = Field(default_factory=list)
 
 
 class ShipmentExcelCell(Schema):

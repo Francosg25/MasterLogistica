@@ -29,6 +29,9 @@
                 <div [class.batch-pending]="status.counts.pending > 0"><dt>Por revisar</dt><dd>{{ rowCount.format(status.counts.pending) }}</dd></div>
                 <div><dt>Sin cambios</dt><dd>{{ rowCount.format(status.counts.unchanged) }}</dd></div>
               </dl>
+              @if (status.counts.excel_rows !== undefined) {
+                <small class="batch-template">{{ rowCount.format(status.counts.excel_rows) }} filas en Hoja de Excel</small>
+              }
               @if (status.counts.pending) {
                 <div class="batch-review">
                   @if (status.counts.needs_action !== undefined && status.counts.saved_with_issues !== undefined) {
