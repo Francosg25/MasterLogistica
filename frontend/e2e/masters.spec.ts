@@ -143,6 +143,7 @@ async function mock(
   let pendingSaved = false;
   const pendingRow = {
     row: 7, sec: 103, reference: "SIN EMPRESA", status: "REVIEW",
+    review_state: "NEEDS_ACTION",
     issues: ["Empresa: indica MXG o MXT"], warnings: [], changes: [],
   };
   const requests: {
@@ -1330,10 +1331,12 @@ test("the master selector saves its associated Excel even when every row needs r
   await expect(saved).toContainText("Empresa: indica MXG o MXT");
   await saved.getByRole("button", { name: "Datos de la fila" }).click();
   await expect(saved.getByText("Nota original de Excel", { exact: true })).toBeVisible();
-  const query = page.getByRole("searchbox", { name: "Buscar referencia, fila o SEC en pendientes" });
+  const query = page.getByRole("searchbox", { name: "Buscar referencia, fila, SEC o motivo en pendientes" });
   await query.fill("sin coincidencia");
   await expect(page.getByText("No hay filas que coincidan con la búsqueda.")).toBeVisible();
   await query.fill("103");
+  await expect(saved).toContainText("SIN EMPRESA");
+  await query.fill("MXT");
   await expect(saved).toContainText("SIN EMPRESA");
   await page.getByRole("button", { name: /Vista de operaciones/ }).click();
   await expect(page.getByRole("heading", { name: "No hay embarques para mostrar" })).toBeVisible();

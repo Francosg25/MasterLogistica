@@ -617,6 +617,13 @@ export class AppComponent implements OnInit {
     void this.home?.load();
     if (this.masterReady()) void this.refresh();
   }
+  async openBatchMasterReview(ownerId: string): Promise<void> {
+    this.batchMasterUpdate.set(false);
+    await this.openMasterFromHome(ownerId);
+    if (this.section() === "masters" && this.masterOwner() === ownerId && this.pendingMasterCount()) {
+      this.selectMasterSheet(true);
+    }
+  }
   async masterImported(result: { imported: number; updated: number; pending: number }): Promise<void> {
     if (!this.masterImport()?.sourceWorkbook) this.masterImport.set(null);
     const messages = [];

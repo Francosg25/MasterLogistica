@@ -423,7 +423,8 @@
 
 @if (batchMasterUpdate()) {
   @defer (on immediate) {
-    <master-batch-update [owners]="batchMasterOwners()" (closed)="closeBatchMasterUpdate()" />
+    <master-batch-update [owners]="batchMasterOwners()" (closed)="closeBatchMasterUpdate()"
+      (reviewOpened)="openBatchMasterReview($event)" />
   } @error {
     <div class="error" role="alert">No se pudo abrir la actualización. <button class="button secondary" (click)="batchMasterUpdate.set(false)">Cerrar</button></div>
   }

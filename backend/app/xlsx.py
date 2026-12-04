@@ -15,6 +15,14 @@ MAX_MASTER_SHEET = 1024 * 1024 * 1024
 NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 CELL = re.compile(r"([A-Z]{1,3})\d+")
+SHEET_NS = "{" + NS["s"] + "}"
+SHEET_DATA = SHEET_NS + "sheetData"
+ROW = SHEET_NS + "row"
+CELL_TAG = SHEET_NS + "c"
+VALUE_TAG = SHEET_NS + "v"
+INLINE_TAG = SHEET_NS + "is"
+FORMULA_TAG = SHEET_NS + "f"
+TEXT_TAG = SHEET_NS + "t"
 
 
 def read_xml(archive: ZipFile, path: str):
@@ -68,6 +76,18 @@ class Workbook:
     def rows(
         self, sheet: str, *, reference_column: str | None = None
     ) -> Iterator[tuple[int, dict, dict]]:
+        for number, row in self.row_elements(sheet):
+            if reference_column is not None:
+                address = f"{reference_column}{number}"
+                if not any(
+                    cell.get("r") == address
+                    and (cell.find(VALUE_TAG) is not None or cell.find(INLINE_TAG) is not None)
+                    for cell in row.iterfind(CELL_TAG)
+                ):
+                    continue
+            yield number, *self.cell_values(row)
+
+    def row_elements(self, sheet: str) -> Iterator[tuple[int, ET.Element]]:
         relation = self.sheets[sheet]
         if relation.get("TargetMode") == "External":
             raise ValueError("No se permiten hojas externas")
@@ -77,45 +97,57 @@ class Workbook:
             raise ValueError("Ruta de hoja inválida")
         if self.archive.getinfo(path).file_size > MAX_MASTER_SHEET:
             raise ValueError("La hoja descomprimida supera el límite de lectura")
-        namespace = "{" + NS["s"] + "}"
-        sheet_data, row_tag = namespace + "sheetData", namespace + "row"
-        cell_tag, value_tag, text_tag = namespace + "c", namespace + "v", namespace + "is"
         parent = None
         index = 0
         with self.archive.open(path) as stream:
             for event, node in ET.iterparse(WorksheetXML(stream), events=("start", "end")):
-                if node.tag == sheet_data:
+                if node.tag == SHEET_DATA:
                     parent = node if event == "start" else None
-                elif event == "end" and node.tag == row_tag and parent is not None:
+                elif event == "end" and node.tag == ROW and parent is not None:
                     index += 1
-                    number = int(node.get("r", index))
-                    reference_cell = f"{reference_column}{number}"
-                    if reference_column is None or any(
-                        cell.get("r") == reference_cell
-                        and (cell.find(value_tag) is not None or cell.find(text_tag) is not None)
-                        for cell in node.iterfind(cell_tag)
-                    ):
-                        yield number, *self.cell_values(node)
+                    yield int(node.get("r", index)), node
                     parent.remove(node)
+
+    def row_inputs(self, row, reference_column, data_columns):
+        """Read only the cached reference and nonempty literal inputs used to admit a row."""
+        reference, literals = "", {}
+        for cell in row:
+            if not len(cell) or cell.tag != CELL_TAG:
+                continue
+            address = cell.get("r", "")
+            column = address.rstrip("0123456789")
+            if column == address or (column != reference_column and column not in data_columns):
+                continue
+            if column == reference_column:
+                reference = (self.cell_value(cell) or "").strip()
+            elif cell.find(FORMULA_TAG) is None:
+                value = (self.cell_value(cell) or "").strip()
+                if value:
+                    literals[column] = value
+        return reference, literals
+
+    def cell_value(self, cell):
+        node = cell.find(VALUE_TAG)
+        value = node.text if node is not None else None
+        kind = cell.get("t")
+        if kind == "s" and value is not None:
+            position = int(value)
+            if position < 0:
+                raise ValueError("Índice de texto no válido")
+            return self.shared[position]
+        if kind == "inlineStr":
+            return "".join(node.text or "" for node in cell.iter(TEXT_TAG))
+        return value
 
     def cell_values(self, row):
         values, formulas = {}, {}
-        for cell in row.findall("s:c", NS):
+        for cell in row.iterfind(CELL_TAG):
             match = CELL.fullmatch(cell.get("r", ""))
             if not match:
                 continue
             column = match[1]
-            node = cell.find("s:v", NS)
-            value = node.text if node is not None else None
-            if cell.get("t") == "s" and value is not None:
-                position = int(value)
-                if position < 0:
-                    raise ValueError("Índice de texto no válido")
-                value = self.shared[position]
-            elif cell.get("t") == "inlineStr":
-                value = "".join(t.text or "" for t in cell.findall(".//s:t", NS))
-            values[column] = value
-            formula = cell.find("s:f", NS)
+            values[column] = self.cell_value(cell)
+            formula = cell.find(FORMULA_TAG)
             if formula is not None:
                 formulas[column] = formula.text or ""
         return values, formulas

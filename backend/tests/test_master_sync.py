@@ -1,7 +1,9 @@
 from threading import Event
 from time import monotonic, sleep
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import select
 
 from app import master_sync, master_uploads
@@ -108,6 +110,9 @@ def test_reupload_updates_original_records_with_reordered_rows(local_financial_e
         "updated": 2,
         "unchanged": 1,
         "pending": 0,
+        "saved_with_issues": 0,
+        "needs_action": 0,
+        "ignored_template": 0,
         "skipped": 0,
         "sheet": "Master template",
     }
@@ -150,7 +155,9 @@ def test_reupload_updates_original_records_with_reordered_rows(local_financial_e
     assert get(env, SHIPMENTS)["total"] == 5
 
 
-def test_associated_workbook_reuses_review_and_confirm(local_financial_environment, tmp_path):
+def test_associated_workbook_reuses_review_and_confirm(
+    local_financial_environment, tmp_path, monkeypatch
+):
     env = local_financial_environment
     filename = "Master ALEXA.xlsx"
     source = tmp_path / "Carpeta compartida" / filename
@@ -166,6 +173,14 @@ def test_associated_workbook_reuses_review_and_confirm(local_financial_environme
     painted = patch(env, initial, cell_fills=fills)
     assert painted["cell_fills"] == fills
     body = {"owner_id": str(env["users"]["one"]["id"])}
+    reads = []
+    read_workbook = master_sync.read_workbook
+
+    def count_read(path, options, code):
+        reads.append((options.sheet, code))
+        return read_workbook(path, options, code)
+
+    monkeypatch.setattr(master_sync, "read_workbook", count_read)
 
     def connected(*, role="one", status=200, **options):
         response = env["client"].post(
@@ -212,6 +227,45 @@ def test_associated_workbook_reuses_review_and_confirm(local_financial_environme
     repeated = connected()
     assert repeated["counts"] == {"NEW": 0, "UPDATE": 0, "UNCHANGED": 2, "REVIEW": 1}
     assert repeated["review_token"] is None
+    assert reads == [(None, "ALEXA")]
+
+    connected(sheet="Master template")
+    assert reads[-1] == ("Master template", "ALEXA") and len(reads) == 2
+    source.write_bytes(book({"Master template": {1: HEADER, 2: row(121, G="Guardado otra vez")}}))
+    changed = connected()
+    assert changed["counts"]["UPDATE"] == 1
+    assert reads[-1] == (None, "ALEXA") and len(reads) == 3
+
+
+@pytest.mark.parametrize(
+    ("code", "columns", "values"),
+    [
+        ("MAG", {"U": "Empresa", "W": "Tipo de operación"}, {"U": "MXG", "W": "LAND IMPO"}),
+        ("ALEXA", {"Q": "Extra charges"}, {"Q": "0"}),
+        ("NAT", {"P": "Moneda"}, {"P": "USD"}),
+    ],
+)
+def test_read_workbook_discards_only_empty_template_defaults(tmp_path, code, columns, values):
+    rows = {
+        1: {"B": "SEC", "D": "Referencia", "J": "Dato extra", **columns},
+        2: {"B": "42", **values},
+        3: {"B": "43", **values, "J": "Dato original sin referencia"},
+        4: {"B": "44", **values, "D": "#REF!"},
+        5: {"B": "45", **values, "J": ("NA()", "#N/A")},
+        1_048_574: {"B": "46", **values},
+        1_048_576: {"B": "47", **values, "D": REFERENCE},
+    }
+    path = tmp_path / "Master.xlsx"
+    path.write_bytes(book({"Master template": rows, "Otra hoja": rows}))
+    result = master_sync.read_workbook(path, SimpleNamespace(sheet=None), code)
+    assert result.template_rows == 3
+    assert [r.number for r in result.rows] == [3, 4, 1_048_576]
+    assert result.rows[0].cells["J"] == "Dato original sin referencia"
+    assert result.rows[1].normalized == ""
+    assert result.rows[-1].reference == REFERENCE
+    alternative = master_sync.read_workbook(path, SimpleNamespace(sheet="Otra hoja"), code)
+    assert alternative.template_rows == 0
+    assert len(alternative.rows) == 6
 
 
 def test_large_associated_workbook_saves_every_row_beyond_ten_thousand(
@@ -268,6 +322,7 @@ def test_pending_cells_are_saved_and_valid_parts_are_integrated(local_financial_
     assert review["counts"] == {"NEW": 0, "UPDATE": 0, "UNCHANGED": 0, "REVIEW": 3}
     result = confirm(env, review)
     assert (result["imported"], result["updated"], result["pending"]) == (1, 1, 3)
+    assert (result["saved_with_issues"], result["needs_action"]) == (2, 1)
     sheet = get(env, "/api/v1/masters/shipments", sheet="true", **owner)
     assert (sheet["total"], sheet["pending_review"]) == (2, 3)
     updated = get(env, f"{SHIPMENTS}/{original['id']}")
@@ -281,6 +336,7 @@ def test_pending_cells_are_saved_and_valid_parts_are_integrated(local_financial_
     saved = get(env, f"{WORKBOOK}/pending", **owner)[0]
     assert saved["headers"]["J"] == "Dato extra"
     stale, fresh, missing = saved["rows"]
+    assert [item["review_state"] for item in saved["rows"]] == ["SAVED", "SAVED", "NEEDS_ACTION"]
     assert stale["values"]["Z"] == "#N/A" and stale["formula_columns"] == ["Z"]
     assert fresh["values"]["Z"] == "#VALUE!"
     assert missing["reference"] == "" and missing["values"]["J"] == "Dato sin mapear"
@@ -324,6 +380,7 @@ def test_reference_and_sec_disagreement_requires_review(local_financial_environm
     data = {2: row(211, 43, G="Dato ambiguo")}
     review = preview(env, data)
     assert review["counts"] == {"NEW": 0, "UPDATE": 0, "UNCHANGED": 0, "REVIEW": 1}
+    assert review["rows"][0]["review_state"] == "NEEDS_ACTION"
     assert review["rows"][0]["issues"] == ["La referencia y el SEC identifican filas distintas."]
     stale = preview(env, data, role="admin")
     result = confirm(env, review)

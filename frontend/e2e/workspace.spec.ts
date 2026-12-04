@@ -80,13 +80,30 @@ test("one action updates the linked masters from Inicio and reports results inde
   const confirmed: string[] = [];
   let missingReads = 0;
   await setup(page, { homeOwners: linked });
+  await page.route("**/api/v1/masters/shipments?**", async route => {
+    const params = new URL(route.request().url()).searchParams;
+    return route.fulfill({ json: {
+      items: [row], total: 1, limit: 1, offset: 0, pending_review: params.get("owner_id") === pending.id ? 7 : 0,
+    } });
+  });
   await page.route("**/api/v1/masters/import/workbook/**", async route => {
+    if (route.request().method() === "GET") {
+      return route.fulfill({ json: [{
+        filename: pending.source_workbook, sheet: "Master template", headers: { D: "Referencia" },
+        rows: [
+          { row: 7, sec: 103, reference: "FALTA EMPRESA", review_state: "NEEDS_ACTION", issues: ["Empresa: indica MXG o MXT"], values: { D: "FALTA EMPRESA" }, formula_columns: [] },
+          { row: 8, sec: 104, reference: "FECHA POR CORREGIR", review_state: "SAVED", issues: ["ETA: usa una fecha válida"], values: { D: "FECHA POR CORREGIR" }, formula_columns: [] },
+        ],
+      }] });
+    }
     const body = route.request().postDataJSON();
     if (route.request().url().endsWith("/confirm")) {
       confirmed.push(body.review_token);
+      const reviewOnly = body.review_token === pending.id;
       return route.fulfill({ json: {
         sheet: "Master template", imported: Number(body.review_token === changed.id), updated: 0,
-        pending: body.review_token === pending.id ? 7 : 0, unchanged: 0,
+        pending: reviewOnly ? 7 : 0, unchanged: 0,
+        needs_action: reviewOnly ? 5 : 0, saved_with_issues: reviewOnly ? 2 : 0,
       }, status: 201 });
     }
     expect(new URL(route.request().url()).searchParams.get("include_rows")).toBe("false");
@@ -102,6 +119,7 @@ test("one action updates the linked masters from Inicio and reports results inde
     return route.fulfill({ json: {
       sheet: body.sheet ?? "Master template", sheets: [body.sheet ?? "Master template"], rows: [],
       counts: { NEW: Number(hasNew), UPDATE: 0, REVIEW: reviewOnly ? 7 : 0, UNCHANGED: body.owner_id === unchanged.id ? 14 : 0 },
+      ignored_template: body.owner_id === unchanged.id ? 100 : 0,
       review_token: reviewOnly || hasNew ? body.owner_id : null,
     } });
   });
@@ -115,6 +133,8 @@ test("one action updates the linked masters from Inicio and reports results inde
   const result = (owner: (typeof linked)[number]) => dialog.getByRole("listitem").filter({ hasText: owner.source_workbook });
   await expect(result(missing)).toContainText("No se encontró el Excel asociado.");
   await expect(result(pending).locator(".batch-pending dd")).toHaveText("7");
+  await expect(result(pending)).toContainText("5 requieren acción · 2 guardadas con incidencias");
+  await expect(result(unchanged)).toContainText("Filas de plantilla omitidas 100");
   await expect(result(unchanged).locator("dl div").filter({ hasText: "Sin cambios" }).locator("dd")).toHaveText("14");
   const selection = result(multiple).getByRole("combobox", { name: `Hoja de ${multiple.display_name}` });
   await selection.selectOption("2026");
@@ -127,6 +147,19 @@ test("one action updates the linked masters from Inicio and reports results inde
   await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
   await expect(update).toBeFocused();
   await expect(page.getByRole("list", {name:"Masters disponibles"}).getByRole("button")).toHaveCount(linked.length);
+
+  await update.click();
+  await dialog.getByRole("button", { name: `Ver filas por revisar de ${pending.display_name}` }).click();
+  const review = page.getByRole("region", { name: "Filas guardadas por revisar" });
+  await expect(page.getByLabel("Responsable del master", { exact: true })).toHaveValue(pending.id);
+  await expect(review).toContainText("FALTA EMPRESA");
+  await expect(review).toContainText("FECHA POR CORREGIR");
+  await page.getByRole("button", { name: "Requieren acción 1", exact: true }).click();
+  await expect(review).toContainText("FALTA EMPRESA");
+  await expect(review.getByText("FECHA POR CORREGIR")).toHaveCount(0);
+  await page.getByRole("button", { name: "Guardadas con incidencias 1", exact: true }).click();
+  await expect(review).toContainText("FECHA POR CORREGIR");
+  await expect(review.getByText("FALTA EMPRESA")).toHaveCount(0);
 });
 
 test("command search opens a reference family and works from the keyboard",async({page})=>{

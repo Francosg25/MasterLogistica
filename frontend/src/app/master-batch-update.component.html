@@ -19,15 +19,28 @@
         <div class="batch-master-result">
           @switch (status.state) {
             @case ('waiting') { <span class="batch-muted">En espera</span> }
-            @case ('updating') { <span class="batch-updating"><span class="spinner" aria-hidden="true"></span> Actualizando…</span> }
+            @case ('reading') { <span class="batch-updating"><span class="spinner" aria-hidden="true"></span> Leyendo Excel…</span> }
+            @case ('saving') { <span class="batch-updating"><span class="spinner" aria-hidden="true"></span> Guardando cambios…</span> }
             @case ('unconfigured') { <span class="batch-muted">Sin Excel asociado</span> }
             @case ('done') {
               <dl>
-                <div><dt>Agregadas</dt><dd>{{ status.counts.imported }}</dd></div>
-                <div><dt>Actualizadas</dt><dd>{{ status.counts.updated }}</dd></div>
-                <div [class.batch-pending]="status.counts.pending > 0"><dt>Por revisar</dt><dd>{{ status.counts.pending }}</dd></div>
-                <div><dt>Sin cambios</dt><dd>{{ status.counts.unchanged }}</dd></div>
+                <div><dt>Agregadas</dt><dd>{{ rowCount.format(status.counts.imported) }}</dd></div>
+                <div><dt>Actualizadas</dt><dd>{{ rowCount.format(status.counts.updated) }}</dd></div>
+                <div [class.batch-pending]="status.counts.pending > 0"><dt>Por revisar</dt><dd>{{ rowCount.format(status.counts.pending) }}</dd></div>
+                <div><dt>Sin cambios</dt><dd>{{ rowCount.format(status.counts.unchanged) }}</dd></div>
               </dl>
+              @if (status.counts.pending) {
+                <div class="batch-review">
+                  @if (status.counts.needs_action !== undefined && status.counts.saved_with_issues !== undefined) {
+                    <span>{{ rowCount.format(status.counts.needs_action) }} requieren acción · {{ rowCount.format(status.counts.saved_with_issues) }} guardadas con incidencias</span>
+                  }
+                  <button class="button subtle" type="button" [disabled]="busy()" (click)="openReview(master.owner)"
+                    [attr.aria-label]="'Ver filas por revisar de ' + master.owner.display_name">Ver filas por revisar</button>
+                </div>
+              }
+              @if (status.counts.ignored_template) {
+                <small class="batch-template">Filas de plantilla omitidas {{ rowCount.format(status.counts.ignored_template) }}</small>
+              }
             }
             @case ('choose-sheet') {
               <form (submit)="chooseSheet($event, master.owner, sheet.value)">

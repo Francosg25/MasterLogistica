@@ -26,6 +26,9 @@ dt { font-size: 12px; color: var(--muted); }
 dd { margin: 2px 0 0; font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .batch-pending { background: #fff3d6; }
 .batch-pending :is(dt, dd) { color: #75470b; }
+.batch-review { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.batch-review button { min-height: 30px; padding: 4px 8px; color: var(--accent); }
+.batch-template { display: block; margin-top: 5px; }
 .batch-error { color: #a12832; margin: 0 0 6px; }
 form { display: flex; flex-wrap: wrap; gap: 6px; }
 select { max-width: 100%; }

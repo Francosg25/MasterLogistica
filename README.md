@@ -390,7 +390,9 @@ Los tipos de operación y estados se guardan aunque no pertenezcan a una lista; 
 3. Revisa **Modificadas**, **Nuevas**, **Sin cambios** y **Por revisar**. En cada modificada puedes comparar el valor actual con el nuevo. La referencia identifica el embarque. Para cambiar su nombre, se necesita un SEC reconocible y único en el mismo archivo y hoja. Las referencias con varias filas se distinguen por sus SEC originales.
 4. Pulsa **Aplicar** para guardar las filas del Excel en un solo lote. Se aplican los datos válidos de las referencias identificadas y se agregan las nuevas que tienen sus datos obligatorios. Cada operación conserva su identidad, documentos y vínculos financieros. Los valores vacíos se omiten y las filas ausentes del Excel siguen registradas. Las celdas iguales a la carga anterior conservan cualquier edición posterior hecha en la web.
 
-La pestaña **Por revisar**, junto a **Vista de operaciones**, conserva la fila original y muestra qué dato necesita atención. Si falta una referencia o hay una coincidencia ambigua, la fila queda disponible en esta pestaña. Corrige el Excel de origen y vuelve a actualizarlo para aplicar los datos corregidos.
+La pestaña **Por revisar**, junto a **Vista de operaciones**, conserva la fila original y muestra qué dato necesita atención. **Guardadas con incidencias** incluye operaciones cuyos datos válidos ya están en el master. **Requieren acción** incluye filas que necesitan una referencia, un dato obligatorio o una coincidencia inequívoca para aplicarse. Busca por referencia, SEC, número de fila o motivo. Corrige el Excel de origen y vuelve a actualizarlo para aplicar los datos corregidos.
+
+El importador omite las filas de **Master template** que solo tienen los valores de plantilla conocidos de MAG, ALEXA o NAT. Conserva las filas con una referencia o con otros datos en las columnas de la hoja. Mientras la API siga en ejecución, puede reutilizar la lectura de un libro que conserva exactamente el mismo contenido y vuelve a compararlo con la base actual.
 
 **Datos del Excel** muestra las columnas originales y los últimos valores guardados de las fórmulas. Los encabezados se reconocen en español e inglés aunque cambien de orden. Para encabezados repetidos como BL, conserva las posiciones T y AE del formato original o usa títulos distintos.
 
@@ -408,7 +410,7 @@ Puedes agregar `MAG`, `NAT`, `ANDREA` y `ALEXA` con sus archivos. Si la API se e
 
 En **Referencias**, selecciona un master con archivo asignado y pulsa **Actualizar desde Excel** junto al selector. Se lee la versión guardada, se aplican los cambios y se guardan las filas **Por revisar** en el master. Si el libro tiene varias hojas compatibles sin una plantilla principal, elige la hoja para continuar.
 
-En **Inicio → Masters**, pulsa **Actualizar todos desde Excel** para aplicar la última versión guardada de cada archivo asociado. El resumen muestra las filas agregadas, actualizadas y por revisar de cada master. Si un archivo falla, puedes reintentarlo desde el resumen. Si tiene varias hojas compatibles, elige cuál aplicar.
+En **Inicio → Masters**, pulsa **Actualizar todos desde Excel** para aplicar la última versión guardada de cada archivo asociado. El resumen muestra las altas, las actualizaciones, las incidencias y las filas de plantilla omitidas por master. Pulsa **Ver filas por revisar** para abrir las incidencias de ese master. Si un archivo falla, puedes reintentarlo desde el resumen. Si tiene varias hojas compatibles, elige cuál aplicar.
 
 ## Provisiones, facturas e historial
 

@@ -7,7 +7,7 @@ import { applyWorkbookReview, previewSourceWorkbook, WorkbookResult } from "./ma
 import { Owner } from "./types";
 
 type UpdateStatus =
-  | { state: "waiting" | "updating" | "unconfigured" }
+  | { state: "waiting" | "reading" | "saving" | "unconfigured" }
   | { state: "done"; counts: WorkbookResult }
   | { state: "choose-sheet"; sheets: string[] }
   | { state: "error"; message: string };
@@ -21,10 +21,12 @@ type UpdateStatus =
 export class MasterBatchUpdateComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly owners = input.required<Owner[]>();
   readonly closed = output<void>();
+  readonly reviewOpened = output<string>();
   @ViewChild("window", { static: true }) private dialog!: ElementRef<HTMLDialogElement>;
   private readonly api = inject(ApiService);
   private readonly controller = new AbortController();
   readonly busy = signal(false);
+  readonly rowCount = new Intl.NumberFormat("es-MX");
   readonly masters = signal<{ owner: Owner; status: UpdateStatus }[]>([]);
   readonly updated = computed(() => this.masters().filter(master => master.status.state === "done").length);
   readonly configured = computed(() => this.masters().filter(master => !!master.owner.source_workbook).length);
@@ -54,6 +56,12 @@ export class MasterBatchUpdateComponent implements OnInit, AfterViewInit, OnDest
     this.closed.emit();
   }
 
+  openReview(owner: Owner) {
+    if (this.busy()) return;
+    this.dialog.nativeElement.close();
+    this.reviewOpened.emit(owner.id);
+  }
+
   chooseSheet(event: Event, owner: Owner, sheet: string) {
     event.preventDefault();
     if (sheet) void this.update([owner], sheet);
@@ -66,11 +74,12 @@ export class MasterBatchUpdateComponent implements OnInit, AfterViewInit, OnDest
     try {
       for (const owner of owners) {
         if (signal.aborted) break;
-        this.setStatus(owner, { state: "updating" });
+        this.setStatus(owner, { state: "reading" });
         try {
           const review = await previewSourceWorkbook(this.api, { owner_id: owner.id, sheet }, signal, { includeRows: false });
           if (signal.aborted) break;
           if (review.sheet) {
+            if (review.review_token) this.setStatus(owner, { state: "saving" });
             const counts = await applyWorkbookReview(this.api, review);
             if (!signal.aborted) this.setStatus(owner, { state: "done", counts });
           } else {

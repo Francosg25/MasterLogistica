@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from datetime import date
@@ -22,6 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy.orm import load_only
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.analysts import MASTER_ANALYST_CODES
@@ -65,6 +66,12 @@ RULE = "MASTER_XLSX_UPDATE_V1"
 STATUSES_REVIEW = ("NEW", "UPDATE", "UNCHANGED", "REVIEW")
 EXPIRY = 30 * 60
 MAX_REVIEWS = 8
+MAX_CACHED_BYTES = 64 * 1024 * 1024
+TEMPLATE_DEFAULTS = {
+    "MAG": {"company_code": "MXG", "operation_code": "LAND IMPO"},
+    "ALEXA": {"master.extra_charges": "0"},
+    "NAT": {"master.currency": "USD"},
+}
 
 
 class WorkbookSelection(Schema):
@@ -105,6 +112,7 @@ class Workbook:
     headers: Headers | None = None
     date1904: bool = False
     rows: list[ExcelRow] = field(default_factory=list)
+    template_rows: int = 0
 
 
 @dataclass
@@ -117,6 +125,7 @@ class RowPlan:
     changes: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
+    matched_existing: bool = False
 
     def needs_review(self, issue):
         self.status = "REVIEW"
@@ -130,12 +139,19 @@ class RowPlan:
     def will_update(self):
         return self.target is not None and bool(self.fields)
 
+    @property
+    def review_state(self):
+        if self.status == "REVIEW":
+            return "SAVED" if self.will_insert or self.matched_existing else "NEEDS_ACTION"
+        return None
+
     def public(self):
         return {
             "row": self.row.number,
             "reference": self.row.reference,
             "sec": self.row.sec or None,
             "status": self.status,
+            "review_state": self.review_state,
             "changes": self.changes,
             "issues": self.issues,
             "warnings": self.warnings,
@@ -154,12 +170,39 @@ class Review:
 
 
 class WorkbookReviews:
-    """Keep reviewed workbook rows briefly in the API process for confirmation."""
+    """Keep confirmation tokens and reuse parsed rows for identical workbook bytes."""
 
     def __init__(self):
         self.uploads = asyncio.Semaphore(2)
         self.lock = Lock()
         self.items = {}
+        self.parsed = OrderedDict()
+        self.parsed_bytes = 0
+
+    def get_parsed(self, cache_key):
+        with self.lock:
+            if cache_key in self.parsed:
+                self.parsed.move_to_end(cache_key)
+                return self.parsed[cache_key][0]
+        return None
+
+    def remember_parsed(self, cache_key, workbook):
+        # Account for string storage as well as the row and cell dictionaries.
+        size = sum(
+            512 + 96 * len(row.cells) + sum(4 * len(value) for value in row.cells.values())
+            for row in workbook.rows
+        )
+        if size > MAX_CACHED_BYTES:
+            return
+        with self.lock:
+            if cache_key in self.parsed:
+                self.parsed.move_to_end(cache_key)
+                return
+            while len(self.parsed) >= MAX_REVIEWS or self.parsed_bytes + size > MAX_CACHED_BYTES:
+                _, (_, dropped_size) = self.parsed.popitem(last=False)
+                self.parsed_bytes -= dropped_size
+            self.parsed[cache_key] = workbook, size
+            self.parsed_bytes += size
 
     def purge_expired(self):
         now = monotonic()
@@ -236,19 +279,27 @@ def read_workbook(path, options, code):
             item["column"] for name, item in headers.mapping.items() if name in ROW_MARKERS
         }
         data_columns = headers.labels.keys() - marker_columns - {reference_column}
-        for number, cells, formulas in workbook.rows(sheet):
-            reference = (cells.get(reference_column) or "").strip()
-            if number <= headers.row or (
-                not reference
-                and not any(
-                    cell not in formulas and (cells.get(cell) or "").strip()
-                    for cell in data_columns
-                )
-            ):
+        defaults = TEMPLATE_DEFAULTS.get(code, {}) if key(sheet) == "MASTER TEMPLATE" else {}
+        template_values = (
+            {headers.mapping[name]["column"]: value for name, value in defaults.items()}
+            if defaults.keys() <= headers.mapping.keys()
+            else {}
+        )
+        template_rows = 0
+        for number, element in workbook.row_elements(sheet):
+            if number <= headers.row:
                 continue
+            reference, literals = workbook.row_inputs(element, reference_column, data_columns)
+            if not reference:
+                if not literals:
+                    continue
+                if literals == template_values:
+                    template_rows += 1
+                    continue
             if number in numbers:
                 raise ValueError("Hay números de fila repetidos en la hoja.")
             numbers.add(number)
+            cells, formulas = workbook.cell_values(element)
             normalized = normalize_reference(reference) if len(reference) <= 160 else ""
             if reference in ERROR_VALUES or len(normalized) > 160:
                 normalized = ""
@@ -261,7 +312,7 @@ def read_workbook(path, options, code):
                     original_row(cells, formulas, headers),
                 )
             )
-        return Workbook(list(choices), sheet, headers, workbook.date1904, sheet_rows)
+        return Workbook(list(choices), sheet, headers, workbook.date1904, sheet_rows, template_rows)
 
 
 def snapshot(shipment):
@@ -326,6 +377,7 @@ def plan_updates(
             return
         plan.fields["reference_raw"] = row.reference
         describe(plan, "Referencia", shipment.reference_raw, row.reference)
+    plan.matched_existing = True
     master = stored_master_data(shipment)
     new_master = {}
     for name, definition in workbook.headers.mapping.items():
@@ -567,6 +619,7 @@ def make_plan(session, owner, workbook, options, source, units, *, lock=False):
         if len(duplicates) > 1:
             for plan in duplicates:
                 plan.needs_review("Varias filas del Excel coinciden con el mismo embarque.")
+                plan.matched_existing = False
                 plan.fields.clear()
                 plan.changes.clear()
     resolve_references(
@@ -601,6 +654,7 @@ def pending_snapshot(plans, source, workbook):
                 "row": plan.row.number,
                 "reference": plan.row.reference,
                 "sec": plan.row.sec or None,
+                "review_state": plan.review_state,
                 "issues": plan.issues,
                 "values": plan.row.cells,
                 "formula_columns": plan.row.source["formula_columns"],
@@ -612,9 +666,19 @@ def pending_snapshot(plans, source, workbook):
 
 
 def pending_changed(saved, latest):
+    count = len(latest["rows"])
     if saved is None:
-        return bool(latest["rows"])
-    return bool(saved.row_count or latest["rows"]) and saved.snapshot != latest
+        return count > 0
+    return saved.row_count != count or (count > 0 and saved.snapshot != latest)
+
+
+def review_summary(workbook, pending):
+    counts = Counter(row["review_state"] for row in pending["rows"])
+    return {
+        "ignored_template": workbook.template_rows,
+        "saved_with_issues": counts["SAVED"],
+        "needs_action": counts["NEEDS_ACTION"],
+    }
 
 
 def signature(plans, saved_pending):
@@ -622,6 +686,7 @@ def signature(plans, saved_pending):
         [
             p.row.number,
             p.status,
+            p.review_state,
             p.target.id if p.target else None,
             p.target.row_version if p.target else None,
             p.changes,
@@ -671,7 +736,11 @@ def preview_workbook(app, actor_id, code, options, workbook, digest, *, include_
         owner = master_owner(session, actor, options.owner_id)
         if layout_code(owner) != code:
             raise HTTPException(409, "Cambió el master seleccionado. Vuelve a revisar.")
-        saved_pending = session.get(MasterPendingWorkbook, (owner.id, pending_key(source)))
+        saved_pending = session.get(
+            MasterPendingWorkbook,
+            (owner.id, pending_key(source)),
+            options=[load_only(MasterPendingWorkbook.row_count, MasterPendingWorkbook.row_version)],
+        )
         if not workbook.rows and not (saved_pending and saved_pending.row_count):
             raise HTTPException(422, "La hoja no contiene filas con datos.")
         plans = make_plan(
@@ -697,6 +766,7 @@ def preview_workbook(app, actor_id, code, options, workbook, digest, *, include_
             ],
             "ignored_columns": workbook.headers.ignored,
             "counts": {status: counts[status] for status in STATUSES_REVIEW},
+            **review_summary(workbook, latest_pending),
             "rows": [plan.public() for plan in plans] if include_rows else [],
         }
 
@@ -729,10 +799,15 @@ def review_upload(app, actor_id, code, options, path, digest, *, include_rows=Tr
     if digest is None:
         with path.open("rb") as content:
             digest = hashlib.file_digest(content, "sha256").hexdigest()
-    try:
-        workbook = read_workbook(path, options, code)
-    except ValueError as error:
-        raise HTTPException(422, str(error)) from None
+    store = app.state.workbook_reviews
+    cache_key = (code, options.sheet, digest)
+    workbook = store.get_parsed(cache_key)
+    if workbook is None:
+        try:
+            workbook = read_workbook(path, options, code)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        store.remember_parsed(cache_key, workbook)
     return preview_workbook(
         app, actor_id, code, options, workbook, digest, include_rows=include_rows
     )
@@ -936,7 +1011,10 @@ def confirm(data: ConfirmWorkbook, request: Request, session: DB, user: MasterWr
     try:
         source_key = pending_key(review.source)
         saved_pending = session.get(
-            MasterPendingWorkbook, (owner.id, source_key), with_for_update=True
+            MasterPendingWorkbook,
+            (owner.id, source_key),
+            options=[load_only(MasterPendingWorkbook.row_count, MasterPendingWorkbook.row_version)],
+            with_for_update=True,
         )
         plans = make_plan(
             session,
@@ -994,4 +1072,5 @@ def confirm(data: ConfirmWorkbook, request: Request, session: DB, user: MasterWr
         "pending": pending_count,
         "skipped": 0,
         "sheet": review.workbook.sheet,
+        **review_summary(review.workbook, latest_pending),
     }

@@ -45,12 +45,18 @@
       <p class="success" role="status">
         Agregadas <strong>{{ summary.imported }}</strong> · Actualizadas <strong>{{ summary.updated }}</strong> ·
         Sin cambios <strong>{{ summary.unchanged }}</strong> · Por revisar <strong>{{ summary.pending }}</strong>
+        @if (summary.pending && summary.needs_action !== undefined && summary.saved_with_issues !== undefined) {
+          <br />{{ summary.needs_action }} requieren acción · {{ summary.saved_with_issues }} guardadas con incidencias
+        }
       </p>
     }
     @if (review(); as result) {
       @if (!result.sheet) {
         <p class="notice">Encontramos varias hojas compatibles. Elige la hoja y pulsa <strong>{{ linked ? 'Actualizar Excel' : 'Revisar Excel' }}</strong>.</p>
       } @else {
+        @if (result.ignored_template) {
+          <p class="excel-source-caption">Filas de plantilla omitidas {{ result.ignored_template }}</p>
+        }
         <div class="excel-review-header">
           <div>
             <h3>Revisión · {{ result.sheet }}</h3>
@@ -96,7 +102,13 @@
                 @for (row of visible(); track row.row) {
                   <tr>
                     <td>{{ row.row }}</td><td>{{ row.sec ?? '—' }}</td><th scope="row">{{ row.reference }}</th>
-                    <td><span class="excel-state" [attr.data-state]="row.status">{{ states[row.status] }}</span>
+                    <td><span class="excel-state" [attr.data-state]="row.status">
+                      @switch (row.review_state) {
+                        @case ('SAVED') { {{ completed() ? 'Guardada con incidencias' : 'Con incidencias' }} }
+                        @case ('NEEDS_ACTION') { Requiere acción }
+                        @default { {{ states[row.status] }} }
+                      }
+                    </span>
                       @if (row.changes.length) {
                         <details class="excel-row-changes">
                           <summary>{{ row.changes.length === 1 ? 'Ver cambio' : 'Ver ' + row.changes.length + ' cambios' }}</summary>
