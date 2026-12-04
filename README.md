@@ -387,12 +387,10 @@ Los tipos de operación y estados se guardan aunque no pertenezcan a una lista; 
 
 1. Selecciona el master de destino en **Referencias**. Abre **Herramientas → Actualizar desde Excel** en la hoja, o usa **Importar Excel** en la barra superior.
 2. Sube la versión reciente del `.xlsx` (hasta **128 MB**). La revisión usa **Master template** si está disponible. Si el libro tiene varias hojas compatibles sin una plantilla principal, elige la hoja y pulsa **Revisar Excel**.
-3. Revisa **Modificadas**, **Nuevas**, **Sin cambios** y **Por revisar**. En cada modificada puedes comparar el valor actual con el nuevo. La referencia identifica el embarque. Para cambiar su nombre, se necesita un SEC reconocible y único en el mismo archivo y hoja. Las referencias con varias filas se distinguen por sus SEC originales.
-4. Pulsa **Aplicar** para guardar la hoja y aplicar los datos válidos de las referencias identificadas. Cada operación conserva su identidad, documentos y vínculos financieros. En **Vista de operaciones**, se conservan los registros ausentes del Excel, los datos previos de celdas que llegan vacías y las ediciones web de valores que el archivo trae iguales a la carga anterior.
+3. Revisa **Modificadas**, **Nuevas** y **Sin cambios**. En cada modificada puedes comparar el valor anterior con el nuevo. El archivo, la hoja, la referencia y el SEC originales permiten volver a identificar cada fila, incluso cuando hay referencias repetidas.
+4. Pulsa **Aplicar** para guardar todas las filas con datos en **Vista de operaciones**, con el orden y SEC del Excel. Cada fila conserva sus valores visibles, incluidas las celdas vacías, las referencias repetidas y los errores de fórmula. Cada operación existente conserva su identidad, documentos y vínculos financieros. Si una fila coincide con varias operaciones y el archivo no permite identificarla, se incorpora como un registro independiente.
 
-**Hoja de Excel** abre la copia guardada con el orden, el SEC, las referencias y las columnas originales, incluidas las filas repetidas y las que requieren revisión. Las filas quedan inicialmente visibles u ocultas según el archivo. Usa **Mostrar filas ocultas** para consultar la hoja completa. La edición de embarques está en **Vista de operaciones**. Para habilitar **Hoja de Excel** en un master ya sincronizado, vuelve a actualizarlo desde su archivo.
-
-La pestaña **Por revisar**, junto a **Vista de operaciones**, conserva la fila original y muestra qué dato necesita atención. **Guardadas con incidencias** incluye operaciones cuyos datos válidos ya están en el master. **Requieren acción** incluye filas que necesitan una referencia, un dato obligatorio o una coincidencia inequívoca para aplicarse. Busca por referencia, SEC, número de fila o motivo. Corrige el Excel de origen y vuelve a actualizarlo para aplicar los datos corregidos.
+**Hoja de Excel** abre la copia guardada con todas las columnas originales y respeta las filas ocultas del archivo. Usa **Mostrar filas ocultas** para consultar la hoja completa. En **Vista de operaciones** puedes editar los embarques. Las ediciones web se conservan mientras la celda correspondiente del Excel siga igual. Volver a actualizar un master sincronizado con la versión anterior incorpora las filas que estaban por revisar.
 
 El importador omite las filas de **Master template** que solo tienen los valores de plantilla conocidos de MAG, ALEXA o NAT. Conserva las filas con una referencia o con otros datos en las columnas de la hoja. Mientras la API siga en ejecución, puede reutilizar la lectura de un libro que conserva exactamente el mismo contenido y vuelve a compararlo con la base actual.
 
@@ -410,9 +408,9 @@ Crea `masters-excel.json` junto a `INICIAR_LOCAL.cmd`. Usa una ruta absoluta por
 
 Puedes agregar `MAG`, `NAT`, `ANDREA` y `ALEXA` con sus archivos. Si la API se ejecuta como servicio de Windows, usa la ruta UNC con el servidor y el recurso compartido, por ejemplo `//SERVIDOR/RECURSO/Carpeta/archivo.xlsx`. La cuenta que ejecuta la API necesita acceso de lectura. Una instalación que administra su configuración por variables de entorno puede usar `MASTER_EXCEL_SOURCES` con el mismo JSON.
 
-En **Referencias**, selecciona un master con archivo asignado y pulsa **Actualizar desde Excel** junto al selector. Se lee la versión guardada, se aplican los cambios y se guardan las filas **Por revisar** en el master. Si el libro tiene varias hojas compatibles sin una plantilla principal, elige la hoja para continuar.
+En **Referencias**, selecciona un master con archivo asignado y pulsa **Actualizar desde Excel** junto al selector. Si el libro tiene varias hojas compatibles sin una plantilla principal, elige la hoja para continuar.
 
-En **Inicio → Masters**, pulsa **Actualizar todos desde Excel** para aplicar la última versión guardada de cada archivo asociado. El resumen muestra las altas, las actualizaciones, las incidencias y las filas de plantilla omitidas por master. Pulsa **Ver filas por revisar** para abrir las incidencias de ese master. Si un archivo falla, puedes reintentarlo desde el resumen. Si tiene varias hojas compatibles, elige cuál aplicar.
+En **Inicio → Masters**, pulsa **Actualizar todos desde Excel** para aplicar la última versión guardada de cada archivo asociado. El resumen muestra las filas agregadas, actualizadas y sin cambios, así como las filas de plantilla que se omitieron. Si un archivo falla, puedes reintentarlo desde el resumen. Si tiene varias hojas compatibles, elige cuál aplicar.
 
 ## Provisiones, facturas e historial
 

@@ -375,26 +375,31 @@ export class MasterSheetComponent implements OnDestroy {
   }
   private storedValue(row: SheetRow, column: Column): string {
     if ("values" in row) return row.display_dates?.[column.key] ?? row.values[column.key] ?? "";
-    if (column.kind === "supplier") {
+    if (column.kind === "supplier" && !this.isExcelValue(row, column)) {
       const name = column.key === "carrier_broker_id" ? row.carrier_broker_name : row.shipping_line_name;
       return String(row[column.key as keyof Shipment] || name || "");
     }
     return masterValue(row, column.key, this.masterName());
   }
-  display(row: SheetRow, column: Column): string {
-    return this.formatValue(this.value(row, column), column);
+  isExcelValue(row: SheetRow, column: Column): boolean {
+    return !("values" in row) && !!row.excel_cells && Object.hasOwn(row.excel_cells, column.key);
   }
-  private formatValue(value: string, column: Column): string {
-    if (column.kind === "status") return STATUS[value] ?? value;
-    if (column.key === "operation_code") return OPERATIONS[masterOperationValue(value)] ?? value;
-    if (column.kind === "supplier")
-      return this.supplierNames().get(value) ?? value;
+  display(row: SheetRow, column: Column): string {
+    const literal = this.isExcelValue(row, column) && !Object.hasOwn(this.drafts()[row.id] ?? {}, column.key);
+    return this.formatValue(this.value(row, column), column, literal);
+  }
+  private formatValue(value: string, column: Column, literal: boolean): string {
+    if (!literal) {
+      if (column.kind === "status") return STATUS[value] ?? value;
+      if (column.key === "operation_code") return OPERATIONS[masterOperationValue(value)] ?? value;
+      if (column.kind === "supplier") return this.supplierNames().get(value) ?? value;
+    }
     if (column.kind === "date" && /^\d{4}-\d{2}-\d{2}$/.test(value))
       return value.split("-").reverse().join("/");
     return value;
   }
   private filterValue(row: SheetRow, column: Column): string {
-    return this.formatValue(this.storedValue(row, column), column).trim();
+    return this.formatValue(this.storedValue(row, column), column, this.isExcelValue(row, column)).trim();
   }
   private filterOptions(column: Column): FilterOption[] {
     const values = new Set(this.columnFilters()[column.key] ?? []);

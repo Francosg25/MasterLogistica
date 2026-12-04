@@ -297,7 +297,7 @@
                   />
                 }
               } @else if (column.key === 'reference_raw') {
-                <span class="cell-text">{{ display(row, column) || "Sin referencia" }}</span>
+                <span class="cell-text">{{ display(row, column) || (isExcelValue(row, column) ? '' : 'Sin referencia') }}</span>
                 <button
                   class="reference-link"
                   tabindex="-1"

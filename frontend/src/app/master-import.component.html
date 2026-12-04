@@ -44,7 +44,7 @@
     @if (completed(); as summary) {
       <p class="success" role="status">
         Agregadas <strong>{{ summary.imported }}</strong> · Actualizadas <strong>{{ summary.updated }}</strong> ·
-        Sin cambios <strong>{{ summary.unchanged }}</strong> · Por revisar <strong>{{ summary.pending }}</strong>
+        Sin cambios <strong>{{ summary.unchanged }}</strong>@if (summary.pending) { · Por revisar <strong>{{ summary.pending }}</strong> }
         @if (summary.pending && summary.needs_action !== undefined && summary.saved_with_issues !== undefined) {
           <br />{{ summary.needs_action }} requieren acción · {{ summary.saved_with_issues }} guardadas con incidencias
         }
@@ -65,7 +65,9 @@
           <div class="excel-review-tabs" role="group" aria-label="Filtrar filas del Excel">
             <button type="button" [attr.aria-pressed]="status() === 'ALL'" (click)="selectStatus('ALL')">Todas <b>{{ result.rows.length }}</b></button>
             @for (group of groups; track group) {
-              <button type="button" [attr.aria-pressed]="status() === group" (click)="selectStatus(group)">{{ labels[group] }} <b>{{ result.counts![group] }}</b></button>
+              @if (group !== 'REVIEW' || result.counts?.REVIEW) {
+                <button type="button" [attr.aria-pressed]="status() === group" (click)="selectStatus(group)">{{ labels[group] }} <b>{{ result.counts![group] }}</b></button>
+              }
             }
           </div>
         </div>
@@ -140,7 +142,7 @@
   </div>
   @if (!linked) {
   <footer class="excel-footer">
-    <span aria-live="polite">{{ posting() ? 'Guardando cambios…' : rowsToReview().length ? 'Las filas por revisar se guardan en el master con sus datos de Excel.' : 'Las celdas vacías se omiten.' }}</span>
+    <span aria-live="polite">{{ posting() ? 'Guardando cambios…' : '' }}</span>
     <button class="button primary" type="button" (click)="confirm()" [disabled]="busy() || posting() || !review()?.review_token">
       <app-icon name="save" /> {{ affectedRows() ? 'Aplicar a ' + affectedRows() + (affectedRows() === 1 ? ' fila' : ' filas') : 'Aplicar cambios' }}
     </button>

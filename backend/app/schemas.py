@@ -3,7 +3,15 @@ from decimal import Decimal
 from typing import Annotated, Generic, Literal, TypeVar
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from app.references import canonical_operation
 
@@ -204,12 +212,14 @@ class ShipmentRead(VersionedRead):
             fields = {
                 name: getattr(value, name)
                 for name in cls.model_fields
-                if name not in {"has_excel_source", "cell_fills"}
+                if name not in {"has_excel_source", "cell_fills", "excel_cells"}
             }
             fields["master_data"] = stored_master_data(value)
             fields["operation_code"] = canonical_operation(fields["operation_code"])
             metadata = value.source_metadata or {}
-            fields["has_excel_source"] = "original_cells" in metadata.get("master_import", {})
+            excel = metadata.get("master_import", {})
+            fields["has_excel_source"] = "original_cells" in excel
+            fields["excel_cells"] = excel.get("excel_values", {})
             fields["cell_fills"] = metadata.get("cell_fills", {})
             return fields
         return value
@@ -219,6 +229,9 @@ class ShipmentRead(VersionedRead):
     movement_number: int | None = None
     master_data: dict[str, str | None] = Field(default_factory=dict)
     cell_fills: dict[str, str] = Field(default_factory=dict)
+    excel_cells: dict[str, Annotated[str, StringConstraints(strip_whitespace=False)] | None] = (
+        Field(default_factory=dict)
+    )
     has_excel_source: bool = False
     company_code: str
     reference_raw: str | None

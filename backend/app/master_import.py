@@ -7,6 +7,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -33,8 +34,11 @@ from app.master_excel import (
     value_from_cell,
 )
 from app.master_layouts import LAYOUTS, layout_code, merge_master_data
+from app.master_sequences import positive_sequence
 from app.models import Shipment, ShipmentIdentifier, User
 from app.references import (
+    DEPARTMENTS,
+    LEGACY_PROCESSES,
     OPERATIONS,
     PROCESSES,
     VERSION,
@@ -78,7 +82,7 @@ class Row:
     number: int
     reference: str = ""
     normalized: str = ""
-    values: ShipmentCreate | None = None
+    values: ShipmentCreate | dict | None = None
     preview: dict = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
     cell_issues: dict[str, str] = field(default_factory=dict)
@@ -132,8 +136,9 @@ def row_from_excel(
     date1904,
     *,
     allow_cell_errors=False,
+    preserve_row=False,
 ):
-    if not any(
+    if not preserve_row and not any(
         cells.get(f["column"], "") and str(cells[f["column"]]).strip()
         for name, f in headers.mapping.items()
         if name not in ROW_MARKERS
@@ -179,11 +184,15 @@ def row_from_excel(
     row.reference = fields.get("reference_raw", "")
     if not row.reference:
         row.problems.append("Falta la referencia")
-        return row
+        if not preserve_row:
+            return row
     row.normalized = normalize_reference(row.reference)
     if not row.normalized or len(row.normalized) > 160:
-        row.problems.append("Referencia no válida (máximo 160 caracteres normalizados)")
-        return row
+        if row.reference:
+            row.problems.append("Referencia no válida (máximo 160 caracteres normalizados)")
+        if not preserve_row:
+            return row
+        row.normalized = ""
 
     parsed = None
     try:
@@ -240,6 +249,8 @@ def row_from_excel(
             raise ValueError("indica un año válido de 2000 a 2099")
     except ValueError as error:
         row.problems.append(f"Año: {error}")
+        if preserve_row:
+            fields["reference_year"] = None
     if "status" in fields:
         fields["status"] = STATUSES.get(key(fields["status"]), fields["status"])
     if parsed:
@@ -253,6 +264,37 @@ def row_from_excel(
         name: fields.get(name)
         for name in ("business_unit", "operation_code", "company_code", "ship_date")
     }
+    if preserve_row:
+        fields.pop("reference_raw", None)
+        fields["company_code"] = (
+            fields["company_code"] if fields["company_code"] in {"MXG", "MXT"} else ""
+        )
+        fields["process_code"] = (
+            fields["process_code"]
+            if fields["process_code"] in PROCESSES | LEGACY_PROCESSES
+            else None
+        )
+        if fields.get("department_code") not in DEPARTMENTS:
+            fields["department_code"] = None
+        fields["reference_year"] = fields.get("reference_year") or None
+        fields["status"] = fields.get("status") or "DRAFT"
+        for name in ("operation_code", "business_unit"):
+            fields[name] = fields.get(name) or None
+        for name in ("ship_date", "eta", "delivery_date"):
+            if fields.get(name):
+                fields[name] = date.fromisoformat(fields[name])
+        # Extra headings can be wider than the operational database columns.
+        # The original value is retained in the workbook and in the row's Excel cells.
+        for name, value in list(fields.items()):
+            width = getattr(Shipment.__table__.c[name].type, "length", None)
+            if width and isinstance(value, str) and len(value) > width:
+                fields[name] = None
+        if sec := headers.mapping.get("master.sec"):
+            master["sec"] = cells.get(sec["column"])
+        fields["master_data"] = master
+        row.values = fields
+        row.problems.clear()
+        return row
     if row.problems:
         return row
     try:
@@ -293,6 +335,10 @@ def existing_keys(session, keys):
         ):
             ids[ref].add(shipment)
     return ids
+
+
+def imported_field(row, name):
+    return row.get(name) if isinstance(row, dict) else getattr(row, name)
 
 
 def resolve_references(session, owner, rows, *, allow_repeated=False, parent_updates=None):
@@ -345,7 +391,7 @@ def resolve_references(session, owner, rows, *, allow_repeated=False, parent_upd
             continue
         parent = None
         matches = existing.get(row.root_key, set())
-        if len(matches) == 1:
+        if len(matches) == 1 and not (allow_repeated and keys[row.root_key]):
             candidate = parents.get(next(iter(matches)))
             if candidate is not None and not candidate.parent_shipment_id:
                 parent = candidate
@@ -355,10 +401,11 @@ def resolve_references(session, owner, rows, *, allow_repeated=False, parent_upd
         changes = parent_updates.get(row.parent_id, {}) if parent_updates else {}
         if (
             parent is None
-            or changes.get("status", parent.status) == "CANCELLED"
+            or not imported_field(row.values, "company_code")
+            or changes.get("status", imported_field(parent, "status")) == "CANCELLED"
             or "reference_raw" in changes
             or any(
-                changes.get(name, getattr(parent, name)) != getattr(row.values, name)
+                changes.get(name, imported_field(parent, name)) != imported_field(row.values, name)
                 for name in DIMENSIONS
             )
         ):
@@ -491,6 +538,10 @@ def add_shipments(session, request, user, owner, ready, source, *, rule=RULE):
             (
                 last,
                 *(
+                    positive_sequence(imported_field(r.values, "master_data").get("sec"))
+                    for r in ready
+                ),
+                *(
                     n[1]
                     for r in ready
                     if (n := reference_number(r.reference))
@@ -502,19 +553,26 @@ def add_shipments(session, request, user, owner, ready, source, *, rule=RULE):
     )
     ids = [uuid4() for _ in ready]
     canonical = {}
+    occupied = existing_keys(session, {item.normalized for item in ready if item.normalized})
     for item, shipment_id in zip(ready, ids, strict=True):
-        canonical.setdefault(item.normalized, shipment_id)
+        if item.normalized and item.normalized not in occupied:
+            canonical.setdefault(item.normalized, shipment_id)
     for sequence, (item, shipment_id) in enumerate(zip(ready, ids, strict=True), first):
-        values = item.values.model_dump(exclude={"owner_id", "parent_shipment_id", "reference_raw"})
-        values["master_data"] = {**values["master_data"], "sec": str(sequence)}
+        values = (
+            dict(item.values)
+            if isinstance(item.values, dict)
+            else item.values.model_dump(exclude={"owner_id", "parent_shipment_id", "reference_raw"})
+        )
+        values["master_data"] = {"sec": str(sequence), **values["master_data"]}
         mode, service, direction = operation_classification(values["operation_code"])
-        is_primary = shipment_id == canonical[item.normalized]
+        is_primary = shipment_id == canonical.get(item.normalized)
+        parent_id = item.parent_id or canonical.get(item.root_key)
         row = Shipment(
             id=shipment_id,
             owner_id=owner.id,
-            parent_shipment_id=item.parent_id or canonical.get(item.root_key),
-            movement_number=item.movement,
-            reference_raw=item.reference,
+            parent_shipment_id=parent_id,
+            movement_number=item.movement if parent_id else None,
+            reference_raw=item.reference or None,
             reference_normalized=item.normalized if is_primary else None,
             normalization_version=VERSION if is_primary else None,
             reference_sequence=sequence,
@@ -546,15 +604,16 @@ def add_shipments(session, request, user, owner, ready, source, *, rule=RULE):
     session.add_all(r for r in imported if r.parent_shipment_id is not None)
     session.flush()
     for item, row in zip(ready, imported, strict=True):
-        session.add(
-            ShipmentIdentifier(
-                shipment_id=row.id,
-                kind="REFERENCE",
-                raw_value=row.reference_raw,
-                normalized_value=item.normalized,
-                normalization_version=VERSION,
+        if item.normalized:
+            session.add(
+                ShipmentIdentifier(
+                    shipment_id=row.id,
+                    kind="REFERENCE",
+                    raw_value=row.reference_raw,
+                    normalized_value=item.normalized,
+                    normalization_version=VERSION,
+                )
             )
-        )
         audit_event(
             session,
             request,

@@ -236,8 +236,7 @@ export class AppComponent implements OnInit {
   readonly excelSheets = signal<WorkbookSheetChoice[]>([]);
   private readonly masterSheetView = signal<"operations" | "excel" | "pending" | null>(null);
   readonly showPendingMaster = computed(() => this.masterSheetView() === "pending");
-  readonly showExcelMaster = computed(() => !!this.excelSheets().length &&
-    (this.masterSheetView() === "excel" || this.masterSheetView() === null));
+  readonly showExcelMaster = computed(() => !!this.excelSheets().length && this.masterSheetView() === "excel");
   readonly showOperations = computed(() => !this.showExcelMaster() && !this.showPendingMaster());
   readonly masterWorkbook = computed(() => this.owners().find(owner => owner.id === this.masterOwner())?.source_workbook);
   masterLayout = computed(() => ownerLayout(this.catalog(), this.owners().find(owner => owner.id === this.masterOwner())));
@@ -643,8 +642,8 @@ export class AppComponent implements OnInit {
     if (result.updated) messages.push(`${result.updated} ${result.updated === 1 ? "registro actualizado" : "registros actualizados"}`);
     if (result.pending) messages.push(`${result.pending} ${result.pending === 1 ? "fila por revisar" : "filas por revisar"}`);
     if (result.excel_rows !== undefined) {
-      messages.push(`${result.excel_rows} filas en Hoja de Excel`);
-      this.masterSheetView.set("excel");
+      messages.push(`${result.excel_rows} filas del Excel procesadas`);
+      this.masterSheetView.set("operations");
     }
     this.notice.set(messages.join(" · ") || "El master ya está actualizado.");
     await this.refresh();

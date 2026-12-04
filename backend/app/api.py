@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import Text, func, or_, select, text
+from sqlalchemy import Text, case, func, or_, select, text
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
@@ -471,13 +471,18 @@ SORT_FIELDS = {
     "plant_code": "text",
     **{field["key"]: field["kind"] for layout in LAYOUTS.values() for field in layout["fields"]},
 }
+MASTER_EXCEL = Shipment.source_metadata["master_import"]
+HAS_EXCEL_ROW = MASTER_EXCEL["excel_format"].as_integer() == 1
 
 
 def master_order(column, direction):
     if column not in SORT_FIELDS:
         raise HTTPException(422, "Selecciona una columna del master para ordenar")
     if column == "master.sec":
-        value = Shipment.reference_sequence
+        value = case(
+            (HAS_EXCEL_ROW, MASTER_EXCEL["sec_sort"].as_integer()),
+            else_=Shipment.reference_sequence,
+        )
     elif column.startswith("master."):
         value = func.lower(func.nullif(Shipment.master_data[column[7:]].as_string(), ""))
     elif SORT_FIELDS[column] == "supplier":
@@ -508,6 +513,13 @@ def master_shipments(
 ):
     if sort_by:
         statement = statement.order_by(master_order(sort_by, sort_direction))
+    if sheet:
+        statement = statement.order_by(
+            case((HAS_EXCEL_ROW, 1), else_=0),
+            case((HAS_EXCEL_ROW, MASTER_EXCEL["filename"].as_string())),
+            case((HAS_EXCEL_ROW, MASTER_EXCEL["sheet"].as_string())),
+            case((HAS_EXCEL_ROW, MASTER_EXCEL["row"].as_integer())),
+        )
     statement = statement.order_by(
         Shipment.created_at.desc(), Shipment.reference_sequence.asc().nulls_last(), Shipment.id
     )
@@ -768,6 +780,23 @@ def patch_shipment(
     version_matches(row, data.expected_version)
     updates = data.model_dump(exclude_unset=True, exclude={"expected_version"})
     cell_fills = updates.pop("cell_fills", {})
+    edited_fields = {*updates, *(f"master.{key}" for key in updates.get("master_data") or {})}
+    for prefix in ("carrier_broker", "shipping_line"):
+        if prefix + "_name" in edited_fields:
+            edited_fields.add(prefix + "_id")
+    metadata = dict(row.source_metadata or {})
+    excel = metadata.get("master_import", {})
+    if edited_excel := edited_fields & excel.get("excel_values", {}).keys():
+        metadata["master_import"] = {
+            **excel,
+            "edited_fields": sorted(set(excel.get("edited_fields", ())) | edited_excel),
+            "excel_values": {
+                key: value
+                for key, value in excel["excel_values"].items()
+                if key not in edited_excel
+            },
+        }
+        updates["source_metadata"] = metadata
     if "master_data" in updates or cell_fills:
         owner = session.get(User, row.owner_id)
         try:
@@ -776,7 +805,6 @@ def patch_shipment(
                     owner, row.master_data, updates["master_data"]
                 )
             if cell_fills:
-                metadata = dict(row.source_metadata or {})
                 colors = merge_cell_fills(owner, metadata.get("cell_fills", {}), cell_fills)
                 if colors:
                     metadata["cell_fills"] = colors

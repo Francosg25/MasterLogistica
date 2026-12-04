@@ -8,8 +8,8 @@ from app.models import ReferenceCounter, Shipment
 
 
 def positive_sequence(value):
-    text = str(value or "").strip()
-    if text.isascii() and text.isdecimal() and 0 < int(text) <= 2147483646:
+    text = str(value or "").strip().lstrip("0")
+    if len(text) <= 10 and text.isascii() and text.isdecimal() and int(text) <= 2147483646:
         return int(text)
     return 0
 

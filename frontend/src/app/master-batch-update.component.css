@@ -20,7 +20,7 @@ li:last-child { border-bottom: 0; }
 .batch-master-name { overflow-wrap: anywhere; }
 .batch-master-name small { display: block; margin-top: 4px; }
 .batch-updating { display: inline-flex; align-items: center; gap: 8px; }
-dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 0; }
+dl { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; margin: 0; }
 dl div { padding: 6px; border-radius: 5px; background: #f1f5f9; }
 dt { font-size: 12px; color: var(--muted); }
 dd { margin: 2px 0 0; font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }

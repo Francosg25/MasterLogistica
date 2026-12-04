@@ -15,6 +15,7 @@ export function ownerLayout(catalog: Catalogs | null, owner: Owner | undefined):
 }
 
 export function masterValue(row: Shipment, key: string, owner = ""): string {
+  if (row.excel_cells && Object.hasOwn(row.excel_cells, key)) return row.excel_cells[key] ?? "";
   if (!key.startsWith("master.")) return String(row[key as keyof Shipment] ?? "");
   const name = key.slice(7), data = row.master_data ?? {};
   if (Object.hasOwn(data, name)) return data[name] ?? "";

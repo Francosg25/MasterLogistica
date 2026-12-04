@@ -125,7 +125,11 @@ def test_reupload_updates_original_records_with_reordered_rows(local_financial_e
     assert {"column": "J", "header": "Dato extra", "value": "Ahora", "formula": False} in source[
         "cells"
     ]
-    assert get(env, f"{SHIPMENTS}/{untouched['id']}") == untouched
+    reordered = get(env, f"{SHIPMENTS}/{untouched['id']}")
+    assert reordered["excel_cells"] == untouched["excel_cells"]
+    assert "master.part_number" not in reordered["excel_cells"]
+    assert reordered["master_data"]["part_number"] == "Edición desde la web"
+    assert get(env, f"{SHIPMENTS}/{untouched['id']}/excel-source")["row"] == 8
     assert get(env, f"{SHIPMENTS}/{by_part['NP-D']['id']}") == by_part["NP-D"]
     after = get(env, f"{SHIPMENTS}/{renamed['id']}")
     assert after["reference_raw"] == row(103, 93)["D"]
@@ -167,7 +171,7 @@ def test_complete_workbook_preserves_excel_sec_hidden_rows_and_conflicts(
             "Master template": {
                 1: header,
                 2: row(2, 43, I=("45000", "45000")),
-                3: row(4, 44),
+                3: row("004", 44),
                 5: row(8, G="Referencia duplicada"),
                 6: row(8, G="Otra fila con el mismo SEC"),
                 9: {"AA": "  Nota sin referencia ni encabezado  "},
@@ -176,31 +180,65 @@ def test_complete_workbook_preserves_excel_sec_hidden_rows_and_conflicts(
         hidden_rows={3},
     )
 
-    def analyze():
+    def analyze(content=source):
         response = env["client"].post(
             f"{WORKBOOK}/preview",
             params={"owner_id": owner_id, "filename": FILENAME},
-            content=source,
+            content=content,
             headers=env["headers"]("one"),
         )
         assert response.status_code == 200, response.text
         return response.json()
 
-    result = confirm(env, analyze())
-    assert (result["imported"], result["needs_action"], result["excel_rows"]) == (2, 3, 5)
-
     def selections():
         return get(env, "/api/v1/masters/shipments", owner_id=owner_id, sheet=True)
 
+    initial = book({"Master template": {1: header, 2: row(2, 43, I=("45000", "45000"))}})
+    confirm(env, analyze(initial))
+    [first] = selections()["items"]
+    with env["app"].state.session_factory() as session, session.begin():
+        stored = session.scalar(select(MasterPendingWorkbook))
+        stored.row_count = 4
+    assert selections()["pending_review"] == 4
+    result = confirm(env, analyze())
+    assert (result["imported"], result["pending"], result["excel_rows"]) == (4, 0, 5)
+
     sheet = selections()
-    assert sheet["total"] == 2
+    assert sheet["total"] == 5 and sheet["pending_review"] == 0
+    assert sheet["items"][0]["id"] == first["id"]
+    assert [item["excel_cells"]["master.sec"] for item in sheet["items"]] == [
+        "2",
+        "004",
+        "8",
+        "8",
+        None,
+    ]
+    for item in sheet["items"][2:4]:
+        assert item["reference_raw"] == REFERENCE
+        assert get(env, f"{SHIPMENTS}/{item['id']}/identifiers")[0]["raw_value"] == REFERENCE
+    assert sheet["items"][-1]["reference_raw"] is None
+    descending = get(
+        env,
+        "/api/v1/masters/shipments",
+        owner_id=owner_id,
+        sheet=True,
+        sort_by="master.sec",
+        sort_direction="desc",
+    )
+    assert [item["excel_cells"]["master.sec"] for item in descending["items"]] == [
+        "8",
+        "8",
+        "004",
+        "2",
+        None,
+    ]
     [entry] = sheet["excel_sheets"]
     path = f"{WORKBOOK}/sheets/{entry['source_key']}"
     data = get(env, path, owner_id=owner_id)
     entries = data["rows"]
     assert [(r["row"], r["values"].get("B"), r["hidden"]) for r in entries] == [
         (2, "2", False),
-        (3, "4", True),
+        (3, "004", True),
         (5, "8", False),
         (6, "8", False),
         (9, None, False),
@@ -209,8 +247,8 @@ def test_complete_workbook_preserves_excel_sec_hidden_rows_and_conflicts(
     assert entries[0]["display_dates"]["I"] == "2023-03-15"
     assert entries[-1]["values"]["AA"] == "  Nota sin referencia ni encabezado  "
     assert entries[2]["values"]["D"] == entries[3]["values"]["D"] == REFERENCE
-    assert all(r["review_state"] == "NEEDS_ACTION" for r in entries[2:])
-    assert get(env, f"{WORKBOOK}/pending", owner_id=owner_id)[0]["rows"] == entries[2:]
+    assert all(r["review_state"] is None for r in entries)
+    assert get(env, f"{WORKBOOK}/pending", owner_id=owner_id) == []
     forbidden = env["client"].get(
         path, params={"owner_id": owner_id}, headers=env["headers"]("two")
     )
@@ -230,6 +268,21 @@ def test_complete_workbook_preserves_excel_sec_hidden_rows_and_conflicts(
     result = confirm(env, upgrade)
     assert (result["imported"], result["updated"], result["excel_rows"]) == (0, 0, 5)
     assert get(env, path, owner_id=owner_id) == data
+
+    duplicates = book(
+        {
+            "Master template": {
+                1: header,
+                5: row(8, G="Otra fila con el mismo SEC"),
+                6: row(8, G="Referencia duplicada"),
+            }
+        }
+    )
+    assert confirm(env, analyze(duplicates))["imported"] == 0
+    assert [item["id"] for item in selections()["items"][2:4]] == [
+        sheet["items"][3]["id"],
+        sheet["items"][2]["id"],
+    ]
 
 
 def test_associated_workbook_reuses_review_and_confirm(
@@ -282,27 +335,27 @@ def test_associated_workbook_reuses_review_and_confirm(
     connected(role="manager", status=403)
     connected(path=str(tmp_path / "Otro.xlsx"), status=422)
     review = connected()
-    assert review["counts"] == {"NEW": 1, "UPDATE": 1, "UNCHANGED": 0, "REVIEW": 1}
+    assert review["counts"] == {"NEW": 2, "UPDATE": 1, "UNCHANGED": 0, "REVIEW": 0}
     assert get(env, SHIPMENTS)["total"] == 1
     result = confirm(env, review)
     assert (result["imported"], result["updated"], result["pending"], result["skipped"]) == (
-        1,
-        1,
+        2,
         1,
         0,
+        0,
     )
-    saved = get(env, f"{WORKBOOK}/pending", **body)
-    assert [(book["filename"], book["sheet"]) for book in saved] == [(filename, "Master template")]
-    assert saved[0]["rows"][0]["values"]["G"] == "Falta empresa"
+    saved = get(env, "/api/v1/masters/shipments", sheet="true", **body)
+    assert saved["items"][-1]["excel_cells"]["company_code"] in (None, "")
+    assert saved["items"][-1]["excel_cells"]["master.part_number"] == "Falta empresa"
     updated = get(env, f"{SHIPMENTS}/{initial['id']}")
     assert updated["master_data"]["part_number"] == "Actualizado"
     assert updated["cell_fills"] == fills
     cleared = patch(env, updated, cell_fills={"reference_raw": None})
     assert cleared["cell_fills"] == {"master.part_number": "#cce5fc"}
-    assert get(env, SHIPMENTS)["total"] == 2
+    assert get(env, SHIPMENTS)["total"] == 3
     assert source.read_bytes() == contents
     repeated = connected()
-    assert repeated["counts"] == {"NEW": 0, "UPDATE": 0, "UNCHANGED": 2, "REVIEW": 1}
+    assert repeated["counts"] == {"NEW": 0, "UPDATE": 0, "UNCHANGED": 3, "REVIEW": 0}
     assert repeated["review_token"] is None
     assert reads == [(None, "ALEXA")]
 
@@ -371,53 +424,50 @@ def test_large_associated_workbook_saves_every_row_beyond_ten_thousand(
 
     review = source_preview()
     assert review["rows"] == []
-    assert review["counts"] == {"NEW": total - 1, "UPDATE": 0, "UNCHANGED": 0, "REVIEW": 2}
+    assert review["counts"] == {"NEW": total + 1, "UPDATE": 0, "UNCHANGED": 0, "REVIEW": 0}
     result = confirm(env, review)
-    assert (result["imported"], result["updated"], result["pending"]) == (total, 0, 2)
-    assert get(env, SHIPMENTS)["total"] == total
-    saved = get(env, f"{WORKBOOK}/pending", **owner)[0]["rows"]
-    assert [(item["row"], item["reference"]) for item in saved] == [
-        (total + 1, rows[total + 1]["D"]),
-        (total + 2, ""),
-    ]
-    assert saved[0]["values"]["Z"] == "#N/A"
+    assert (result["imported"], result["updated"], result["pending"]) == (total + 1, 0, 0)
+    assert get(env, SHIPMENTS)["total"] == total + 1
+    assert get(env, f"{WORKBOOK}/pending", **owner) == []
     assert source_preview()["review_token"] is None
 
 
-def test_pending_cells_are_saved_and_valid_parts_are_integrated(local_financial_environment):
+def test_excel_errors_and_missing_references_are_saved_in_operations(local_financial_environment):
     env = local_financial_environment
     owner = {"owner_id": str(env["users"]["one"]["id"])}
     confirm(env, preview(env, {2: row(101, G="Inicial", Z="100")}))
     original = get(env, SHIPMENTS)["items"][0]
     invalid = {
         2: row(101, G="Actualizado", Z=("NA()", "#N/A")),
-        3: row(102, 43, G="Nuevo", Z="#VALUE!"),
+        3: row(102, 43, G="  Nuevo  ", Z="#VALUE!"),
         4: {"B": "103", "F": "MXG", "G": "Sin referencia", "J": "Dato sin mapear"},
         5: {"B": "104"},
     }
     review = preview(env, invalid)
-    assert review["counts"] == {"NEW": 0, "UPDATE": 0, "UNCHANGED": 0, "REVIEW": 3}
+    assert review["counts"] == {"NEW": 2, "UPDATE": 1, "UNCHANGED": 0, "REVIEW": 0}
     result = confirm(env, review)
-    assert (result["imported"], result["updated"], result["pending"]) == (1, 1, 3)
-    assert (result["saved_with_issues"], result["needs_action"]) == (2, 1)
+    assert (result["imported"], result["updated"], result["pending"]) == (2, 1, 0)
     sheet = get(env, "/api/v1/masters/shipments", sheet="true", **owner)
-    assert (sheet["total"], sheet["pending_review"]) == (2, 3)
+    assert (sheet["total"], sheet["pending_review"]) == (3, 0)
     updated = get(env, f"{SHIPMENTS}/{original['id']}")
     assert updated["master_data"]["part_number"] == "Actualizado"
     assert updated["master_data"]["usd_standard_cost"] == "100"
-    added = next(shipment for shipment in sheet["items"] if shipment["id"] != original["id"])
+    assert updated["excel_cells"]["master.usd_standard_cost"] == "#N/A"
+    added, missing = sheet["items"][1:]
     assert added["reference_raw"] == invalid[3]["D"]
     assert added["master_data"]["part_number"] == "Nuevo"
     assert "usd_standard_cost" not in added["master_data"]
-
-    saved = get(env, f"{WORKBOOK}/pending", **owner)[0]
-    assert saved["headers"]["J"] == "Dato extra"
-    stale, fresh, missing = saved["rows"]
-    assert [item["review_state"] for item in saved["rows"]] == ["SAVED", "SAVED", "NEEDS_ACTION"]
-    assert stale["values"]["Z"] == "#N/A" and stale["formula_columns"] == ["Z"]
-    assert fresh["values"]["Z"] == "#VALUE!"
-    assert missing["reference"] == "" and missing["values"]["J"] == "Dato sin mapear"
-    assert missing["issues"] == ["Falta la referencia."]
+    assert added["excel_cells"]["master.usd_standard_cost"] == "#VALUE!"
+    assert added["excel_cells"]["master.part_number"] == "  Nuevo  "
+    assert missing["excel_cells"]["reference_raw"] is None
+    assert missing["excel_cells"]["master.part_number"] == "Sin referencia"
+    source = get(env, f"{SHIPMENTS}/{missing['id']}/excel-source")
+    assert {
+        "column": "J",
+        "header": "Dato extra",
+        "value": "Dato sin mapear",
+        "formula": False,
+    } in source["cells"]
     forbidden = env["client"].get(
         f"{WORKBOOK}/pending", params=owner, headers=env["headers"]("two")
     )
@@ -426,7 +476,8 @@ def test_pending_cells_are_saved_and_valid_parts_are_integrated(local_financial_
 
     corrected = {2: {**invalid[2], "Z": "150"}, 3: {**invalid[3], "Z": "200"}, 4: row(103, 44)}
     result = confirm(env, preview(env, corrected))
-    assert (result["imported"], result["updated"], result["pending"]) == (1, 2, 0)
+    assert (result["imported"], result["updated"], result["pending"]) == (0, 3, 0)
+    assert get(env, f"{SHIPMENTS}/{missing['id']}")["reference_raw"] == corrected[4]["D"]
     assert get(env, f"{WORKBOOK}/pending", **owner) == []
     for shipment, cost in [(original, "150"), (added, "200")]:
         assert get(env, f"{SHIPMENTS}/{shipment['id']}")["master_data"]["usd_standard_cost"] == cost
@@ -450,21 +501,22 @@ def test_upload_checks_access_and_rejects_concurrent_edits(local_financial_envir
     assert get(env, SHIPMENTS)["total"] == 1
 
 
-def test_reference_and_sec_disagreement_requires_review(local_financial_environment):
+def test_reference_and_sec_disagreement_preserves_each_record(local_financial_environment):
     env = local_financial_environment
     confirm(env, preview(env, {2: row(211, G="Primera"), 3: row(212, 43, G="Segunda")}))
     previous = get(env, SHIPMENTS)
     data = {2: row(211, 43, G="Dato ambiguo")}
     review = preview(env, data)
-    assert review["counts"] == {"NEW": 0, "UPDATE": 0, "UNCHANGED": 0, "REVIEW": 1}
-    assert review["rows"][0]["review_state"] == "NEEDS_ACTION"
-    assert review["rows"][0]["issues"] == ["La referencia y el SEC identifican filas distintas."]
+    assert review["counts"] == {"NEW": 1, "UPDATE": 0, "UNCHANGED": 0, "REVIEW": 0}
+    assert review["rows"][0]["review_state"] is None
     stale = preview(env, data, role="admin")
     result = confirm(env, review)
-    assert (result["imported"], result["updated"], result["pending"]) == (0, 0, 1)
+    assert (result["imported"], result["updated"], result["pending"]) == (1, 0, 0)
     assert "desde la revisión" in confirm(env, stale, role="admin", status=409)["detail"]
     assert preview(env, data)["review_token"] is None
-    assert get(env, SHIPMENTS) == previous
+    assert get(env, SHIPMENTS)["total"] == 3
+    for shipment in previous["items"]:
+        assert get(env, f"{SHIPMENTS}/{shipment['id']}") == shipment
 
 
 def test_upload_parts_acknowledge_retries_and_review_in_background(

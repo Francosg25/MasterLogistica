@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections import Counter, OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict, deque
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from datetime import date
@@ -58,12 +58,18 @@ from app.master_sequences import positive_sequence
 from app.master_uploads import UPLOAD_TTL, WorkbookUpload
 from app.models import MasterPendingWorkbook, Shipment, Supplier, User
 from app.observability import logger
-from app.references import DEPARTMENTS, PROCESSES, normalize_reference, operation_classification
+from app.references import (
+    DEPARTMENTS,
+    LEGACY_PROCESSES,
+    PROCESSES,
+    normalize_reference,
+    operation_classification,
+)
 from app.schemas import Schema
 from app.xlsx import MAX_MASTER_FILE, open_workbook
 
 router = APIRouter(prefix="/api/v1/masters/import/workbook", tags=["Master import"])
-RULE = "MASTER_XLSX_UPDATE_V1"
+RULE = "MASTER_XLSX_UPDATE_V2"
 STATUSES_REVIEW = ("NEW", "UPDATE", "UNCHANGED", "REVIEW")
 EXPIRY = 30 * 60
 MAX_REVIEWS = 8
@@ -126,12 +132,6 @@ class RowPlan:
     fields: dict = field(default_factory=dict)
     changes: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    issues: list[str] = field(default_factory=list)
-    matched_existing: bool = False
-
-    def needs_review(self, issue):
-        self.status = "REVIEW"
-        self.issues.append(issue)
 
     @property
     def will_insert(self):
@@ -141,21 +141,15 @@ class RowPlan:
     def will_update(self):
         return self.target is not None and bool(self.fields)
 
-    @property
-    def review_state(self):
-        if self.status == "REVIEW":
-            return "SAVED" if self.will_insert or self.matched_existing else "NEEDS_ACTION"
-        return None
-
     def public(self):
         return {
             "row": self.row.number,
             "reference": self.row.reference,
             "sec": self.row.sec or None,
             "status": self.status,
-            "review_state": self.review_state,
+            "review_state": None,
             "changes": self.changes,
-            "issues": self.issues,
+            "issues": [],
             "warnings": self.warnings,
         }
 
@@ -366,20 +360,40 @@ def describe(plan, label, old, new):
     )
 
 
-def plan_updates(
-    plan, owner, workbook, source, previous, columns, units, linked, suppliers, rename
-):
+def excel_row_source(row, workbook, source, previous=None, columns=None):
+    previous = previous or {}
+    prior_cells = previous.get("original_cells", {})
+    edited = set(previous.get("edited_fields", ()))
+    display = {}
+    for name, definition in workbook.headers.mapping.items():
+        raw = row.cells.get(definition["column"])
+        if name in edited:
+            if raw == prior_cells.get(columns.get(name)):
+                continue
+            edited.remove(name)
+        value = raw
+        if definition["kind"] == "date" and raw and raw.partition(".")[0].isdigit():
+            with suppress(ValueError, OverflowError):
+                value = invoice_date(raw, workbook.date1904)
+        display[name] = value
+    return {
+        **source,
+        **row.source,
+        "row": row.number,
+        "excel_format": 1,
+        "sec_sort": positive_sequence(display.get("master.sec")) or None,
+        "excel_values": display,
+        "edited_fields": sorted(edited),
+    }
+
+
+def plan_updates(plan, owner, workbook, source, previous, columns, linked, suppliers, rename):
     row, shipment = plan.row, plan.target
     previously_invalid = set(previous.get("unapplied_fields", ()))
     prior = previous.get("original_cells", {})
-    invalid = set()
     if rename:
-        if linked:
-            plan.needs_review("El cambio de referencia requiere revisar su familia de movimientos.")
-            return
         plan.fields["reference_raw"] = row.reference
         describe(plan, "Referencia", shipment.reference_raw, row.reference)
-    plan.matched_existing = True
     master = stored_master_data(shipment)
     new_master = {}
     for name, definition in workbook.headers.mapping.items():
@@ -403,9 +417,7 @@ def plan_updates(
                 value not in COMPANY_CODES or (linked and value != shipment.company_code)
             ):
                 raise ValueError("usa MXG o MXT y conserva la empresa de la familia de movimientos")
-            if name == "business_unit" and value != shipment.business_unit and value not in units:
-                raise ValueError("indica una BU del catálogo")
-            if name == "process_code" and value not in PROCESSES:
+            if name == "process_code" and value not in PROCESSES | LEGACY_PROCESSES:
                 raise ValueError("indica un proceso del catálogo")
             if name == "department_code" and value not in DEPARTMENTS:
                 raise ValueError("indica un departamento del catálogo")
@@ -427,11 +439,14 @@ def plan_updates(
                     param = name.removesuffix("_id") + "_name"
                     current = getattr(shipment, param) or suppliers.get(current)
                 if current != value:
+                    width = getattr(Shipment.__table__.c[param].type, "length", None)
+                    if width and isinstance(value, str) and len(value) > width:
+                        raise ValueError("el valor excede el tamaño de la columna operativa")
                     plan.fields[param] = value
                     describe(plan, definition["label"], current, value)
-        except ValueError as error:
-            invalid.add(name)
-            plan.needs_review(f"{definition['label']}: {error}")
+        except ValueError:
+            # Keep the literal Excel value even if it cannot populate a typed field.
+            continue
 
     if new_master:
         try:
@@ -440,9 +455,16 @@ def plan_updates(
             )
             for label, old, new in new_master.values():
                 describe(plan, label, old, new)
-        except ValueError as error:
-            invalid.update("master." + name for name in new_master)
-            plan.needs_review(str(error))
+        except ValueError:
+            pass
+
+    if sec := workbook.headers.mapping.get("master.sec"):
+        raw_sec = row.cells.get(sec["column"])
+        if "sec" not in master or master["sec"] != raw_sec:
+            plan.fields["master_data"] = {
+                **plan.fields.get("master_data", shipment.master_data),
+                "sec": raw_sec,
+            }
 
     mapped = {item["column"] for item in workbook.headers.mapping.values()}
     previous_labels = {
@@ -456,18 +478,60 @@ def plan_updates(
         if value != before:
             describe(plan, f"Excel · {header or column}", before, value)
 
-    if plan.changes:
-        if not invalid:
-            plan.status = "UPDATE"
+    latest = excel_row_source(row, workbook, source, previous, columns)
+    if plan.changes or (prior and prior != row.cells):
+        plan.status = "UPDATE"
+    if plan.fields or any(previous.get(k) != v for k, v in latest.items() if k != "sha256"):
         plan.fields["source_metadata"] = {
             **(shipment.source_metadata or {}),
-            "master_import": {
-                **source,
-                "row": row.number,
-                **row.source,
-                "unapplied_fields": sorted(invalid),
-            },
+            "master_import": latest,
         }
+
+
+def source_identity(cells, reference_column, sec_column):
+    return ((cells.get(reference_column) or "").strip(), (cells.get(sec_column) or "").strip())
+
+
+def match_workbook_rows(workbook, originals, same_file):
+    """Pair source rows one-to-one, including repeated or blank references and SEC."""
+    reference = workbook.headers.mapping["reference_raw"]["column"]
+    sec = workbook.headers.mapping.get("master.sec", {}).get("column")
+    incoming, previous = defaultdict(list), defaultdict(list)
+    for row in workbook.rows:
+        incoming[source_identity(row.cells, reference, sec)].append(row)
+    for uid in same_file:
+        stored, columns = originals[uid]
+        identity = source_identity(
+            stored.get("original_cells", {}),
+            columns.get("reference_raw"),
+            columns.get("master.sec"),
+        )
+        previous[identity].append(uid)
+
+    matches = {}
+    for identity, rows in incoming.items():
+        saved = previous.get(identity)
+        if not saved:
+            continue
+        saved.sort(key=lambda uid: (originals[uid][0].get("row") or 0, uid))
+        by_cells = defaultdict(deque)
+        for uid in saved:
+            cells = originals[uid][0].get("original_cells", {})
+            by_cells[tuple(sorted(cells.items()))].append(uid)
+        used = set()
+        for row in rows:
+            if candidates := by_cells.get(tuple(sorted(row.cells.items()))):
+                matches[row.number] = candidates.popleft()
+                used.add(matches[row.number])
+        by_number = {originals[uid][0].get("row"): uid for uid in saved if uid not in used}
+        for row in rows:
+            if row.number not in matches and row.number in by_number:
+                matches[row.number] = by_number[row.number]
+                used.add(matches[row.number])
+        remaining = (uid for uid in saved if uid not in used)
+        for row, uid in zip((r for r in rows if r.number not in matches), remaining, strict=False):
+            matches[row.number] = uid
+    return matches
 
 
 def make_plan(session, owner, workbook, options, source, units, *, lock=False):
@@ -501,6 +565,7 @@ def make_plan(session, owner, workbook, options, source, units, *, lock=False):
     layout = LAYOUTS[layout_code(owner)]
     cache, originals, original_secs = {}, {}, {}
     by_sec = defaultdict(set)
+    same_file = []
     for shipment in shipments.values():
         previous = snapshot(shipment)
         columns = stored_columns(previous, layout, cache)
@@ -512,74 +577,56 @@ def make_plan(session, owner, workbook, options, source, units, *, lock=False):
         )
         original_secs[shipment.id] = sec
         if (
-            sec
-            and str(previous.get("filename", "")).casefold() == options.filename.casefold()
+            str(previous.get("filename", "")).casefold() == options.filename.casefold()
             and previous.get("sheet") == workbook.sheet
         ):
-            by_sec[sec].add(shipment.id)
+            same_file.append(shipment.id)
+            if sec:
+                by_sec[sec].add(shipment.id)
+
+    exact = match_workbook_rows(workbook, originals, same_file)
+    used = set(exact.values())
 
     plans, new = [], []
-    targets = defaultdict(list)
-    owner_column = workbook.headers.mapping.get("master.owner", {}).get("column")
     for row in workbook.rows:
         plan = RowPlan(row)
         plans.append(plan)
-        owner_name = key(row.cells.get(owner_column))
-        if owner_name in MASTER_ANALYST_CODES and owner_name != layout["code"]:
-            plan.needs_review(f"El responsable en Excel indica {owner_name}.")
-            continue
-        if not row.normalized:
-            plan.needs_review(
-                "La fila requiere una referencia válida de hasta 160 caracteres."
-                if row.reference
-                else "Falta la referencia."
-            )
-            continue
+        target = exact.get(row.number)
+        rename = False
         known = matches.get(row.normalized, set())
-        local = known & shipments.keys()
-        direct = {
-            uid
-            for uid in local
-            if normalize_reference(shipments[uid].reference_raw or "") == row.normalized
-        }
-        sec_matches = by_sec.get(row.sec, set())
-        sec_target = (
-            next(iter(sec_matches)) if len(sec_matches) == 1 and secs[row.sec] == 1 else None
-        )
-        eligible = direct or local
-        if eligible:
-            if sec_target and sec_target not in eligible:
-                plan.needs_review("La referencia y el SEC identifican filas distintas.")
-                continue
-            by_reference_sec = {
-                uid for uid in eligible if row.sec and original_secs[uid] == row.sec
+        if target is None:
+            local = known & shipments.keys()
+            direct = {
+                uid
+                for uid in local
+                if normalize_reference(shipments[uid].reference_raw or "") == row.normalized
             }
-            if len(by_reference_sec) == 1 and secs[row.sec] == 1:
-                target = next(iter(by_reference_sec))
-            elif len(eligible) == 1 and keys[row.normalized] == 1:
-                target = next(iter(eligible))
-            else:
-                plan.needs_review(
-                    "La referencia coincide con varias filas. Se requiere un SEC original único."
-                )
-                continue
-        elif known:
-            plan.needs_review("La referencia ya está registrada en otro master.")
-            continue
-        elif sec_matches:
-            if not sec_target or keys[row.normalized] > 1:
-                plan.needs_review(
-                    "El SEC o la referencia nueva se repite. Revisa la identidad de la fila."
-                )
-                continue
-            if normalize_reference(shipments[sec_target].reference_raw or "") in keys:
-                plan.needs_review("El archivo también contiene la referencia actual del mismo SEC.")
-                continue
-            target = sec_target
-        else:
-            if keys[row.normalized] > 1 and (not row.sec or secs[row.sec] != 1):
-                plan.needs_review("Las filas de una referencia repetida requieren SEC distintos.")
-                continue
+            sec_matches = by_sec.get(row.sec, set())
+            sec_target = (
+                next(iter(sec_matches)) if len(sec_matches) == 1 and secs[row.sec] == 1 else None
+            )
+            eligible = (direct or local) - used
+            if eligible and (sec_target is None or sec_target in eligible):
+                by_reference_sec = {
+                    uid for uid in eligible if row.sec and original_secs[uid] == row.sec
+                }
+                if len(by_reference_sec) == 1 and secs[row.sec] == 1:
+                    target = next(iter(by_reference_sec))
+                elif len(eligible) == 1 and keys[row.normalized] == 1:
+                    target = next(iter(eligible))
+            elif (
+                not known
+                and row.normalized
+                and keys[row.normalized] == 1
+                and sec_target is not None
+                and sec_target not in used
+                and not (shipments[sec_target].parent_shipment_id or sec_target in children)
+                and normalize_reference(shipments[sec_target].reference_raw or "") not in keys
+            ):
+                target = sec_target
+                rename = True
+
+        if target is None:
             plan.insert = row_from_excel(
                 row.number,
                 row.cells,
@@ -590,17 +637,20 @@ def make_plan(session, owner, workbook, options, source, units, *, lock=False):
                 options.default_company,
                 workbook.date1904,
                 allow_cell_errors=True,
+                preserve_row=True,
             )
-            if plan.insert is not None:
-                new.append(plan)
-            else:
-                plan.needs_review("La fila requiere datos del master.")
+            plan.insert.source = excel_row_source(row, workbook, source)
+            plan.status = "NEW"
+            new.append(plan)
             continue
 
         plan.target = shipments[target]
-        targets[target].append(plan)
+        used.add(target)
         previous, columns = originals[target]
-        if local and not direct:
+        if (
+            target in known
+            and normalize_reference(plan.target.reference_raw or "") != row.normalized
+        ):
             plan.warnings.append(
                 "Coincide con un alias histórico. Se conserva la referencia actual."
             )
@@ -611,19 +661,11 @@ def make_plan(session, owner, workbook, options, source, units, *, lock=False):
             source,
             previous,
             columns,
-            units,
             bool(plan.target.parent_shipment_id or target in children),
             supplier_names,
-            rename=not local,
+            rename=rename,
         )
 
-    for duplicates in targets.values():
-        if len(duplicates) > 1:
-            for plan in duplicates:
-                plan.needs_review("Varias filas del Excel coinciden con el mismo embarque.")
-                plan.matched_existing = False
-                plan.fields.clear()
-                plan.changes.clear()
     resolve_references(
         session,
         owner,
@@ -633,9 +675,11 @@ def make_plan(session, owner, workbook, options, source, units, *, lock=False):
     )
     for plan in new:
         insert = plan.insert
-        plan.status = "NEW" if plan.will_insert and not insert.cell_issues else "REVIEW"
-        plan.issues.extend(insert.problems)
-        plan.issues.extend(insert.cell_issues.values())
+        if insert.status != "READY":
+            # A source row is still a shipment when its family cannot be linked.
+            insert.parent_id = insert.root_key = insert.movement = None
+            insert.duplicate = False
+            insert.problems.clear()
         plan.warnings.extend(insert.warnings)
     return plans
 
@@ -667,8 +711,8 @@ def workbook_snapshot(plans, source, workbook):
                 "reference": plan.row.reference,
                 "sec": plan.row.sec or None,
                 "hidden": plan.row.hidden,
-                "review_state": plan.review_state,
-                "issues": plan.issues,
+                "review_state": None,
+                "issues": [],
                 "values": plan.row.cells,
                 "formula_columns": plan.row.source["formula_columns"],
             }
@@ -682,12 +726,11 @@ def workbook_changed(saved, latest, pending_count):
 
 
 def review_summary(workbook, pending):
-    counts = Counter(row["review_state"] for row in pending["rows"])
     return {
         "ignored_template": workbook.template_rows,
         "excel_rows": pending["excel_rows"],
-        "saved_with_issues": counts["SAVED"],
-        "needs_action": counts["NEEDS_ACTION"],
+        "saved_with_issues": 0,
+        "needs_action": 0,
     }
 
 
@@ -696,12 +739,10 @@ def signature(plans, saved_pending):
         [
             p.row.number,
             p.status,
-            p.review_state,
             p.target.id if p.target else None,
             p.target.row_version if p.target else None,
             p.changes,
-            p.issues,
-            p.insert.parent_id if p.will_insert else None,
+            (p.insert.parent_id, p.insert.root_key) if p.will_insert else None,
         ]
         for p in plans
     ]
@@ -1026,6 +1067,8 @@ def apply_update(session, request, user, plan):
             operation_classification(shipment.operation_code)
         )
     shipment.source_metadata = source
+    if plan.status == "UNCHANGED" and not fields:
+        return
     audit_event(
         session,
         request,
@@ -1112,7 +1155,7 @@ def confirm(data: ConfirmWorkbook, request: Request, session: DB, user: MasterWr
     store.discard(data.review_token)
     return {
         "imported": added,
-        "updated": len(updates),
+        "updated": sum(p.status == "UPDATE" for p in plans),
         "unchanged": sum(p.status == "UNCHANGED" for p in plans),
         "pending": pending_count,
         "skipped": 0,

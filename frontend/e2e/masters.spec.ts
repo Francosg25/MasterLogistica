@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { WorkbookSheet } from "../src/app/master-workbook";
 
 const masterLayouts = JSON.parse(readFileSync(resolve(__dirname, "../public/master-layouts.json"), "utf8")).layouts;
-import { Supplier } from "../src/app/types";
+import { Shipment, Supplier } from "../src/app/types";
 
 const cell = (page: Page, row: number, field: string) =>
   page.locator(`td[data-row="${row}"][data-field="${field}"]`);
@@ -113,6 +113,7 @@ async function mock(
     reviewOnly?: boolean;
     sourceWorkbook?: string;
     excelSheet?: WorkbookSheet;
+    excelCells?: Shipment["excel_cells"][];
   } = {},
 ) {
   let rows = options.empty
@@ -135,6 +136,7 @@ async function mock(
         ...row,
         operation_code: "SI",
         reference_raw: `RM1-${String(i + 1).padStart(4, "0")}SI26-M01-MAT`,
+        excel_cells: options.excelCells?.[i],
       }));
   let identifiers: {
     id: string;
@@ -330,21 +332,35 @@ async function mock(
 test("the Excel worksheet preserves original sheet order, hidden rows and duplicate references", async ({ page }) => {
   const filename = "Master de pruebas.xlsx";
   await mock(page, {
-    count: 2, profiles: true, collapsed: true,
+    count: 5, profiles: true, collapsed: true,
+    excelCells: [
+      { "master.sec": "1", reference_raw: "REF-OCULTA" },
+      { "master.sec": "2", reference_raw: "REF-ORIGINAL", operation_code: "SEA IMPO" },
+      { "master.sec": "4", reference_raw: "REF-REPETIDA", ship_date: "#N/A" },
+      { "master.sec": "5", reference_raw: "REF-REPETIDA" },
+      { "master.sec": "8", reference_raw: null },
+    ],
     excelSheet: {
       filename, sheet: "Master template", header_row: 1, headers: { B: "SEC", C: "Owner", D: "Reference", E: "Observaciones" },
       reference_column: "D", sec_column: "B", date_columns: [],
       rows: [
         { row: 2, hidden: true, issues: [], values: { B: "1", C: "Prueba", D: "REF-OCULTA" }, formula_columns: [] },
         { row: 3, hidden: false, issues: [], values: { B: "2", C: "Prueba", D: "REF-ORIGINAL" }, formula_columns: [] },
-        { row: 5, hidden: false, review_state: "NEEDS_ACTION", issues: ["Coincidencia ambigua"], values: { B: "4", D: "REF-REPETIDA" }, formula_columns: [] },
-        { row: 6, hidden: false, review_state: "NEEDS_ACTION", issues: ["Coincidencia ambigua"], values: { B: "5", D: "REF-REPETIDA" }, formula_columns: [] },
-        { row: 9, hidden: false, review_state: "NEEDS_ACTION", issues: ["Falta la referencia"], values: { B: "8", E: "Texto original", AA: "Nota sin encabezado" }, formula_columns: [] },
+        { row: 5, hidden: false, issues: [], values: { B: "4", D: "REF-REPETIDA" }, formula_columns: [] },
+        { row: 6, hidden: false, issues: [], values: { B: "5", D: "REF-REPETIDA" }, formula_columns: [] },
+        { row: 9, hidden: false, issues: [], values: { B: "8", E: "Texto original", AA: "Nota sin encabezado" }, formula_columns: [] },
       ],
     },
   });
+  const operations = page.getByRole("grid", { name: "Embarques del master" });
+  await expect(operations).toBeVisible();
+  await expect(operations.getByText("REF-REPETIDA", { exact: true })).toHaveCount(2);
+  await expect(cell(page, 3, "master.sec")).toHaveText("5");
+  await expect(cell(page, 1, "operation_code")).toHaveText("SEA IMPO");
+  await expect(cell(page, 2, "ship_date")).toHaveText("#N/A");
+  await expect(cell(page, 4, "reference_raw")).toHaveText("");
+  await page.getByRole("button", { name: "Hoja de Excel", exact: true }).click();
   const excel = page.getByRole("grid", { name: "Hoja de Excel del master" });
-  await expect(page.getByRole("button", { name: "Hoja de Excel", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(excel.getByRole("rowheader")).toHaveText(["3", "5", "6", "9"]);
   await expect(cell(page, 0, "B")).toHaveText("2");
   await expect(cell(page, 0, "D")).toHaveText("REF-ORIGINAL");
