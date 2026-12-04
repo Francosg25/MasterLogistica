@@ -408,6 +408,8 @@ Puedes agregar `MAG`, `NAT`, `ANDREA` y `ALEXA` con sus archivos. Si la API se e
 
 En **Referencias**, selecciona un master con archivo asignado y pulsa **Actualizar desde Excel** junto al selector. Se lee la versión guardada, se aplican los cambios y se guardan las filas **Por revisar** en el master. Si el libro tiene varias hojas compatibles sin una plantilla principal, elige la hoja para continuar.
 
+En **Inicio → Masters**, pulsa **Actualizar todos desde Excel** para aplicar la última versión guardada de cada archivo asociado. El resumen muestra las filas agregadas, actualizadas y por revisar de cada master. Si un archivo falla, puedes reintentarlo desde el resumen. Si tiene varias hojas compatibles, elige cuál aplicar.
+
 ## Provisiones, facturas e historial
 
 El menú principal incorpora **Provisiones**, **Facturas** e **Historial**. La demostración incluye ejemplos financieros ficticios de octubre de 2026 y continúa siendo de solo lectura.

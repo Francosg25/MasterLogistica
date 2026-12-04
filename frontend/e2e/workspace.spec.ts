@@ -6,14 +6,14 @@ import { resolve } from "node:path";
 const layouts = JSON.parse(readFileSync(resolve(__dirname, "../public/master-layouts.json"), "utf8")).layouts;
 const row={...masterDemoShipments[0],reference_raw:"RM3-1616SI26-M23-MAT",parent_shipment_id:null,movement_number:null};
 const owner=demoOwners.find(o=>o.analyst_code===3)!;
-async function setup(page:Page, historicalCatalog = false) {
+async function setup(page:Page, {historicalCatalog = false, homeOwners = demoOwners} = {}) {
  await page.route("**/api/v1/**",async route=>{
   const path=new URL(route.request().url()).pathname.replace("/api/v1","");
   const json=(data:unknown,status=200)=>route.fulfill({json:data,status});
   if(path==="/auth/me") return json({id:owner.id,role:"SUPER_ADMIN",display_name:"Usuario de pruebas",email:"demo@example.com",analyst_code:3});
   if(path==="/references/catalogs") return json({...demoCatalogs, master_layouts: layouts, ...(historicalCatalog ? {company_codes:["LOCAL","MXG","O"], operation_codes:[...demoCatalogs.operation_codes,"AIR IMPO","FDSG","SEA IMPO"]} : {})});
   if(path==="/suppliers") return json({items:[],total:0});
-  if(path==="/masters/owners") return json(historicalCatalog ? [...demoOwners,...[6,7,8].map(code=>({id:"retired-"+code,display_name:"Compliance "+code,analyst_code:code,layout_code:"COMPLIANCE"}))] : demoOwners);
+  if(path==="/masters/owners") return json(historicalCatalog ? [...homeOwners,...[6,7,8].map(code=>({id:"retired-"+code,display_name:"Compliance "+code,analyst_code:code,layout_code:"COMPLIANCE"}))] : homeOwners);
   if(path==="/finance/owners") return json(demoOwners);
   if(path==="/workspace/overview") return json({month:"2026-10-01",active_references:24,live_provisions:3,settled_provisions:1,invoices_in_month:2,pending_invoices:0,totals:demoReport.totals,recent:[{id:row.id,reference:row.reference_raw,owner_name:"DENI",business_unit:"M23",status:"IN_TRANSIT"}]});
   if(path==="/masters/shipments") return json({items:[row],total:1,limit:50,offset:0});
@@ -41,9 +41,11 @@ test("file workspace opens a master directly and connects references to finance"
  await page.screenshot({path:"test-results/workspace-home.png",fullPage:true,animations:"disabled"});
  await page.getByRole("button",{name:"Referencias recientes",exact:true}).click();
  await expect(page.getByRole("region",{name:"Referencias recientes"})).toContainText(row.reference_raw);
+ await page.getByRole("searchbox",{name:"Filtrar referencias recientes",exact:true}).fill("SIN COINCIDENCIAS");
+ await expect(page.getByRole("region",{name:"Referencias recientes"})).toContainText("No hay referencias recientes para mostrar.");
  await page.getByRole("button",{name:"Mis masters",exact:false}).click();
- await page.getByRole("searchbox",{name:"Buscar master",exact:true}).fill("deni");
- await expect(page.getByRole("list",{name:"Masters disponibles"}).getByRole("button")).toHaveCount(1);
+ await expect(page.getByRole("searchbox",{name:"Buscar master",exact:true})).toHaveCount(0);
+ await expect(page.getByRole("list",{name:"Masters disponibles"}).getByRole("button")).toHaveCount(demoOwners.length);
  await page.getByRole("button",{name:"Abrir master de DENI",exact:true}).focus();
  await page.keyboard.press("Enter");
  await expect(page.getByLabel("Responsable del master",{exact:true})).toHaveValue(owner.id);
@@ -69,6 +71,61 @@ test("file workspace opens a master directly and connects references to finance"
  await navigate(page,"Reporte mensual");
  await expect(page.locator(".report-balances")).toContainText("Liquidada");
  await page.screenshot({path:"test-results/workspace-report.png",fullPage:true,animations:"disabled"});
+});
+
+test("one action updates the linked masters from Inicio and reports results independently", async ({ page }) => {
+  const linked = demoOwners.map(owner => ({ ...owner, source_workbook: `Master ${owner.display_name}.xlsx` }));
+  const [missing, pending, unchanged, multiple, changed] = linked;
+  const requested: { owner_id: string; sheet?: string }[] = [];
+  const confirmed: string[] = [];
+  let missingReads = 0;
+  await setup(page, { homeOwners: linked });
+  await page.route("**/api/v1/masters/import/workbook/**", async route => {
+    const body = route.request().postDataJSON();
+    if (route.request().url().endsWith("/confirm")) {
+      confirmed.push(body.review_token);
+      return route.fulfill({ json: {
+        sheet: "Master template", imported: Number(body.review_token === changed.id), updated: 0,
+        pending: body.review_token === pending.id ? 7 : 0, unchanged: 0,
+      }, status: 201 });
+    }
+    requested.push(body);
+    if (body.owner_id === missing.id && missingReads++ === 0) {
+      return route.fulfill({ json: { detail: "No se encontró el Excel asociado." }, status: 422 });
+    }
+    if (body.owner_id === multiple.id && !body.sheet) {
+      return route.fulfill({ json: { sheet: null, sheets: ["2025", "2026"], rows: [], review_token: null } });
+    }
+    const reviewOnly = body.owner_id === pending.id;
+    const hasNew = body.owner_id === changed.id;
+    return route.fulfill({ json: {
+      sheet: body.sheet ?? "Master template", sheets: [body.sheet ?? "Master template"], rows: [],
+      counts: { NEW: Number(hasNew), UPDATE: 0, REVIEW: reviewOnly ? 7 : 0, UNCHANGED: body.owner_id === unchanged.id ? 14 : 0 },
+      review_token: reviewOnly || hasNew ? body.owner_id : null,
+    } });
+  });
+
+  const update = page.getByRole("button", { name: "Actualizar todos desde Excel", exact: true });
+  await update.click();
+  const dialog = page.getByRole("dialog", { name: "Actualizar todos desde Excel" });
+  await expect(dialog.getByRole("status")).toHaveText("3 de 5 masters actualizados");
+  expect(requested.map(request => request.owner_id)).toEqual(linked.map(owner => owner.id));
+  expect(confirmed).toEqual([pending.id, changed.id]);
+  const result = (owner: (typeof linked)[number]) => dialog.getByRole("listitem").filter({ hasText: owner.source_workbook });
+  await expect(result(missing)).toContainText("No se encontró el Excel asociado.");
+  await expect(result(pending).locator(".batch-pending dd")).toHaveText("7");
+  await expect(result(unchanged).locator("dl div").filter({ hasText: "Sin cambios" }).locator("dd")).toHaveText("14");
+  const selection = result(multiple).getByRole("combobox", { name: `Hoja de ${multiple.display_name}` });
+  await selection.selectOption("2026");
+  await result(multiple).getByRole("button", { name: "Actualizar", exact: true }).click();
+  await expect(dialog.getByRole("status")).toHaveText("4 de 5 masters actualizados");
+  expect(requested.at(-1)).toEqual({ owner_id: multiple.id, sheet: "2026" });
+  await result(missing).getByRole("button", { name: "Reintentar", exact: true }).click();
+  await expect(dialog.getByRole("status")).toHaveText("5 de 5 masters actualizados");
+  expect(requested.at(-1)).toEqual({ owner_id: missing.id });
+  await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
+  await expect(update).toBeFocused();
+  await expect(page.getByRole("list", {name:"Masters disponibles"}).getByRole("button")).toHaveCount(linked.length);
 });
 
 test("command search opens a reference family and works from the keyboard",async({page})=>{
@@ -145,7 +202,7 @@ test("financial states remain readable and balances explain themselves on demand
 
 
 test("historic companies, operation aliases and retired masters stay out of capture lists",async({page})=>{
- await setup(page,true);
+ await setup(page,{historicalCatalog:true});
  await expect(page.getByRole("list",{name:"Masters disponibles"}).getByRole("button")).toHaveCount(5);
  await expect(page.getByRole("list",{name:"Masters disponibles"})).not.toContainText("Compliance");
  await navigate(page,"Provisiones");

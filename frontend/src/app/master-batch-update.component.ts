@@ -1,0 +1,94 @@
+import {
+  AfterViewInit, Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild,
+  computed, inject, input, output, signal,
+} from "@angular/core";
+import { ApiService } from "./api.service";
+import { applyWorkbookReview, previewSourceWorkbook, WorkbookResult } from "./master-workbook";
+import { Owner } from "./types";
+
+type UpdateStatus =
+  | { state: "waiting" | "updating" | "unconfigured" }
+  | { state: "done"; counts: WorkbookResult }
+  | { state: "choose-sheet"; sheets: string[] }
+  | { state: "error"; message: string };
+
+@Component({
+  selector: "master-batch-update",
+  standalone: true,
+  templateUrl: "./master-batch-update.component.html",
+  styleUrl: "./master-batch-update.component.css",
+})
+export class MasterBatchUpdateComponent implements OnInit, AfterViewInit, OnDestroy {
+  readonly owners = input.required<Owner[]>();
+  readonly closed = output<void>();
+  @ViewChild("window", { static: true }) private dialog!: ElementRef<HTMLDialogElement>;
+  private readonly api = inject(ApiService);
+  private readonly controller = new AbortController();
+  readonly busy = signal(false);
+  readonly masters = signal<{ owner: Owner; status: UpdateStatus }[]>([]);
+  readonly updated = computed(() => this.masters().filter(master => master.status.state === "done").length);
+  readonly configured = computed(() => this.masters().filter(master => !!master.owner.source_workbook).length);
+
+  ngOnInit() {
+    const owners = this.owners();
+    this.masters.set(owners.map(owner => ({
+      owner, status: { state: owner.source_workbook ? "waiting" : "unconfigured" },
+    })));
+    void this.update(owners.filter(owner => !!owner.source_workbook));
+  }
+
+  ngAfterViewInit() { this.dialog.nativeElement.showModal(); }
+  ngOnDestroy() { this.controller.abort(); }
+
+  @HostListener("window:beforeunload", ["$event"])
+  beforeUnload(event: BeforeUnloadEvent) {
+    if (!this.busy()) return;
+    event.preventDefault();
+    event.returnValue = "";
+  }
+
+  close(event?: Event) {
+    event?.preventDefault();
+    if (this.busy()) return;
+    this.dialog.nativeElement.close();
+    this.closed.emit();
+  }
+
+  chooseSheet(event: Event, owner: Owner, sheet: string) {
+    event.preventDefault();
+    if (sheet) void this.update([owner], sheet);
+  }
+
+  async update(owners: Owner[], sheet?: string) {
+    if (this.busy()) return;
+    const signal = this.controller.signal;
+    this.busy.set(true);
+    try {
+      for (const owner of owners) {
+        if (signal.aborted) break;
+        this.setStatus(owner, { state: "updating" });
+        try {
+          const review = await previewSourceWorkbook(this.api, { owner_id: owner.id, sheet }, signal);
+          if (signal.aborted) break;
+          if (review.sheet) {
+            const counts = await applyWorkbookReview(this.api, review);
+            if (!signal.aborted) this.setStatus(owner, { state: "done", counts });
+          } else {
+            this.setStatus(owner, { state: "choose-sheet", sheets: review.sheets });
+          }
+        } catch (error) {
+          if (signal.aborted) break;
+          this.setStatus(owner, {
+            state: "error", message: error instanceof Error ? error.message : "No se pudo actualizar el master.",
+          });
+        }
+      }
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private setStatus(owner: Owner, status: UpdateStatus) {
+    this.masters.update(masters => masters.map(master => master.owner.id === owner.id ? { owner, status } : master));
+  }
+}

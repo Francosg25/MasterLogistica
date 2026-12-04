@@ -1,0 +1,50 @@
+<dialog #window class="master-batch" aria-labelledby="batch-update-title" (cancel)="close($event)">
+  <header>
+    <div>
+      <h2 id="batch-update-title">Actualizar todos desde Excel</h2>
+      <p role="status">
+        {{ busy() ? 'Actualizando masters…' : updated() + ' de ' + configured() + ' masters actualizados' }}
+      </p>
+    </div>
+    <button class="button secondary" type="button" (click)="close()" [disabled]="busy()">Cerrar</button>
+  </header>
+  <ul aria-label="Resultado por master">
+    @for (master of masters(); track master.owner.id) {
+      @let status = master.status;
+      <li>
+        <div class="batch-master-name">
+          <strong>{{ master.owner.display_name }}</strong>
+          @if (master.owner.source_workbook) { <small>{{ master.owner.source_workbook }}</small> }
+        </div>
+        <div class="batch-master-result">
+          @switch (status.state) {
+            @case ('waiting') { <span class="batch-muted">En espera</span> }
+            @case ('updating') { <span class="batch-updating"><span class="spinner" aria-hidden="true"></span> Actualizando…</span> }
+            @case ('unconfigured') { <span class="batch-muted">Sin Excel asociado</span> }
+            @case ('done') {
+              <dl>
+                <div><dt>Agregadas</dt><dd>{{ status.counts.imported }}</dd></div>
+                <div><dt>Actualizadas</dt><dd>{{ status.counts.updated }}</dd></div>
+                <div [class.batch-pending]="status.counts.pending > 0"><dt>Por revisar</dt><dd>{{ status.counts.pending }}</dd></div>
+                <div><dt>Sin cambios</dt><dd>{{ status.counts.unchanged }}</dd></div>
+              </dl>
+            }
+            @case ('choose-sheet') {
+              <form (submit)="chooseSheet($event, master.owner, sheet.value)">
+                <select #sheet required [attr.aria-label]="'Hoja de ' + master.owner.display_name" [disabled]="busy()">
+                  <option value="">Selecciona la hoja</option>
+                  @for (name of status.sheets; track name) { <option [value]="name">{{ name }}</option> }
+                </select>
+                <button class="button secondary" type="submit" [disabled]="busy()">Actualizar</button>
+              </form>
+            }
+            @case ('error') {
+              <p class="batch-error">{{ status.message }}</p>
+              <button class="button secondary" type="button" [disabled]="busy()" (click)="update([master.owner])">Reintentar</button>
+            }
+          }
+        </div>
+      </li>
+    }
+  </ul>
+</dialog>

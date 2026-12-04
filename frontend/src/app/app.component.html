@@ -83,7 +83,9 @@
         </div>
       }
       @if (section() === "home") {
-        <workspace-home [demo]="demo()" [owners]="logisticsOwners()" [catalogs]="catalog()" [selectedOwner]="masterOwner()" (masterOpened)="openMasterFromHome($event)" (navigate)="changeSection($event)" (referenceOpened)="openReference($event)" />
+        <workspace-home [demo]="demo()" [owners]="logisticsOwners()" [catalogs]="catalog()" [selectedOwner]="masterOwner()"
+          [canRefreshMasters]="canRefreshMasters()" (refreshMasters)="openBatchMasterUpdate()"
+          (masterOpened)="openMasterFromHome($event)" (navigate)="changeSection($event)" (referenceOpened)="openReference($event)" />
         @if (auth.local && !demo()) {
           <div class="local-banner home-local">Guardado local · Los cambios se guardan en esta computadora.</div>
         }
@@ -416,5 +418,13 @@
     <master-import [target]="target" (closed)="masterImport.set(null)" (imported)="masterImported($event)" />
   } @error {
     <div class="error" role="alert">No se pudo abrir la importación. <button class="button secondary" (click)="masterImport.set(null)">Cerrar</button></div>
+  }
+}
+
+@if (batchMasterUpdate()) {
+  @defer (on immediate) {
+    <master-batch-update [owners]="batchMasterOwners()" (closed)="closeBatchMasterUpdate()" />
+  } @error {
+    <div class="error" role="alert">No se pudo abrir la actualización. <button class="button secondary" (click)="batchMasterUpdate.set(false)">Cerrar</button></div>
   }
 }

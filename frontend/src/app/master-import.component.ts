@@ -6,34 +6,17 @@ import { FormsModule } from "@angular/forms";
 import { ApiError, ApiService } from "./api.service";
 import { downloadReviewCsv, importSearchKey } from "./excel-import-review";
 import { IconComponent } from "./icon.component";
-type RowStatus = "NEW" | "UPDATE" | "UNCHANGED" | "REVIEW";
-interface ReviewRow {
-  row: number;
-  reference: string;
-  sec: number | null;
-  status: RowStatus;
-  issues: string[];
-  warnings: string[];
-  changes: { field: string; before: string | null; after: string | null }[];
-}
-interface Preview {
-  sheets: string[];
-  sheet: string | null;
-  header_row?: number;
-  columns?: { column: string; source: string; target: string }[];
-  ignored_columns?: string[];
-  counts?: Record<RowStatus, number>;
-  review_token: string | null;
-  rows: ReviewRow[];
-}
+import {
+  applyWorkbookReview, previewSourceWorkbook, WorkbookPreview, WorkbookResult,
+  WorkbookRowStatus as RowStatus, WorkbookSelection,
+} from "./master-workbook";
 interface UploadProgress { received: number; part_size: number }
 type UploadStatus =
   | { state: "uploading" | "processing" }
-  | { state: "ready"; preview: Preview }
+  | { state: "ready"; preview: WorkbookPreview }
   | { state: "failed"; error: { status: number; detail: string } };
 const SINGLE_REQUEST_LIMIT = 512 * 1024;
 export interface MasterImportTarget { id: string; name: string; sourceWorkbook?: string }
-interface Result { imported: number; updated: number; pending: number; unchanged: number; sheet: string }
 
 @Component({
   selector: "master-import",
@@ -45,7 +28,7 @@ interface Result { imported: number; updated: number; pending: number; unchanged
 export class MasterImportComponent implements OnInit, AfterViewInit, OnDestroy {
   target = input.required<MasterImportTarget>();
   closed = output<void>();
-  imported = output<Result>();
+  imported = output<WorkbookResult>();
   @ViewChild("window", { static: true }) private dialog!: ElementRef<HTMLDialogElement>;
   private readonly api = inject(ApiService);
   private controller?: AbortController;
@@ -56,8 +39,8 @@ export class MasterImportComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly sheet = signal("");
   readonly sheets = signal<string[]>([]);
   readonly fallback = signal("");
-  readonly review = signal<Preview | null>(null);
-  readonly completed = signal<Result | null>(null);
+  readonly review = signal<WorkbookPreview | null>(null);
+  readonly completed = signal<WorkbookResult | null>(null);
   readonly busy = signal(false);
   readonly progress = signal<number | null>(null);
   readonly posting = signal(false);
@@ -160,12 +143,12 @@ export class MasterImportComponent implements OnInit, AfterViewInit, OnDestroy {
     this.completed.set(null);
     this.error.set("");
     try {
-      const options: Record<string, string> = { owner_id: this.target().id };
-      if (this.sheet()) options["sheet"] = this.sheet();
-      if (this.fallback()) options["default_company"] = this.fallback();
+      const options: WorkbookSelection = { owner_id: this.target().id };
+      if (this.sheet()) options.sheet = this.sheet();
+      if (this.fallback()) options.default_company = this.fallback();
       const response = workbook
         ? await this.reviewFile(workbook, options, controller.signal)
-        : await this.api.request<Preview>("/masters/import/workbook/source-preview", "POST", options, controller.signal);
+        : await previewSourceWorkbook(this.api, options, controller.signal);
       if (controller.signal.aborted) return;
       this.sheets.set(response.sheets);
       this.sheet.set(response.sheet ?? "");
@@ -175,7 +158,7 @@ export class MasterImportComponent implements OnInit, AfterViewInit, OnDestroy {
       if (linked && response.sheet && counts) {
         this.busy.set(false);
         if (response.review_token) await this.confirm();
-        else this.finish({ imported: 0, updated: 0, pending: counts.REVIEW, unchanged: counts.UNCHANGED, sheet: response.sheet });
+        else this.finish(await applyWorkbookReview(this.api, response));
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -187,15 +170,15 @@ export class MasterImportComponent implements OnInit, AfterViewInit, OnDestroy {
       if (!controller.signal.aborted) this.error.set(detail);
     } finally { if (!controller.signal.aborted) this.busy.set(false); }
   }
-  private reviewFile(workbook: File, options: Record<string, string>, signal: AbortSignal): Promise<Preview> {
+  private reviewFile(workbook: File, options: WorkbookSelection, signal: AbortSignal): Promise<WorkbookPreview> {
     const parameters = { ...options, filename: workbook.name };
     return workbook.size > SINGLE_REQUEST_LIMIT
       ? this.uploadByParts(workbook, parameters, signal)
-      : this.api.request<Preview>(
+      : this.api.request<WorkbookPreview>(
         "/masters/import/workbook/preview?" + new URLSearchParams(parameters), "POST", workbook, signal,
       );
   }
-  private async uploadByParts(workbook: File, options: Record<string, string>, signal: AbortSignal): Promise<Preview> {
+  private async uploadByParts(workbook: File, options: WorkbookSelection & { filename: string }, signal: AbortSignal): Promise<WorkbookPreview> {
     const key = JSON.stringify(options);
     if (this.transfer?.options !== key) {
       this.transfer = { id: crypto.randomUUID(), options: key };
@@ -283,18 +266,13 @@ export class MasterImportComponent implements OnInit, AfterViewInit, OnDestroy {
     this.posting.set(true);
     this.error.set("");
     try {
-      const result = await this.api.request<Result>("/masters/import/workbook/confirm", "POST", {
-        review_token: preview.review_token,
-      });
-      this.finish(result);
+      this.finish(await applyWorkbookReview(this.api, preview));
     } catch (error) {
       this.review.set(null);
-      this.error.set(error instanceof ApiError && error.status === 0
-        ? "No se pudo confirmar el resultado. Revisa el Excel de nuevo para comparar con el master actual."
-        : this.message(error));
+      this.error.set(this.message(error));
     } finally { this.posting.set(false); }
   }
-  private finish(result: Result) {
+  private finish(result: WorkbookResult) {
     if (this.target().sourceWorkbook) {
       this.completed.set(result);
       this.selectStatus(result.pending ? "REVIEW" : result.updated ? "UPDATE" : result.imported ? "NEW" : "ALL");

@@ -42,19 +42,21 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   @Input() owners: Owner[] = [];
   @Input() catalogs: Catalogs | null = null;
   @Input() selectedOwner = "";
+  @Input() canRefreshMasters = false;
   @Output() masterOpened = new EventEmitter<string>();
+  @Output() refreshMasters = new EventEmitter<void>();
   @Output() navigate = new EventEmitter<Section>();
   @Output() referenceOpened = new EventEmitter<{
     id: string;
     reference: string;
   }>();
   private api = inject(ApiService);
-  private controller = new AbortController();
+  private controller?: AbortController;
   data = signal<Overview | null>(null);
   error = signal("");
   loading = signal(false);
   view = signal<"masters" | "recent">("masters");
-  search = signal("");
+  recentSearch = signal("");
   status = STATUS;
   today = new Date();
   month = `${this.today.getFullYear()}-${String(this.today.getMonth() + 1).padStart(2, "0")}-01`;
@@ -62,11 +64,7 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
     void this.load();
   }
   ngOnDestroy() {
-    this.controller.abort();
-  }
-  visibleOwners(): Owner[] {
-    const query = this.search().trim().toLocaleLowerCase("es-MX");
-    return this.owners.filter(owner => owner.display_name.toLocaleLowerCase("es-MX").includes(query));
+    this.controller?.abort();
   }
   layout(owner: Owner) { return ownerLayout(this.catalogs, owner); }
   columnPreview(owner: Owner): string {
@@ -77,10 +75,14 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
     return (distinctive.length ? distinctive : structure.fields.slice(7)).slice(0, 4).map(field => field.label).join(" · ");
   }
   recent() {
-    const query = this.search().trim().toLocaleLowerCase("es-MX");
+    const query = this.recentSearch().trim().toLocaleLowerCase("es-MX");
     return (this.data()?.recent ?? []).filter(row => `${row.reference} ${row.owner_name} ${row.business_unit}`.toLocaleLowerCase("es-MX").includes(query));
   }
   async load() {
+    this.controller?.abort();
+    const controller = new AbortController();
+    this.controller = controller;
+    const { signal } = controller;
     this.loading.set(true);
     this.error.set("");
     try {
@@ -89,6 +91,7 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
           import("./demo"),
           import("./finance-demo"),
         ]);
+        if (signal.aborted) return;
         this.data.set({
           month: "2026-10-01",
           active_references: d.masterDemoShipments.length,
@@ -111,22 +114,19 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
               status: s.status,
             })),
         });
-      } else
-        this.data.set(
-          await this.api.request<Overview>(
-            `/workspace/overview?month=${this.month}`,
-            "GET",
-            undefined,
-            this.controller.signal,
-          ),
+      } else {
+        const overview = await this.api.request<Overview>(
+          `/workspace/overview?month=${this.month}`, "GET", undefined, signal,
         );
+        if (!signal.aborted) this.data.set(overview);
+      }
     } catch (e) {
-      if (!this.controller.signal.aborted)
+      if (!signal.aborted)
         this.error.set(
           e instanceof Error ? e.message : "No se pudo cargar el resumen.",
         );
     } finally {
-      this.loading.set(false);
+      if (!signal.aborted) this.loading.set(false);
     }
   }
   monthLabel(value: string): string {

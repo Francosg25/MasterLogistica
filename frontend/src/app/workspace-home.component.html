@@ -14,16 +14,20 @@
   <div class="archive-file-panel">
   <div class="archive-tools">
     <div class="archive-views" role="group" aria-label="Vistas del archivo">
-      <button [attr.aria-pressed]="view() === 'masters'" (click)="view.set('masters'); search.set('')">Mis masters <span>{{ owners.length }}</span></button>
-      <button [attr.aria-pressed]="view() === 'recent'" (click)="view.set('recent'); search.set('')">Referencias recientes</button>
+      <button [attr.aria-pressed]="view() === 'masters'" (click)="view.set('masters'); recentSearch.set('')">Mis masters <span>{{ owners.length }}</span></button>
+      <button [attr.aria-pressed]="view() === 'recent'" (click)="view.set('recent'); recentSearch.set('')">Referencias recientes</button>
     </div>
-    <label class="archive-search"><app-icon name="search" /><input type="search" [attr.aria-label]="view() === 'masters' ? 'Buscar master' : 'Filtrar referencias recientes'" [placeholder]="view() === 'masters' ? 'Buscar master' : 'Referencia, responsable o BU'" [value]="search()" (input)="search.set($any($event.target).value)" /></label>
+    @if (view() === 'recent') {
+      <label class="archive-search"><app-icon name="search" /><input #query type="search" aria-label="Filtrar referencias recientes" placeholder="Referencia, responsable o BU" [value]="recentSearch()" (input)="recentSearch.set(query.value)" /></label>
+    } @else if (canRefreshMasters) {
+      <button class="button secondary" type="button" (click)="refreshMasters.emit()"><app-icon name="refresh" /> Actualizar todos desde Excel</button>
+    }
   </div>
 
   @if (view() === 'masters') {
     <div class="archive-list-head" aria-hidden="true"><span>Responsable</span><span>Columnas del master</span><span>Abrir</span></div>
     <ul class="master-files" aria-label="Masters disponibles">
-      @for (owner of visibleOwners(); track owner.id; let index = $index) {
+      @for (owner of owners; track owner.id; let index = $index) {
         <li>
           <button class="master-file" [class.current]="selectedOwner === owner.id" [attr.aria-label]="'Abrir master de ' + owner.display_name" (click)="masterOpened.emit(owner.id)">
             <span class="file-identity"><span class="file-number" aria-hidden="true">{{ (index + 1).toString().padStart(2, '0') }}</span><strong>{{ owner.display_name }}</strong>@if (selectedOwner === owner.id) {<small>Último abierto</small>}</span>
@@ -32,7 +36,7 @@
           </button>
         </li>
       } @empty {
-        <li class="archive-empty">{{ search() ? 'No hay masters con ese nombre.' : 'No hay masters asignados a tu cuenta.' }}</li>
+        <li class="archive-empty">No hay masters asignados a tu cuenta.</li>
       }
     </ul>
     <div class="archive-caption"><button (click)="navigate.emit('masters')">Ver referencias<app-icon name="arrow" /></button></div>

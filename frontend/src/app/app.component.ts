@@ -17,6 +17,7 @@ import { AnalyticsComponent } from "./analytics.component";
 import { InvoiceSelection } from "./analytics.types";
 import { masterValue, ownerLayout } from "./master-layout";
 import { MasterImportComponent, MasterImportTarget } from "./master-import.component";
+import { MasterBatchUpdateComponent } from "./master-batch-update.component";
 import { MasterPendingRowsComponent } from "./master-pending-rows.component";
 import { ApiError, ApiService } from "./api.service";
 import { FinanceWorkspaceComponent } from "./finance-workspace.component";
@@ -57,6 +58,7 @@ import {
     ReferenceActivityComponent,
     AnalyticsComponent,
     MasterImportComponent,
+    MasterBatchUpdateComponent,
     MasterPendingRowsComponent,
   ],
   templateUrl: "./app.component.html",
@@ -64,6 +66,7 @@ import {
 export class AppComponent implements OnInit {
   activity = signal<Shipment | null>(null);
   @ViewChild("financeWorkspace") finance?: FinanceWorkspaceComponent;
+  @ViewChild(WorkspaceHomeComponent) private home?: WorkspaceHomeComponent;
   reportMonth = signal("");
   readonly invoiceSelection = signal<InvoiceSelection | null>(null);
   section = signal<Section>("home");
@@ -71,6 +74,7 @@ export class AppComponent implements OnInit {
   @ViewChild("navigationToggle") navigationToggle?: ElementRef<HTMLButtonElement>;
   commandOpen = signal(false);
   masterImport = signal<MasterImportTarget | null>(null);
+  readonly batchMasterUpdate = signal(false);
   @HostListener("window:keydown", ["$event"])
   keyboard(event: KeyboardEvent) {
     if (event.key === "Escape" && this.mobileNav()) {
@@ -79,7 +83,7 @@ export class AppComponent implements OnInit {
       return;
     }
     if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || this.phase() !== "workspace"
-      || this.modal() || this.activity() || this.masterImport()) return;
+      || this.modal() || this.activity() || this.masterImport() || this.batchMasterUpdate()) return;
     const key = event.key.toLowerCase();
     if (key === "k") {
       event.preventDefault();
@@ -100,7 +104,8 @@ export class AppComponent implements OnInit {
     this.navigationToggle?.nativeElement.focus();
   }
   async openMasterFromHome(ownerId: string): Promise<void> {
-    if (this.section() !== "home" || this.saving() || !this.logisticsOwners().some(owner => owner.id === ownerId)) return;
+    if (this.section() !== "home" || this.saving() || this.batchMasterUpdate()
+      || !this.logisticsOwners().some(owner => owner.id === ownerId)) return;
     this.masterSelection.controls.owner_id.setValue(ownerId);
     this.captureTarget.set(null);
     this.mobileNav.set(false);
@@ -136,7 +141,7 @@ export class AppComponent implements OnInit {
     if (this.section() === "invoices") this.invoiceSelection.set(selection);
   }
   changeSection(section: Section) {
-    if (section === this.section() || this.saving() || this.sheet?.saving())
+    if (section === this.section() || this.saving() || this.sheet?.saving() || this.batchMasterUpdate())
       return;
     if (this.sheet && !this.sheet.canLeave()) return;
     if (this.finance && !this.finance.canLeave()) return;
@@ -243,6 +248,8 @@ export class AppComponent implements OnInit {
         owner.analyst_code <= 5,
     ),
   );
+  readonly batchMasterOwners = computed(() => this.logisticsOwners().filter(owner => this.canCreateInMaster(owner.id)));
+  readonly canRefreshMasters = computed(() => this.batchMasterOwners().some(owner => !!owner.source_workbook));
   otherOwners = computed(() =>
     this.owners().filter(
       (owner) => !this.logisticsOwners().some((item) => item.id === owner.id),
@@ -291,14 +298,13 @@ export class AppComponent implements OnInit {
     try { localStorage.setItem("masterlogistica.last-master." + this.user()?.id, owner); } catch { /* Optional preference. */ }
     await this.apply();
   }
-  canCreate = computed(
-    () =>
-      this.canWrite() &&
+  canCreate = computed(() => this.canCreateInMaster(this.masterOwner()));
+  private canCreateInMaster(ownerId: string): boolean {
+    return !!ownerId && this.canWrite() &&
       this.catalog()?.master_access?.can_create !== false &&
-      this.masterReady() &&
-      (this.user()?.role === "SUPER_ADMIN" || this.masterOwner() === this.user()?.id) &&
-      !!this.catalog()?.business_units_configured,
-  );
+      (this.user()?.role === "SUPER_ADMIN" || ownerId === this.user()?.id) &&
+      !!this.catalog()?.business_units_configured;
+  }
   consolidated = computed(() =>
     ["MANAGER", "SUPER_ADMIN"].includes(this.user()?.role ?? ""),
   );
@@ -602,6 +608,14 @@ export class AppComponent implements OnInit {
     const sourceWorkbook = fromSource ? this.masterWorkbook() ?? undefined : undefined;
     if (fromSource && !sourceWorkbook) return;
     this.masterImport.set({ id, name: this.ownerName(id), sourceWorkbook });
+  }
+  openBatchMasterUpdate(): void {
+    if (this.section() === "home" && this.canRefreshMasters()) this.batchMasterUpdate.set(true);
+  }
+  closeBatchMasterUpdate(): void {
+    this.batchMasterUpdate.set(false);
+    void this.home?.load();
+    if (this.masterReady()) void this.refresh();
   }
   async masterImported(result: { imported: number; updated: number; pending: number }): Promise<void> {
     if (!this.masterImport()?.sourceWorkbook) this.masterImport.set(null);
