@@ -222,6 +222,8 @@ def test_invoice_waits_for_approval_then_reconciles_once(environment):
     inv = invoice(e, s)
     assert D(inv["pending_amount"]) == 500
     api(e, "post", f"/provisions/{p['id']}/approve", {"expected_version": p["row_version"]})
+    [inv] = api(e, "get", "/invoices?month=2026-10-01")["items"]
+    assert D(inv["applied_amount"]) == 500
     inv = api(
         e,
         "post",

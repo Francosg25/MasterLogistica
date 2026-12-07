@@ -626,6 +626,61 @@ def test_local_import_rollback(local_financial_environment, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("provision_month", ["2026-10-01", "2026-11-01", "2026-12-01"])
+def test_new_provision_applies_pending_invoices_oldest_first(
+    local_financial_environment, provision_month
+):
+    from tests.test_integration import create_shipment
+
+    e = local_financial_environment
+    shipment = create_shipment(e)
+    month = "2026-11-01"
+    lines = [dict(reference=shipment["reference_raw"], charge_code="BROKER", net_amount="942.5295")]
+    for number, issued, currency in [
+        ("F-NEW", "2026-11-12", "USD"),
+        ("F-OLD", "2026-11-07", "USD"),
+        ("F-MXN", "2026-11-05", "MXN"),
+    ]:
+        invoice = finance_cases.invoice(
+            e,
+            shipment,
+            month=month,
+            number=number,
+            issue_date=issued,
+            currency=currency,
+            lines=lines,
+        )
+        assert Decimal(invoice["applied_amount"]) == 0
+
+    provision = finance_cases.api(
+        e,
+        "post",
+        "/provisions",
+        dict(
+            shipment_id=shipment["id"],
+            supplier_id=str(e["supplier_id"]),
+            charge_code="BROKER",
+            provision_date=provision_month,
+            amount="1234",
+            extra_charges="0",
+            currency="USD",
+        ),
+        expected=201,
+    )
+    assert provision["status"] == "CLOSED"
+    rows = {
+        row["invoice_number"]: row
+        for row in finance_cases.api(e, "get", f"/invoices?month={month}")["items"]
+    }
+    assert Decimal(rows["F-OLD"]["applied_amount"]) == Decimal("942.5295")
+    assert Decimal(rows["F-NEW"]["applied_amount"]) == Decimal("291.4705")
+    assert Decimal(rows["F-NEW"]["pending_amount"]) == Decimal("651.0590")
+    assert Decimal(rows["F-MXN"]["applied_amount"]) == 0
+    application_month = max(month, provision_month)
+    report = finance_cases.api(e, "get", f"/report?month={application_month}")
+    assert len(report["movements"]) == 2
+
+
 def test_local_closed_period(local_financial_environment):
     e = local_financial_environment
     from tests.test_integration import create_shipment

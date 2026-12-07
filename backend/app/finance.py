@@ -262,6 +262,25 @@ def lock_shipments(session, ids):
     ).all()
 
 
+def lock_invoice_for_movement(session, invoice_id):
+    # Provision-triggered matching also locks the shipment before the invoice.
+    shipment_ids = session.scalars(
+        select(InvoiceLine.shipment_id).where(
+            InvoiceLine.invoice_id == invoice_id, InvoiceLine.shipment_id.is_not(None)
+        )
+    ).all()
+    lock_shipments(session, shipment_ids)
+    row = session.scalar(
+        select(Invoice)
+        .where(Invoice.id == invoice_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise HTTPException(404, "Factura no encontrada")
+    return row
+
+
 def invoice_line_reference():
     registered = (
         select(func.min(func.nullif(func.trim(InvoiceLineIdentifier.raw_value), "")))
@@ -386,31 +405,51 @@ def set_settlement_fx(session, row, fx, user, request):
     )
 
 
-def match_invoice(session, row, period, user, request):
+def match_invoice(session, row, period, user, request, *, new_provision=None):
     if row.status in {"CANCELLED", "REJECTED"}:
         raise HTTPException(409, "No se puede conciliar una factura cancelada o rechazada")
-    if not row.accounting_period or period < row.accounting_period:
+    if not row.accounting_period or (new_provision is None and period < row.accounting_period):
         raise HTTPException(422, "La conciliación no puede ser anterior al registro de la factura")
+    fx = invoice_fx(row)
+    if new_provision is not None and new_provision.currency != row.currency and fx is None:
+        return 0
     lines = session.scalars(
         select(InvoiceLine)
         .where(InvoiceLine.invoice_id == row.id)
         .order_by(InvoiceLine.shipment_id, InvoiceLine.line_no)
     ).all()
-    lock_shipments(session, [x.shipment_id for x in lines if x.shipment_id])
     last_period = session.scalar(
         select(func.max(Allocation.period_month))
         .join(InvoiceLine)
         .where(InvoiceLine.invoice_id == row.id)
     )
+    if new_provision is not None:
+        last_release = session.scalar(
+            select(func.max(Allocation.period_month)).where(
+                Allocation.provision_id == new_provision.id
+            )
+        )
+        period = max(period, row.accounting_period, last_period or period, last_release or period)
+        is_open = session.scalar(
+            select(AccountingPeriod.period_month)
+            .where(AccountingPeriod.period_month == period, AccountingPeriod.status == "OPEN")
+            .with_for_update(read=True)
+        )
+        if not is_open:
+            return 0
     if last_period and period < last_period:
         raise HTTPException(409, "No se puede conciliar antes del último movimiento de la factura")
     count = 0
-    fx = invoice_fx(row)
     for line in lines:
+        if new_provision is not None and (
+            line.shipment_id != new_provision.shipment_id
+            or line.charge_code != new_provision.charge_code
+        ):
+            continue
         remaining = line.net_amount - applied(session, line.id)
         if remaining <= 0 or not line.shipment_id:
             continue
-        provisions = session.scalars(
+        eligible = (
             select(Provision)
             .where(
                 Provision.shipment_id == line.shipment_id,
@@ -422,7 +461,10 @@ def match_invoice(session, row, period, user, request):
             )
             .order_by(Provision.currency != row.currency, Provision.month_accrued, Provision.id)
             .with_for_update()
-        ).all()
+        )
+        if new_provision is not None:
+            eligible = eligible.where(Provision.id == new_provision.id)
+        provisions = session.scalars(eligible).all()
         for provision in provisions:
             newest = session.scalar(
                 select(func.max(Allocation.period_month)).where(
@@ -497,6 +539,38 @@ def match_invoice(session, row, period, user, request):
         row.row_version += 1
     session.flush()
     return count
+
+
+def apply_pending_invoices(session, provision, company_code, user, request):
+    """Consume the newly available balance in invoice issue-date order."""
+    invoice_ids = select(InvoiceLine.invoice_id).where(
+        InvoiceLine.shipment_id == provision.shipment_id,
+        InvoiceLine.charge_code == provision.charge_code,
+    )
+    invoices = session.scalars(
+        select(Invoice)
+        .where(
+            Invoice.id.in_(invoice_ids),
+            Invoice.company_code == company_code,
+            Invoice.supplier_id == provision.supplier_id,
+            Invoice.accounting_period.is_not(None),
+            Invoice.status.in_(["RECEIVED", "UNDER_REVIEW"]),
+        )
+        .order_by(Invoice.issue_date, Invoice.created_at, Invoice.invoice_number_normalized)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    for invoice in invoices:
+        match_invoice(
+            session,
+            invoice,
+            provision.month_accrued,
+            user,
+            request,
+            new_provision=provision,
+        )
+        if provision.status == "CLOSED":
+            break
 
 
 @router.get("/owners")
@@ -620,6 +694,7 @@ def create_provision(data: ProvisionCreate, session: DB, user: FinanceWriter, re
             "month_accrued": row.month_accrued,
         },
     )
+    apply_pending_invoices(session, row, shipments[0].company_code, user, request)
     commit(session)
     session.refresh(row)
     return row
@@ -633,7 +708,7 @@ def approve(
     if row is None:
         raise HTTPException(404, "Provisión no encontrada")
     open_period(session, row.month_accrued)
-    lock_shipments(session, [row.shipment_id])
+    [shipment] = lock_shipments(session, [row.shipment_id])
     session.refresh(row, with_for_update=True)
     version_matches(row, data.expected_version)
     if row.status in {"OPEN", "PARTIALLY_MATCHED", "CLOSED"}:
@@ -661,6 +736,7 @@ def approve(
             "month_accrued": row.month_accrued,
         },
     )
+    apply_pending_invoices(session, row, shipment.company_code, user, request)
     commit(session)
     session.refresh(row)
     return row
@@ -703,6 +779,7 @@ def register_invoice(data, session, user, request, *, source_data=None, persist=
                 422, f"La referencia {item.reference} no identifica un embarque de esa empresa"
             )
         resolved.append((item, candidates[0]))
+    lock_shipments(session, [shipment.id for _, shipment in resolved])
     row = Invoice(
         id=uuid4(),
         supplier_id=data.supplier_id,
@@ -956,9 +1033,7 @@ def reconcile(
     invoice_id: UUID, data: ReconcileCommand, session: DB, user: FinanceWriter, request: Request
 ):
     open_period(session, data.period_month)
-    row = session.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
-    if row is None:
-        raise HTTPException(404, "Factura no encontrada")
+    row = lock_invoice_for_movement(session, invoice_id)
     version_matches(row, data.expected_version)
     if data.fx:
         set_settlement_fx(session, row, data.fx, user, request)
@@ -972,16 +1047,13 @@ def cancel_invoice(
     invoice_id: UUID, data: CancelInvoice, session: DB, user: FinanceWriter, request: Request
 ):
     open_period(session, data.period_month)
-    row = session.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
-    if row is None:
-        raise HTTPException(404, "Factura no encontrada")
+    row = lock_invoice_for_movement(session, invoice_id)
     version_matches(row, data.expected_version)
     if row.status == "CANCELLED":
         raise HTTPException(409, "La factura ya está cancelada")
     if data.period_month < row.accounting_period:
         raise HTTPException(422, "La cancelación no puede ser anterior al registro")
     lines = session.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == row.id)).all()
-    lock_shipments(session, [line.shipment_id for line in lines if line.shipment_id])
     entries = session.scalars(
         select(Allocation).where(
             Allocation.invoice_line_id.in_([x.id for x in lines]), Allocation.entry_type == "MATCH"

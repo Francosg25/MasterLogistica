@@ -204,7 +204,6 @@ def test_new_rate_applies_only_to_pending_balance_and_preserves_previous_applica
     provision(e, shipment, amount="100", line=1)
     inv = invoice(e, shipment, amount="4000", currency="MXN", fx=FX)
     assert D(inv["pending_amount"]) == 2000
-    provision(e, shipment, amount="100", line=2)
     updated = api(
         e,
         "post",
@@ -215,6 +214,9 @@ def test_new_rate_applies_only_to_pending_balance_and_preserves_previous_applica
             fx={**FX, "mxn_per_usd": "25"},
         ),
     )
+    assert D(updated["pending_amount"]) == 2000
+    provision(e, shipment, amount="100", line=2)
+    [updated] = api(e, "get", "/invoices?month=2026-10-01")["items"]
     assert D(updated["pending_amount"]) == 0
     applications = updated["lines"][0]["applications"]
     assert {a["fx"]["mxn_per_usd"]: D(a["provision_amount"]) for a in applications} == {
