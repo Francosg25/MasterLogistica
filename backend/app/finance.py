@@ -679,6 +679,13 @@ def create_provision(data: ProvisionCreate, session: DB, user: FinanceWriter, re
     if shipments[0].status == "CANCELLED":
         raise HTTPException(409, "La referencia está cancelada")
     supplier_valid(session, data.supplier_id)
+    [row] = register_provisions(session, user, request, [(data, shipments[0].company_code, {})])
+    commit(session)
+    session.refresh(row)
+    return row
+
+
+def validate_active_provision(data):
     if (
         data.amount is None
         or data.extra_charges is None
@@ -686,14 +693,24 @@ def create_provision(data: ProvisionCreate, session: DB, user: FinanceWriter, re
         or data.amount + data.extra_charges <= 0
     ):
         raise HTTPException(422, "Captura moneda e importe neto positivo")
-    row = Provision(
-        id=uuid4(),
-        **data.model_dump(),
-        status="OPEN",
-        approved_at=datetime.now(UTC),
-        approved_by_id=user.id,
-    )
-    session.add(row)
+
+
+def register_provisions(session, user, request, entries):
+    """Write already resolved costs and reconcile them in the caller's transaction."""
+    approved_at = datetime.now(UTC)
+    rows = []
+    for data, _, _ in entries:
+        validate_active_provision(data)
+        rows.append(
+            Provision(
+                id=uuid4(),
+                **data.model_dump(),
+                status="OPEN",
+                approved_at=approved_at,
+                approved_by_id=user.id,
+            )
+        )
+    session.add_all(rows)
     try:
         session.flush()
     except IntegrityError:
@@ -701,34 +718,33 @@ def create_provision(data: ProvisionCreate, session: DB, user: FinanceWriter, re
         raise HTTPException(
             409, "Ya existe esa línea de provisión para la referencia y proveedor"
         ) from None
-    audit_event(
-        session,
-        request,
-        user,
-        "PROVISION_CREATED",
-        shipment_id=row.shipment_id,
-        provision_id=row.id,
-        after=data.model_dump(mode="json"),
-    )
-    audit_event(
-        session,
-        request,
-        user,
-        "PROVISION_APPROVED",
-        shipment_id=row.shipment_id,
-        provision_id=row.id,
-        after={
-            "status": "OPEN",
-            "automatic": True,
-            "total_amount": row.total_amount,
-            "currency": row.currency,
-            "month_accrued": row.month_accrued,
-        },
-    )
-    apply_pending_invoices(session, row, shipments[0].company_code, user, request)
-    commit(session)
-    session.refresh(row)
-    return row
+    for row, (data, company_code, source) in zip(rows, entries, strict=True):
+        audit_event(
+            session,
+            request,
+            user,
+            "PROVISION_CREATED",
+            shipment_id=row.shipment_id,
+            provision_id=row.id,
+            after={**data.model_dump(mode="json"), **source},
+        )
+        audit_event(
+            session,
+            request,
+            user,
+            "PROVISION_APPROVED",
+            shipment_id=row.shipment_id,
+            provision_id=row.id,
+            after={
+                "status": "OPEN",
+                "automatic": True,
+                "total_amount": row.total_amount,
+                "currency": row.currency,
+                "month_accrued": row.month_accrued,
+            },
+        )
+        apply_pending_invoices(session, row, company_code, user, request)
+    return rows
 
 
 @router.post("/provisions/{provision_id}/approve", response_model=ProvisionRead)

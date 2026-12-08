@@ -29,6 +29,7 @@ from app.master_sync import WorkbookReviews
 from app.master_sync import router as master_sync_router
 from app.master_uploads import WorkbookUploads
 from app.observability import RequestLoggingMiddleware, logger
+from app.provision_import import router as provision_import_router
 from app.reference_families import router as families_router
 
 
@@ -87,6 +88,7 @@ def create_app(
     app.include_router(families_router)
     app.include_router(finance_router)
     app.include_router(invoice_reconciliation_router)
+    app.include_router(provision_import_router)
     app.include_router(import_router)
     app.include_router(master_import_router)
     app.include_router(master_sync_router)

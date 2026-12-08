@@ -148,6 +148,61 @@ test("pending invoices show their reason and batch application requires a curren
   expect(confirmed).toBe(true);
 });
 
+test("monthly provision import previews the workbook before registering it", async ({ page }) => {
+  await setup(page);
+  const path = "**/api/v1/finance/provisions/import";
+  const requests: any[] = [];
+  await page.route(path + "/preview", route => {
+    const data = route.request().postDataJSON();
+    requests.push(data);
+    const review = data.filename === "por-corregir.xlsx";
+    return route.fulfill({ json: {
+      sheet: "Provisiones", preview_token: "a".repeat(64), ready: review ? 0 : 1,
+      duplicates: 0, review: Number(review), totals: review ? {} : { USD: "1234.0000" },
+      rows: [{ row: 2, reference: "RM1-0001LI26-M01-MAT", supplier: "Transportes Demo",
+        concept: "FREIGHT", date: "2026-11-03", currency: "USD", amount: "1234.0000",
+        line: 1, status: review ? "REVIEW" : "READY", reason: review ? "Proveedor activo no encontrado" : null }],
+    } });
+  });
+  let saved = false;
+  await page.route(path + "/confirm", route => {
+    expect(route.request().postDataJSON()).toEqual({
+      ...requests.at(-1), preview_token: "a".repeat(64),
+    });
+    saved = true;
+    return route.fulfill({ status: 201, json: { imported: 1, period_month: "2026-11-01" } });
+  });
+  await page.route(path + "/template", route => route.fulfill({
+    contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    body: Buffer.from("Workbook content is exercised by the API tests."),
+  }));
+  await section(page, "Provisiones");
+  await page.getByRole("button", { name: "Importar provisiones", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Importar provisiones" });
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Descargar plantilla", exact: true }).click();
+  expect((await download).suggestedFilename()).toBe("Plantilla_Provisiones.xlsx");
+  await dialog.getByLabel("Mes de las provisiones").fill("2026-11");
+  const file = dialog.getByLabel("Excel de provisiones");
+  const changeFile = (name: string) => file.setInputFiles({
+    name, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from("Workbook content is exercised by the API tests."),
+  });
+  await changeFile("por-corregir.xlsx");
+  await dialog.getByRole("button", { name: "Revisar Excel" }).click();
+  await expect(dialog.getByText("Proveedor activo no encontrado")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Registrar 0 provisiones" })).toBeDisabled();
+  await changeFile("noviembre.xlsx");
+  await dialog.getByRole("button", { name: "Revisar Excel" }).click();
+  await expect(dialog.getByText("1,234.00 USD a registrar")).toBeVisible();
+  expect(requests.at(-1)?.period_month).toBe("2026-11-01");
+  expect(saved).toBe(false);
+  await dialog.getByRole("button", { name: "Registrar 1 provisión" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("1 provisión registrada.", { exact: true })).toBeVisible();
+  expect(saved).toBe(true);
+});
+
 async function setup(page: Page, role = "FINANCE") {
   const writes: { path: string; body: any }[] = [];
   await page.route("**/api/v1/**", async (route) => {

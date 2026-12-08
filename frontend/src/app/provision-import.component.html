@@ -1,0 +1,62 @@
+<dialog #dialog aria-labelledby="provision-import-title" (cancel)="close($event)">
+  <header>
+    <h2 id="provision-import-title">Importar provisiones</h2>
+    <button type="button" class="button subtle" (click)="close()" [disabled]="busy()">Cerrar</button>
+  </header>
+  <form (submit)="preview($event)">
+    <fieldset [disabled]="busy()">
+      <legend>Selecciona el mes y el archivo</legend>
+      <label>Mes de las provisiones<input type="month" [value]="month" (input)="setMonth($any($event.target).value)" min="1990-01" max="2100-12" required /></label>
+      <label>Excel de provisiones<input type="file" accept=".xlsx" (change)="choose($event)" /></label>
+    </fieldset>
+    <p class="hint">Usa la fecha exacta de cada provisión y el nombre o código del proveedor registrado.</p>
+    <button type="button" class="button subtle" (click)="template()" [disabled]="busy()">Descargar plantilla</button>
+    <button type="submit" class="button secondary" [disabled]="busy() || !file || !month">Revisar Excel</button>
+  </form>
+  @if (busy()) { <p role="status">{{ result() ? 'Guardando provisiones…' : 'Revisando Excel…' }}</p> }
+  @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+  @if (result(); as preview) {
+    <section aria-labelledby="provision-review-title">
+      <h3 id="provision-review-title">Vista previa · {{ preview.sheet }}</h3>
+      <p>{{ preview.ready }} listas · {{ preview.duplicates }} ya registradas · {{ preview.review }} por revisar</p>
+      @for (total of totals(preview); track total[0]) {
+        <p><strong>{{ money(total[1]) }} {{ total[0] }} a registrar</strong></p>
+      }
+      @if (preview.review) { <p class="hint">Corrige las filas indicadas en el Excel y vuelve a cargarlo para guardar el mes.</p> }
+      <label>Mostrar filas
+        <select [value]="status()" (change)="selectStatus($any($event.target).value)">
+          <option value="">Todas</option><option value="READY">Listas</option>
+          <option value="DUPLICATE">Ya registradas</option><option value="REVIEW">Por revisar</option>
+        </select>
+      </label>
+      <div class="batch-table">
+        <table>
+          <thead><tr><th>Fila Excel</th><th>Referencia / proveedor</th><th>Fecha / concepto</th><th>Total</th><th>Estado</th></tr></thead>
+          <tbody>
+            @for (row of visible(); track $index) {
+              <tr>
+                <th scope="row">{{ row.row }}</th>
+                <td>{{ row.reference }}<small>{{ row.supplier }}</small></td>
+                <td>{{ row.date }}<small>{{ row.concept }} @if (row.line) { · Línea {{ row.line }} }</small></td>
+                <td>{{ money(row.amount) }} {{ row.currency }}</td>
+                <td>{{ labels[row.status] }}<small>{{ row.reason }}</small></td>
+              </tr>
+            } @empty { <tr><td colspan="5">Sin filas para este estado.</td></tr> }
+          </tbody>
+        </table>
+      </div>
+      @if (filtered().length > pageSize) {
+        <p>
+          <button type="button" class="button subtle" [disabled]="page() === 0" (click)="changePage(-1)">Anterior</button>
+          {{ page() * pageSize + 1 }}–{{ page() * pageSize + visible().length }} de {{ filtered().length }}
+          <button type="button" class="button subtle" [disabled]="(page() + 1) * pageSize >= filtered().length" (click)="changePage(1)">Siguiente</button>
+        </p>
+      }
+    </section>
+    <footer>
+      <button type="button" class="button primary" [disabled]="busy() || !!preview.review || !preview.ready" (click)="confirm()">
+        {{ preview.ready === 1 ? 'Registrar 1 provisión' : 'Registrar ' + preview.ready + ' provisiones' }}
+      </button>
+    </footer>
+  }
+</dialog>

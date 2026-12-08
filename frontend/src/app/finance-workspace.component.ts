@@ -21,6 +21,7 @@ import { ApiError, ApiService } from "./api.service";
 import { ColumnSelections, ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { InvoiceImportComponent } from "./invoice-import.component";
 import { InvoiceReconcileBatchComponent } from "./invoice-reconcile-batch.component";
+import { ProvisionImportComponent } from "./provision-import.component";
 import { ReferenceActivityComponent } from "./reference-activity.component";
 import { IconComponent } from "./icon.component";
 import { ColumnResize, ColumnResizeHandleComponent } from "./column-resize-handle.component";
@@ -73,12 +74,13 @@ const collator = new Intl.Collator("es-MX", { numeric: true, sensitivity: "base"
 @Component({
   selector: "finance-workspace",
   standalone: true,
-  imports: [ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, InvoiceReconcileBatchComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
+  imports: [ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, InvoiceReconcileBatchComponent, ProvisionImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
   templateUrl: "./finance-workspace.component.html",
 })
 export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   @ViewChild(InvoiceImportComponent) importer?: InvoiceImportComponent;
   importOpen = signal(false);
+  provisionImportOpen = signal(false);
   batchOpen = signal(false);
   activity = signal<{ id: string; reference: string } | null>(null);
   @Input({ required: true }) section!: Section;
@@ -319,6 +321,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     }
     this.expandedInvoice.set("");
     this.importOpen.set(false);
+    this.provisionImportOpen.set(false);
     this.batchOpen.set(false);
     this.formOpen.set(false);
     this.reportOpen.set(false);
@@ -706,6 +709,14 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     } finally {
       this.busy.set(false);
     }
+  }
+  async provisionsImported(result: { imported: number; period_month: string }) {
+    this.provisionImportOpen.set(false);
+    this.filters.controls.month.setValue(result.period_month.slice(0, 7));
+    this.applied["month"] = result.period_month;
+    this.offset.set(0);
+    this.notice.set(result.imported === 1 ? "1 provisión registrada." : `${result.imported} provisiones registradas.`);
+    await this.load();
   }
   async saveProvision() {
     if (this.provisionForm.invalid) {

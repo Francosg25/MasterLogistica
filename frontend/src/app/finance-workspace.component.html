@@ -8,6 +8,7 @@
     <div class="finance-buttons">
       @if (canWrite && section === 'provisions' && !reportOpen()) {
         <button class="button primary" (click)="openForm()" [disabled]="busy() || formOpen()"><app-icon name="plus" />Nueva provisión</button>
+        <button class="button secondary" (click)="provisionImportOpen.set(true)" [disabled]="busy() || formOpen()"><app-icon name="upload" />Importar provisiones</button>
       }
       @if (canWrite && section === 'invoices' && !reportOpen()) {
         <button class="button primary" (click)="importOpen.set(true)" [disabled]="busy() || formOpen() || importOpen() || cancelTarget()"><app-icon name="upload" />Cargar Excel</button>
@@ -29,6 +30,10 @@
   }
   @if (section === 'invoices' && importOpen()) {
     <invoice-import [suppliers]="suppliers" [companies]="catalogs.company_codes" [month]="invoiceEndMonth" (working)="busy.set($event)" (closed)="importOpen.set(false)" (imported)="invoiceImported($event)" />
+  }
+  @if (provisionImportOpen()) {
+    <provision-import [initialMonth]="month.slice(0, 7)" (working)="busy.set($event)"
+      (closed)="provisionImportOpen.set(false)" (imported)="provisionsImported($event)" />
   }
   @if (batchOpen()) {
     <invoice-reconcile-batch [suppliers]="suppliers" [fromMonth]="invoiceStartMonth" [toMonth]="invoiceEndMonth"

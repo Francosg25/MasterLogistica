@@ -2,7 +2,7 @@ import { conceptLabel } from "./finance.types";
 import { Component, Input, Output, EventEmitter, inject, signal, computed } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { ApiService } from "./api.service";
-import { downloadReviewCsv, importSearchKey } from "./excel-import-review";
+import { downloadReviewCsv, importSearchKey, readWorkbookBase64 } from "./excel-import-review";
 import { IconComponent } from "./icon.component";
 import { Supplier } from "./types";
 
@@ -153,12 +153,7 @@ export class InvoiceImportComponent {
     }
     this.setBusy(true);
     try {
-      this.content = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(",")[1]);
-        reader.onerror = () => reject(new Error("No se pudo leer el archivo"));
-        reader.readAsDataURL(file);
-      });
+      this.content = await readWorkbookBase64(file);
       this.filename = file.name; this.pending = true;
       this.companyMap = {}; this.supplierMap = {};
     } catch (e) { this.error.set(this.message(e)); }

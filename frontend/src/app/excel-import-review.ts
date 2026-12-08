@@ -1,5 +1,14 @@
 type CsvCell = string | number | null;
 
+export function readWorkbookBase64(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(new Error("No se pudo leer el archivo."));
+    reader.readAsDataURL(file);
+  });
+}
+
 export function importSearchKey(value: string): string {
   return value.normalize("NFKC").replace(/\s/g, "").toUpperCase();
 }
