@@ -367,7 +367,7 @@ test("metrics exposes spend shares, filters the dashboard, and exports the selec
 test("metrics searches by reference and carries multiple BU filters to the invoices", async ({ page }) => {
   await setup(page);
   await setupMetrics(page);
-  await page.route("**/api/v1/analytics/invoices?*", route => route.fulfill({
+  await page.route("**/api/v1/analytics/invoices/query?*", route => route.fulfill({
     json: { items: [demoInvoices[0]], total: 1, limit: 20, offset: 0 },
   }));
   await navigate(page, "Métricas");
@@ -382,11 +382,12 @@ test("metrics searches by reference and carries multiple BU filters to the invoi
   await search.press("Enter");
   await expect(page.locator(".metric-billing")).toContainText("750.00 USD");
   await expect(page.getByRole("region", { name: "Tabla de desglose" })).toContainText("RM-023-M23");
-  const invoices = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/analytics/invoices"));
+  const invoices = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/analytics/invoices/query"));
   await page.getByRole("button", { name: "Ver facturas de la selección" }).click();
-  const params = new URL((await invoices).url()).searchParams;
-  expect(params.get("reference")).toBe("023");
-  expect(params.getAll("business_unit")).toEqual(["M01", "M23"]);
+  const request = await invoices;
+  expect(new URL(request.url()).searchParams.get("reference")).toBe("023");
+  expect(request.postDataJSON()).toEqual({ filters: { business_unit: ["M01", "M23"] } });
+  await expect(page.getByRole("group", { name: "Filtros activos" })).toContainText("BU M01, M23");
   await page.getByRole("button", { name: "Volver a métricas" }).click();
   await expect(search).toHaveValue("023");
 });
@@ -422,7 +423,7 @@ test("metrics table filters values in its headers and toggles the controls with 
 test("supplier charts compare billed, applied and pending amounts and open the filtered invoices", async ({ page }) => {
   await setup(page);
   await setupMetrics(page);
-  await page.route("**/api/v1/analytics/invoices?*", route => route.fulfill({
+  await page.route("**/api/v1/analytics/invoices/query?*", route => route.fulfill({
     json: { items: [demoInvoices[0]], total: 1, limit: 20, offset: 0 },
   }));
   await navigate(page, "Métricas");
@@ -437,13 +438,15 @@ test("supplier charts compare billed, applied and pending amounts and open the f
   await expect(high.getByRole("button").first()).toHaveText(/Proveedor de prueba.*75.00 USD/);
   await expect(low.getByRole("button").first()).toContainText("0.00 USD");
 
-  const invoices = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/analytics/invoices"));
+  const invoices = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/analytics/invoices/query"));
   await high.getByRole("button").first().click();
-  const params = new URL((await invoices).url()).searchParams;
+  const request = await invoices;
+  const params = new URL(request.url()).searchParams;
   expect(Object.fromEntries(params)).toMatchObject({
-    category: "supplier", category_key: "=Proveedor de prueba", currency: "USD",
-    from_month: "2026-01-01", to_month: "2026-11-01",
+    currency: "USD", from_month: "2026-01-01", to_month: "2026-11-01",
   });
+  expect(request.postDataJSON()).toEqual({ filters: { supplier_name: ["=Proveedor de prueba"] } });
+  await expect(page.getByRole("group", { name: "Filtros activos" })).toContainText("Proveedor =Proveedor de prueba");
   await expect(page.locator(".finance-table")).toBeVisible();
   await page.getByRole("button", { name: "Volver a métricas" }).click();
   await expect(comparison).toBeFocused();

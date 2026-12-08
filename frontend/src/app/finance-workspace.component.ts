@@ -16,7 +16,7 @@ import {
   ViewChild,
 } from "@angular/core";
 import { FormBuilder, ReactiveFormsModule, Validators } from "@angular/forms";
-import { InvoiceSelection, UNASSIGNED, analyticsParams } from "./analytics.types";
+import { Breakdown, InvoiceSelection, UNASSIGNED, validAnalyticsPeriod } from "./analytics.types";
 import { ApiError, ApiService } from "./api.service";
 import { ColumnSelections, ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { InvoiceImportComponent } from "./invoice-import.component";
@@ -70,6 +70,19 @@ const validMonth = (value: string) => /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(val
 const currencyColumn = { key: "currency", label: "Moneda" };
 const statusColumn = { key: "status", label: "Estado" };
 const collator = new Intl.Collator("es-MX", { numeric: true, sensitivity: "base" });
+const breakdownFilter: Record<Breakdown, string> = {
+  business_unit: "business_unit", operation: "operation_code", reference: "reference",
+  concept: "charge_code", supplier: "supplier_name", status: "shipment_status",
+};
+const referenceDimensions = [
+  { value: "business_unit", label: "BU" },
+  { value: "operation_code", label: "Tipo de operación" },
+  { value: "shipment_status", label: "Estado operativo" },
+];
+const unassignedLabels: Record<string, string> = {
+  business_unit: "Sin BU", operation_code: "Sin clasificar", reference: "Sin referencia",
+  charge_code: "Sin concepto", supplier_name: "Sin proveedor", shipment_status: "Sin estado",
+};
 
 @Component({
   selector: "finance-workspace",
@@ -137,6 +150,8 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     statusColumn,
     { key: "actions", label: "Acciones" },
   ];
+  private readonly metricsInvoiceColumns = this.invoiceColumns.map(column => column.key === "reference"
+    ? { ...column, fields: [...column.fields!, ...referenceDimensions] } : column);
   busy = signal(false);
   error = signal("");
   notice = signal("");
@@ -183,18 +198,27 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
         ? "Facturas"
         : "Historial de cambios";
   }
-  get invoiceContext() {
-    if (!this.invoiceSelection) return "";
-    const { query, category } = this.invoiceSelection;
-    const { from_month: from, to_month: to, currency, company, business_unit: bu, operation_code: operation, reference } = query;
-    return [
-      from === to ? from : `${from} a ${to}`,
-      currency,
-      company,
-      category?.dimension !== "reference" && reference && `Referencia ${reference}`,
-      category?.dimension !== "business_unit" && bu.map(unit => unit === UNASSIGNED ? "Sin BU" : `BU ${unit}`).join(", "),
-      category?.dimension !== "operation" && operation.map(code => code === UNASSIGNED ? "Sin clasificar" : this.operations[code] ?? code).join(", "),
-    ].filter(Boolean).join(" · ");
+  get visibleInvoiceColumns() {
+    return this.invoiceSelection ? this.metricsInvoiceColumns : this.invoiceColumns;
+  }
+  get invoiceFilterTags() {
+    const selections = this.columnFilters();
+    const tags = this.metricsInvoiceColumns.flatMap(column =>
+      (column.fields ?? [{ value: column.key, label: column.label }]).flatMap(({ value: key, label }) => {
+        const values = selections[key];
+        if (!values?.length) return [];
+        const value = key.endsWith("_amount") || values.length > 2 ? `${values.length} seleccionados`
+          : values.map(item => this.displayColumnValue(key, item)).join(", ");
+        return [{ key, label, value }];
+      }),
+    );
+    if (this.applied["company_code"] && !selections["company_code"]) {
+      tags.push({ key: "company_code", label: "Empresa", value: this.applied["company_code"] });
+    }
+    if (this.applied["reference"] && !selections["reference"]) {
+      tags.push({ key: "reference", label: "Referencia contiene", value: this.applied["reference"] });
+    }
+    return tags;
   }
   get month() {
     return this.filters.controls.month.value + "-01";
@@ -219,6 +243,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     from_month: [this.currentMonth],
     to_month: [this.currentMonth],
     q: [""],
+    reference: [""],
     report_q: [""],
     owner_id: [""],
     operation_code: [""],
@@ -337,9 +362,12 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     } else if (this.startView === "report" && this.startMonth) {
       this.filters.controls.month.setValue(this.startMonth);
     }
-    if (previousSelection && !this.invoiceSelection && this.section === "invoices" && this.startView === "list") {
-      const { from_month, to_month } = previousSelection.query;
-      this.filters.patchValue({ from_month, to_month });
+    if (changes["invoiceSelection"] && this.invoiceSelection) this.setInvoiceSelection(this.invoiceSelection);
+    if (previousSelection && !this.invoiceSelection) {
+      this.filters.patchValue({ q: "", reference: "", currency: "" });
+      if (this.section === "invoices" && this.startView === "list") {
+        this.filters.patchValue({ from_month: this.invoiceStartMonth, to_month: this.invoiceEndMonth });
+      }
     }
     const requestedSection = this.section, requestedView = this.startView;
     void this.apply().then(() => {
@@ -353,6 +381,17 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       }
     });
     if (!this.demo && !this.invoiceSelection) void this.loadOwners();
+  }
+  private setInvoiceSelection({ query, category }: InvoiceSelection) {
+    this.filters.patchValue({
+      from_month: query.from_month, to_month: query.to_month,
+      currency: query.currency, company_code: query.company, reference: query.reference, q: "",
+    });
+    const selections: Record<string, readonly string[]> = {};
+    if (query.business_unit.length) selections["business_unit"] = query.business_unit;
+    if (query.operation_code.length) selections["operation_code"] = query.operation_code;
+    if (category) selections[breakdownFilter[category.dimension]] = [category.key];
+    this.columnFilters.set(selections);
   }
   ngOnDestroy() {
     this.controller?.abort();
@@ -444,7 +483,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   }
   async clearListFilters() {
     if (this.busy() || this.loading() || !this.canLeave()) return;
-    this.filters.patchValue({ q: "", status: "", currency: "", owner_id: "", operation_code: "", supplier_id: "", company_code: "", charge_code: "" });
+    this.filters.patchValue({ q: "", reference: "", status: "", currency: "", owner_id: "", operation_code: "", supplier_id: "", company_code: "", charge_code: "" });
     this.columnFilters.set({});
     await this.apply();
   }
@@ -477,19 +516,23 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     this.offset.set(0);
     return this.load();
   }
-  private get listRoute() {
-    return this.section === "provisions" ? "balances" : this.section === "invoices" ? "invoices" : "history";
+  private get listPath() {
+    const route = this.section === "provisions" ? "balances" : this.section === "invoices" ? "invoices" : "history";
+    return `${this.invoiceSelection ? "/analytics" : "/finance"}/${route}`;
   }
   readonly columnOptions = async (key: string, signal: AbortSignal): Promise<FilterOption[]> => {
     let values: FinanceFilterValue[];
-    if (this.demo) {
+    if (this.demo && this.invoiceSelection) {
+      const result = await this.demoMetricsInvoices(key);
+      values = result.values.map(value => ({ value, display: value }));
+    } else if (this.demo) {
       const { demoReport, demoInvoices } = await import("./finance-demo");
       const rows: (Balance | InvoiceRow)[] = this.section === "provisions" ? demoReport.balances : demoInvoices;
       values = [...new Set(this.demoList(rows, key).flatMap(row => this.demoColumnValues(row, key)))]
         .map(value => ({ value, display: value }));
     } else {
       const response = await this.api.request<{ values: FinanceFilterValue[] }>(
-        `/finance/${this.listRoute}/query?${this.query()}`, "POST",
+        `${this.listPath}/query?${this.query()}`, "POST",
         { values_for: key, filters: this.columnFilters() }, signal,
       );
       values = response.values;
@@ -501,9 +544,12 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     })).sort((a, b) => collator.compare(a.label, b.label));
   };
   private displayColumnValue(key: string, value: string) {
+    if (!value) return "(Vacío)";
+    if (value === UNASSIGNED) return unassignedLabels[key] ?? value;
     if (key === "status") {
       return this.section === "invoices" && value === "UNDER_REVIEW" ? "Pendiente" : this.labels[value] ?? value;
     }
+    if (key === "shipment_status") return STATUS[value] ?? value;
     if (key === "charge_code") return conceptLabel(value);
     if (key === "operation_code") return this.operations[value] ? `${value} · ${this.operations[value]}` : value;
     if (key === "accounting_period") return value.slice(0, 7);
@@ -518,7 +564,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       return;
     }
     if (this.reportOpen()) { await this.showReport(); return; }
-    const invoiceList = this.section === "invoices" && !this.invoiceSelection;
+    const invoiceList = this.section === "invoices";
     if (invoiceList) {
       if (!validMonth(v.from_month) || !validMonth(v.to_month)) {
         this.error.set("Selecciona el mes inicial y el mes final.");
@@ -526,6 +572,10 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       }
       if (v.from_month > v.to_month) {
         this.error.set("El mes inicial debe ser anterior o igual al mes final.");
+        return;
+      }
+      if (this.invoiceSelection && !validAnalyticsPeriod(v.from_month, v.to_month)) {
+        this.error.set("Selecciona un periodo válido de hasta 12 meses consecutivos.");
         return;
       }
     }
@@ -550,6 +600,10 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     if (invoiceList) {
       this.applied["from_month"] = v.from_month + "-01";
       this.applied["to_month"] = v.to_month + "-01";
+    }
+    if (this.invoiceSelection) {
+      this.applied["currency"] = v.currency;
+      if (v.reference.trim()) this.applied["reference"] = v.reference.trim();
     }
     this.offset.set(0);
     this.report.set(null);
@@ -577,20 +631,11 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   }
   private listQuery() {
     const order = this.ordering();
-    const pageParams = {
+    return this.query({
       limit: String(this.limit),
       offset: String(this.offset()),
       ...(order.key ? { sort_by: order.key, sort_direction: order.direction } : {}),
-    };
-    if (!this.invoiceSelection) return this.query(pageParams);
-    const { query, category } = this.invoiceSelection;
-    const params = analyticsParams(query);
-    for (const [key, value] of Object.entries(pageParams)) params.set(key, value);
-    if (category) {
-      params.set("category", category.dimension);
-      params.set("category_key", category.key);
-    }
-    return params.toString();
+    });
   }
   async load() {
     this.controller?.abort();
@@ -611,8 +656,8 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
         return;
       }
       if (this.section === "invoices" && !this.canReadInvoices) return;
-      const filters = this.hasColumnFilters() && !this.invoiceSelection ? this.columnFilters() : null;
-      const path = `${this.invoiceSelection ? "/analytics" : "/finance"}/${this.listRoute}${filters ? "/query" : ""}?${this.listQuery()}`;
+      const filters = this.hasColumnFilters() ? this.columnFilters() : null;
+      const path = `${this.listPath}${filters ? "/query" : ""}?${this.listQuery()}`;
       const fetchPage = () => this.api.request<
         Page<Balance & InvoiceRow & HistoryRow> & { totals?: CurrencyTotal[] }
       >(path, filters ? "POST" : "GET", filters ? { filters } : undefined, controller.signal);
@@ -968,6 +1013,12 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       return selections.every(([key, values]) => this.demoColumnValues(row, key, valuesFor).some(value => values!.includes(value)));
     });
   }
+  private async demoMetricsInvoices(valuesFor?: string) {
+    const applied = this.applied;
+    const columns = this.columnFilters();
+    const { demoAnalyticsInvoices } = await import("./analytics-demo");
+    return demoAnalyticsInvoices(applied, columns, valuesFor);
+  }
   async loadDemo(generation: number) {
     const { demoReport, demoInvoices, demoHistory } =
       await import("./finance-demo");
@@ -1000,9 +1051,8 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       );
       this.total.set(rows.length);
     } else if (this.section === "invoices") {
-      const selection = this.invoiceSelection;
-      const rows = selection
-        ? (await import("./analytics-demo")).demoAnalyticsInvoices(selection)
+      const rows = this.invoiceSelection
+        ? (await this.demoMetricsInvoices()).rows
         : this.demoList(demoInvoices);
       if (generation !== this.requestNumber) return;
       this.invoices.set(this.orderDemoRows(rows).slice(this.offset(), this.offset() + this.limit));

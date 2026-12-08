@@ -21,6 +21,14 @@ export interface AnalyticsQuery {
   currency: Currency;
   reference: string;
 }
+export function validAnalyticsPeriod(from: string, to: string): boolean {
+  const index = (month: string) => {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return NaN;
+    return Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
+  };
+  const span = index(to) - index(from);
+  return span >= 0 && span < 12 && from >= "1900-01" && to <= "9998-12";
+}
 export function analyticsParams(query: AnalyticsQuery): URLSearchParams {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
@@ -34,7 +42,7 @@ export function analyticsParams(query: AnalyticsQuery): URLSearchParams {
 }
 export interface InvoiceSelection {
   query: AnalyticsQuery;
-  category?: { dimension: Breakdown; key: string; label: string };
+  category?: { dimension: Breakdown; key: string };
   returnTo?: "suppliers";
 }
 export interface AnalyticsOverview {

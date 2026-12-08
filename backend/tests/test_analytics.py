@@ -34,11 +34,16 @@ def by(data, dimension):
     return {row["key"]: row for row in data["breakdowns"][dimension]}
 
 
-def invoice_details(env, role="finance", expected=200, **filters):
-    response = env["client"].get(
-        "/api/v1/analytics/invoices",
+def invoice_details(env, role="finance", expected=200, columns=None, **filters):
+    path = "/api/v1/analytics/invoices"
+    options = dict(
         headers=env["headers"](role),
         params={"from_month": "2026-10-01", "to_month": "2026-10-01", **filters},
+    )
+    response = (
+        env["client"].get(path, **options)
+        if columns is None
+        else env["client"].post(f"{path}/query", json=columns, **options)
     )
     assert response.status_code == expected, response.text
     return response.json()
@@ -132,6 +137,42 @@ def split_invoice_case(env):
     assert invoice_details(env, currency="MXN")["total"] == 0
     invoice_details(env, role="one", expected=403)
     invoice_details(env, category="reference", expected=422)
+
+    # Column choices and amounts follow the same invoice lines as the breakdown.
+    columns = {"filters": {"business_unit": ["M23"], "shipment_status": [air["status"]]}}
+    filtered_invoices = invoice_details(
+        env,
+        columns=columns,
+        q=registered["supplier_name"].lower(),
+        company_code="MXG",
+        status=registered["status"],
+        charge_code="FREIGHT",
+    )
+    assert filtered_invoices["total"] == 1
+    assert Decimal(filtered_invoices["items"][0]["selection"]["net_amount"]) == 100
+    assert invoice_details(env, columns=columns, q=sea["reference_raw"])["total"] == 0
+    assert invoice_details(env, columns=columns, company_code="MXT")["total"] == 0
+    assert invoice_details(env, columns=columns, status="REJECTED")["total"] == 0
+    assert (
+        invoice_details(
+            env, columns={"filters": {"business_unit": ["M23"], "operation_code": ["SI"]}}
+        )["total"]
+        == 0
+    )
+    operations = invoice_details(env, columns={**columns, "values_for": "operation_code"})
+    assert operations["values"] == [{"value": "AI", "display": "AI"}]
+    units = invoice_details(env, columns={**columns, "values_for": "business_unit"})
+    assert {row["value"] for row in units["values"]} == {"M23", "M01"}
+    amounts = invoice_details(env, columns={**columns, "values_for": "net_amount"})
+    assert [Decimal(row["display"]) for row in amounts["values"]] == [100]
+    filters = {**columns["filters"], "net_amount": [amounts["values"][0]["value"]]}
+    assert invoice_details(env, columns={"filters": filters})["total"] == 1
+    refs = invoice_details(env, columns={"filters": filters, "values_for": "reference"})
+    assert [row["value"] for row in refs["values"]] == [air["reference_raw"]]
+    filters["business_unit"] = ["M01"]
+    assert invoice_details(env, columns={"filters": filters})["total"] == 0
+    assert invoice_details(env, currency="", to_month="2026-11-01")["total"] == 2
+    invoice_details(env, role="one", expected=403, columns={"values_for": "reference"})
 
     filtered = overview(env, business_unit="M01", company="MXG", operation_code="SEA IMPO")
     assert filtered["summary"]["operations"] == 1

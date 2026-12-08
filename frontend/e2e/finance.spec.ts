@@ -690,6 +690,12 @@ test("production demo finance never calls operational endpoints", async ({
   await expect(invoices.first()).toContainText("DEMO-001");
   await page.getByRole("button", { name: "Ordenar por Importe de la selección", exact: true }).click();
   await expect(invoices.first()).toContainText("DEMO-002");
+  await page.getByRole("button", { name: "Filtrar Factura / proveedor", exact: true }).click();
+  const filter = page.getByRole("dialog", { name: "Filtrar Factura / proveedor", exact: true });
+  await filter.getByRole("checkbox", { name: "DEMO-002", exact: true }).uncheck();
+  await filter.getByRole("button", { name: "Aceptar", exact: true }).click();
+  await expect(invoices).toHaveCount(1);
+  await expect(invoices.first()).toContainText("DEMO-001");
   expect(paths).toEqual(["/api/v1/auth/config"]);
 });
 

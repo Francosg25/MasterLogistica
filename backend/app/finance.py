@@ -989,12 +989,16 @@ def invoice_page(session, statement, query):
     )
 
 
+def invoice_amount_value(session, expression):
+    if session.get_bind().dialect.name != "sqlite":
+        expression = cast(expression, Numeric(18, 4))
+    return func.coalesce(cast(expression, Text), "")
+
+
 def invoice_column_value(session, key):
     if key in INVOICE_AMOUNTS:
-        expression = invoice_order(session, key)
-        if session.get_bind().dialect.name != "sqlite":
-            expression = cast(expression, Numeric(18, 4))
-    elif key == "reference":
+        return invoice_amount_value(session, invoice_order(session, key))
+    if key == "reference":
         expression = invoice_line_reference()
     elif key == "charge_code":
         expression = InvoiceLine.charge_code
@@ -1019,6 +1023,16 @@ def invoice_column_matches(session, expression, values):
     else:
         selected = select(func.jsonb_array_elements_text(literal(values, type_=JSONB)))
     return expression.in_(selected)
+
+
+def invoice_column_options(session, options, key):
+    scaled = key in INVOICE_AMOUNTS and session.get_bind().dialect.name == "sqlite"
+    return {
+        "values": [
+            {"value": raw, "display": format(Decimal(raw).scaleb(-4), "f") if scaled else raw}
+            for raw in session.scalars(options.distinct())
+        ]
+    }
 
 
 @router.get("/invoices")
@@ -1065,14 +1079,7 @@ def invoices_by_column(
         )
     else:
         options = statement.with_only_columns(value, maintain_column_froms=True)
-    values = session.scalars(options.distinct())
-    scaled = key in INVOICE_AMOUNTS and session.get_bind().dialect.name == "sqlite"
-    return {
-        "values": [
-            {"value": raw, "display": format(Decimal(raw).scaleb(-4), "f") if scaled else raw}
-            for raw in values
-        ]
-    }
+    return invoice_column_options(session, options, key)
 
 
 @router.post("/invoices/{invoice_id}/reconcile")

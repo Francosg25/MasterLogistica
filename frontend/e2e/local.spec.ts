@@ -419,7 +419,7 @@ test("peso invoices apply to dollar provisions with a recorded rate and reversal
   await page.screenshot({ path: "test-results/local/cross-currency-reconciliation.png", fullPage: true });
 });
 
-test("metrics opens and sorts the matching invoice lines and restores the breakdown", async ({ page }) => {
+test("metrics opens invoices with editable filters, preserves line totals and restores the breakdown", async ({ page }) => {
   const ref = "TEST-METRICS-REFERENCE-M01";
   const otherRef = "TEST-METRICS-REFERENCE-M23";
   for (const [reference, unit, operation] of [[ref, "M01", "LI"], [otherRef, "M23", "AI"]]) {
@@ -460,7 +460,13 @@ test("metrics opens and sorts the matching invoice lines and restores the breakd
   await expect(firstCategory).toContainText("M01");
   await firstCategory.getByRole("button", { name: "Ver facturas de M01", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Facturas", exact: true })).toBeVisible();
-  await expect(page.locator(".finance-selection")).toContainText("2025-04 a 2025-05 · USD · MXG");
+  const filters = page.getByRole("form", { name: "Filtros de facturas" });
+  const active = filters.getByRole("group", { name: "Filtros activos" });
+  await expect(filters.getByLabel("Mes inicial", { exact: true })).toHaveValue("2025-04");
+  await expect(filters.getByLabel("Mes final", { exact: true })).toHaveValue("2025-05");
+  await expect(filters.getByRole("combobox", { name: "Moneda", exact: true })).toHaveValue("USD");
+  await expect(active).toContainText("BU M01");
+  await expect(active).toContainText("Empresa MXG");
 
   const invoices = page.locator(".finance-table tbody tr");
   await expect(invoices).toHaveCount(2);
@@ -475,10 +481,38 @@ test("metrics opens and sorts the matching invoice lines and restores the breakd
   await page.getByRole("button", { name: "Ordenar por Importe de la selección", exact: true }).click();
   await expect(invoices.first()).toContainText("METRICS-HIGH");
 
+  const search = filters.getByRole("searchbox", { name: "Buscar facturas" });
+  await search.fill("HIGH");
+  await filters.getByRole("button", { name: "Consultar", exact: true }).click();
+  await expect(invoices).toHaveCount(1);
+  await expect(invoices.first()).toContainText("METRICS-HIGH");
+  await search.fill("");
+  await filters.getByRole("button", { name: "Consultar", exact: true }).click();
+  await expect(invoices).toHaveCount(2);
+
+  const headerFilter = page.getByRole("button", { name: "Filtrar Referencia", exact: true });
+  await expect(headerFilter).toHaveAttribute("aria-description", "Filtro activo");
+  await headerFilter.click();
+  const menu = page.getByRole("dialog", { name: "Filtrar Referencia", exact: true });
+  await expect(menu.getByRole("combobox", { name: "Filtrar por" })).toHaveValue("business_unit");
+  await expect(menu.getByRole("checkbox", { name: "M01", exact: true })).toBeChecked();
+  await menu.getByRole("checkbox", { name: "M01", exact: true }).uncheck();
+  await menu.getByRole("checkbox", { name: "M23", exact: true }).check();
+  await menu.getByRole("button", { name: "Aceptar", exact: true }).click();
+  await expect(active).toContainText("BU M23");
+  await expect(invoices).toHaveCount(1);
+  await expect(invoices.first()).toContainText("900.00");
+
   await page.getByRole("button", { name: "Volver a métricas", exact: true }).click();
   await expect(page.getByRole("button", { name: "Mes inicial Abril 2025" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Mes final Mayo 2025" })).toBeVisible();
   await expect(firstCategory).toContainText("M01");
+  await page.getByRole("button", { name: "Por operación", exact: true }).click();
+  await breakdown.getByRole("button", { name: /Ver facturas de .*Terrestre/ }).click();
+  await expect(active).toContainText(/Tipo de operación.*LI/);
+  await expect(invoices).toHaveCount(2);
+  await page.getByRole("button", { name: "Volver a métricas", exact: true }).click();
+
   await page.getByRole("button", { name: "Por referencia", exact: true }).click();
   const referenceSearch = page.getByRole("searchbox", { name: "Referencia", exact: true });
   await referenceSearch.fill("reference-m23");
@@ -487,6 +521,9 @@ test("metrics opens and sorts the matching invoice lines and restores the breakd
   await firstCategory.getByRole("button", { name: `Ver facturas de ${otherRef}`, exact: true }).click();
   await expect(invoices).toHaveCount(1);
   await expect(invoices.first()).toContainText("900.00");
+  await expect(active).toContainText(`Referencia ${otherRef}`);
+  await filters.getByRole("button", { name: "Más filtros" }).click();
+  await expect(filters.getByRole("searchbox", { name: "Referencia del master" })).toHaveValue("reference-m23");
   await page.getByRole("button", { name: "Ver listado de facturas", exact: true }).click();
   await expect(page.getByLabel("Mes inicial", { exact: true })).toHaveValue("2025-04");
   await expect(page.getByLabel("Mes final", { exact: true })).toHaveValue("2025-05");

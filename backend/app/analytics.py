@@ -11,6 +11,7 @@ from sqlalchemy import (
     BigInteger,
     Integer,
     String,
+    Text,
     case,
     cast,
     extract,
@@ -21,15 +22,22 @@ from sqlalchemy import (
     union_all,
 )
 
-from app.api import DB, Actor, Limit, Offset, owned
+from app.api import DB, Actor, owned
 from app.auth import consolidated
 from app.finance import (
+    INVOICE_AMOUNTS,
+    ColumnQuery,
     Currency,
+    FinanceListQuery,
+    InvoiceColumn,
     InvoiceSort,
-    SortDirection,
     finance_reader,
     finance_scope,
     financial_json,
+    invoice_amount_value,
+    invoice_column_matches,
+    invoice_column_options,
+    invoice_column_value,
     invoice_line_reference,
     invoice_order,
     invoice_snapshot,
@@ -45,9 +53,35 @@ ZERO = Decimal("0")
 InvoiceBreakdown = Literal[
     "reference", "business_unit", "operation", "concept", "supplier", "status"
 ]
-BusinessUnits = Annotated[list[Annotated[str, Field(max_length=32)]] | None, Query(max_length=50)]
-OperationCodes = Annotated[list[Annotated[str, Field(max_length=100)]] | None, Query(max_length=50)]
+BusinessUnitValues = list[Annotated[str, Field(max_length=32)]]
+OperationCodeValues = list[Annotated[str, Field(max_length=100)]]
+BusinessUnits = Annotated[BusinessUnitValues | None, Query(max_length=50)]
+OperationCodes = Annotated[OperationCodeValues | None, Query(max_length=50)]
 ReferenceSearch = Annotated[str, Query(max_length=200)]
+AnalyticsInvoiceColumn = Literal[
+    InvoiceColumn, "business_unit", "operation_code", "shipment_status"
+]
+ANALYTICS_LINE_COLUMNS = {
+    "reference": "reference",
+    "business_unit": "business_unit",
+    "operation_code": "operation",
+    "charge_code": "concept",
+    "supplier_name": "supplier",
+    "shipment_status": "status",
+}
+
+
+class AnalyticsInvoiceQuery(FinanceListQuery):
+    from_month: date
+    to_month: date
+    currency: Currency | Literal[""] = "USD"
+    business_unit: BusinessUnitValues | None = Field(default=None, max_length=50)
+    operation_code: OperationCodeValues | None = Field(default=None, max_length=50)
+    company: Literal["", "MXG", "MXT"] = ""
+    reference: str = Field(default="", max_length=200)
+    category: InvoiceBreakdown | None = None
+    category_key: str = Field(default="", max_length=250)
+    sort_by: InvoiceSort = "net_amount"
 
 
 def move_month(month: date, offset: int) -> date:
@@ -182,12 +216,13 @@ def selected_invoice_lines(start, end, currency, unit, operation, scope, company
         .join(Supplier, Supplier.id == Invoice.supplier_id)
         .where(
             Invoice.accounting_period.between(start, end),
-            Invoice.currency == currency,
             Invoice.status != "REJECTED",
             or_(Invoice.status != "CANCELLED", cancelled_in > end.isoformat()),
             *scope,
         )
     )
+    if currency:
+        lines = lines.where(Invoice.currency == currency)
     if company:
         lines = lines.where(Invoice.company_code == company)
     if reference:
@@ -195,8 +230,7 @@ def selected_invoice_lines(start, end, currency, unit, operation, scope, company
     return lines
 
 
-def invoice_facts(lines, end):
-    selected = lines.cte("selected_invoice_lines")
+def invoice_facts(selected, end):
     allocations = (
         select(
             Allocation.invoice_line_id,
@@ -298,7 +332,7 @@ def analytics_overview(
         lines = selected_invoice_lines(
             from_month, to_month, currency, unit, operation, scope, company, reference
         )
-        facts = invoice_facts(lines, to_month)
+        facts = invoice_facts(lines.cte("selected_invoice_lines"), to_month)
         financial = grouped(
             session,
             facts,
@@ -358,37 +392,129 @@ def analytics_overview(
 def analytics_invoices(
     session: DB,
     user: Actor,
-    from_month: date,
-    to_month: date,
-    currency: Currency = "USD",
-    business_unit: BusinessUnits = None,
-    operation_code: OperationCodes = None,
-    company: Literal["", "MXG", "MXT"] = "",
-    reference: ReferenceSearch = "",
-    category: InvoiceBreakdown | None = None,
-    category_key: Annotated[str, Query(max_length=250)] = "",
-    sort_by: InvoiceSort = "net_amount",
-    sort_direction: SortDirection = "desc",
-    limit: Limit = 20,
-    offset: Offset = 0,
+    query: Annotated[AnalyticsInvoiceQuery, Query()],
 ):
     finance_reader(user)
-    check_period(from_month, to_month)
-    if bool(category) != bool(category_key):
+    return analytics_invoice_page(session, query, ColumnQuery[AnalyticsInvoiceColumn]())
+
+
+@router.post("/invoices/query")
+def analytics_invoices_by_column(
+    session: DB,
+    user: Actor,
+    query: Annotated[AnalyticsInvoiceQuery, Query()],
+    columns: ColumnQuery[AnalyticsInvoiceColumn],
+):
+    finance_reader(user)
+    return analytics_invoice_page(session, query, columns)
+
+
+def analytics_column_value(session, lines, key):
+    if column := ANALYTICS_LINE_COLUMNS.get(key):
+        return func.coalesce(cast(lines.selected_columns[column], Text), "")
+    return invoice_column_value(session, key)
+
+
+def analytics_invoice_page(session, query, columns):
+    check_period(query.from_month, query.to_month)
+    if bool(query.category) != bool(query.category_key):
         raise HTTPException(422, "Selecciona una categoría y un valor del desglose.")
     unit, operation = dimensions()
-    scope = master_filters(unit, operation, business_unit, operation_code)
+    scope = master_filters(unit, operation, query.business_unit, query.operation_code)
     lines = selected_invoice_lines(
-        from_month, to_month, currency, unit, operation, scope, company, reference.strip()
+        query.from_month,
+        query.to_month,
+        query.currency,
+        unit,
+        operation,
+        scope,
+        query.company or query.company_code,
+        query.reference.strip(),
     )
-    if category:
-        lines = lines.where(lines.selected_columns[category] == category_key)
-    selected = lines.subquery()
-    total = session.scalar(select(func.count(selected.c.invoice_id.distinct())))
-    if not total:
-        return dict(items=[], total=0, limit=limit, offset=offset)
+    if query.category:
+        lines = lines.where(lines.selected_columns[query.category] == query.category_key)
+    if query.status:
+        lines = lines.where(Invoice.status == query.status)
+    if query.supplier_id:
+        lines = lines.where(Invoice.supplier_id == query.supplier_id)
+    if query.charge_code:
+        lines = lines.where(InvoiceLine.charge_code == query.charge_code)
+    if term := query.q.strip():
+        lines = lines.where(
+            or_(
+                Invoice.invoice_number_raw.icontains(term, autoescape=True),
+                Supplier.legal_name.icontains(term, autoescape=True),
+                invoice_line_reference().icontains(term, autoescape=True),
+            )
+        )
+    key = columns.values_for
+    amount_filters = {}
+    for field, values in columns.filters.items():
+        if not values or field == key:
+            continue
+        if field in INVOICE_AMOUNTS:
+            amount_filters[field] = values
+        else:
+            value = analytics_column_value(session, lines, field)
+            lines = lines.where(invoice_column_matches(session, value, values))
+    if key and key not in INVOICE_AMOUNTS:
+        lines = lines.add_columns(analytics_column_value(session, lines, key).label("filter_value"))
+    selected = lines.cte("selected_invoice_lines")
+    if key and key not in INVOICE_AMOUNTS and not amount_filters:
+        return invoice_column_options(session, select(selected.c.filter_value), key)
 
-    facts = invoice_facts(lines, to_month)
+    subtotals, amounts = invoice_selection_totals(session, selected, query.to_month)
+    matches = [
+        invoice_column_matches(session, invoice_amount_value(session, amounts[field]), values)
+        for field, values in amount_filters.items()
+    ]
+    if key:
+        if key in INVOICE_AMOUNTS:
+            options = select(invoice_amount_value(session, amounts[key])).where(*matches)
+        else:
+            options = select(selected.c.filter_value).where(
+                selected.c.invoice_id.in_(select(subtotals.c.invoice_id).where(*matches))
+            )
+        return invoice_column_options(session, options, key)
+
+    count = (
+        select(func.count()).select_from(subtotals).where(*matches)
+        if matches
+        else select(func.count(selected.c.invoice_id.distinct()))
+    )
+    total = session.scalar(count)
+    if not total:
+        return dict(items=[], total=0, limit=query.limit, offset=query.offset)
+    order = (
+        amounts[query.sort_by]
+        if query.sort_by in amounts
+        else invoice_order(session, query.sort_by)
+    )
+    rows = session.execute(
+        select(Invoice, subtotals.c.net_amount, subtotals.c.applied_amount, subtotals.c.line_ids)
+        .join(subtotals, Invoice.id == subtotals.c.invoice_id)
+        .where(*matches)
+        .order_by(order.asc() if query.sort_direction == "asc" else order.desc(), Invoice.id)
+        .limit(query.limit)
+        .offset(query.offset)
+    ).all()
+    items = [
+        {
+            **invoice_snapshot(session, invoice),
+            "selection": {
+                "net_amount": billed,
+                "applied_amount": allocated,
+                "pending_amount": max(billed - allocated, ZERO),
+                "line_ids": [UUID(line_id) for line_id in line_ids.split(",")],
+            },
+        }
+        for invoice, billed, allocated, line_ids in rows
+    ]
+    return financial_json(dict(items=items, total=total, limit=query.limit, offset=query.offset))
+
+
+def invoice_selection_totals(session, selected, end):
+    facts = invoice_facts(selected, end)
     subtotals = (
         select(
             facts.c.invoice_id,
@@ -403,29 +529,8 @@ def analytics_invoices(
     if session.get_bind().dialect.name == "sqlite":
         # Per-invoice subtotals fit in the scaled integer range. The exact SUM returns text.
         net, applied = cast(net, BigInteger), cast(applied, BigInteger)
-    if sort_by == "pending_amount":
-        order = case((net > applied, net - applied), else_=0)
-    elif sort_by in ("net_amount", "applied_amount"):
-        order = net if sort_by == "net_amount" else applied
-    else:
-        order = invoice_order(session, sort_by)
-    rows = session.execute(
-        select(Invoice, subtotals.c.net_amount, subtotals.c.applied_amount, subtotals.c.line_ids)
-        .join(subtotals, Invoice.id == subtotals.c.invoice_id)
-        .order_by(order.asc() if sort_direction == "asc" else order.desc(), Invoice.id)
-        .limit(limit)
-        .offset(offset)
-    ).all()
-    items = [
-        {
-            **invoice_snapshot(session, invoice),
-            "selection": {
-                "net_amount": billed,
-                "applied_amount": allocated,
-                "pending_amount": max(billed - allocated, ZERO),
-                "line_ids": [UUID(line_id) for line_id in line_ids.split(",")],
-            },
-        }
-        for invoice, billed, allocated, line_ids in rows
-    ]
-    return financial_json(dict(items=items, total=total, limit=limit, offset=offset))
+    return subtotals, {
+        "net_amount": net,
+        "applied_amount": applied,
+        "pending_amount": case((net > applied, net - applied), else_=0),
+    }

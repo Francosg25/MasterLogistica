@@ -2,7 +2,7 @@ import { NgTemplateOutlet } from "@angular/common";
 import { Component, ElementRef, EventEmitter, Input, OnDestroy, OnInit, Output, ViewEncapsulation, computed, inject, signal } from "@angular/core";
 import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
 import { ApiService } from "./api.service";
-import { AnalyticsOverview, AnalyticsQuery, Breakdown, Currency, InvoiceSelection, MetricRow, UNASSIGNED, analyticsParams } from "./analytics.types";
+import { AnalyticsOverview, AnalyticsQuery, Breakdown, Currency, InvoiceSelection, MetricRow, UNASSIGNED, analyticsParams, validAnalyticsPeriod } from "./analytics.types";
 import { ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { AnalyticsMonthPickerComponent } from "./analytics-month-picker.component";
 import { IconComponent } from "./icon.component";
@@ -205,7 +205,7 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
 
   async load(defaultPeriod = false) {
     const values = this.filters.getRawValue();
-    if (!defaultPeriod && !this.validPeriod(values)) {
+    if (!defaultPeriod && !validAnalyticsPeriod(values.from_month, values.to_month)) {
       this.error.set("Selecciona un periodo válido de hasta 12 meses consecutivos.");
       return;
     }
@@ -253,14 +253,6 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     }
   }
 
-  private validPeriod(values: AnalyticsQuery): boolean {
-    const monthIndex = (month: string) => {
-      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return NaN;
-      return Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
-    };
-    const span = monthIndex(values.to_month) - monthIndex(values.from_month);
-    return span >= 0 && span < 12 && values.from_month >= "1900-01" && values.to_month <= "9998-12";
-  }
   clear() {
     this.filters.reset(defaults);
     this.selectSort("billing");
@@ -342,9 +334,7 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     this.invoicesOpened.emit({
       query: this.applied(),
       returnTo,
-      ...(row ? {
-        category: { dimension, key: row.key, label: `${dimensionTitles[dimension]} · ${this.label(dimension, row.key)}` },
-      } : {}),
+      ...(row ? { category: { dimension, key: row.key } } : {}),
     });
   }
   private ranking(dimension: Breakdown, mode: "billing" | "operations", direction: SortDirection = "desc") {

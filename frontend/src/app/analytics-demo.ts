@@ -1,10 +1,11 @@
-import type { AnalyticsOverview, AnalyticsQuery, Breakdown, InvoiceSelection, MetricRow } from "./analytics.types";
+import type { AnalyticsOverview, AnalyticsQuery, Breakdown, MetricRow } from "./analytics.types";
 import { UNASSIGNED } from "./analytics.types";
+import type { ColumnSelections } from "./column-value-filter.component";
 import { masterDemoShipments } from "./demo";
 import { demoInvoices, demoReport } from "./finance-demo";
 import { conceptLabel, InvoiceRow } from "./finance.types";
 
-function matchesMaster(query: AnalyticsQuery, bu: string, operation: string, reference: string | null | undefined) {
+function matchesMaster(query: Pick<AnalyticsQuery, "business_unit" | "operation_code" | "reference">, bu: string, operation: string, reference: string | null | undefined) {
   return (!query.business_unit.length || query.business_unit.includes(bu))
     && (!query.operation_code.length || query.operation_code.includes(operation))
     && (!query.reference || !!reference?.toLowerCase().includes(query.reference.toLowerCase()));
@@ -22,9 +23,9 @@ function referenceData(reference: string | null) {
   };
 }
 
-function demoInvoiceLines(invoice: InvoiceRow, query: AnalyticsQuery) {
+function demoInvoiceLines(invoice: InvoiceRow, query: Omit<AnalyticsQuery, "currency"> & { currency: string }) {
   const month = invoice.accounting_period.slice(0, 7);
-  if (month < query.from_month || month > query.to_month || invoice.currency !== query.currency
+  if (month < query.from_month || month > query.to_month || (query.currency && invoice.currency !== query.currency)
       || (query.company && invoice.company_code !== query.company)) return [];
   return invoice.lines.map(line => {
     const { bu, operation, status } = referenceData(line.reference);
@@ -37,17 +38,46 @@ function demoInvoiceLines(invoice: InvoiceRow, query: AnalyticsQuery) {
   }).filter(({ line, keys }) => matchesMaster(query, keys.business_unit, keys.operation, line.reference));
 }
 
-export function demoAnalyticsInvoices({ query, category }: InvoiceSelection): InvoiceRow[] {
-  return demoInvoices.flatMap(invoice => {
-    const matches = demoInvoiceLines(invoice, query).filter(({ keys }) => !category || keys[category.dimension] === category.key);
-    if (!matches.length) return [];
+const lineColumns: Partial<Record<string, Breakdown>> = {
+  reference: "reference", business_unit: "business_unit", operation_code: "operation",
+  charge_code: "concept", supplier_name: "supplier", shipment_status: "status",
+};
+
+export function demoAnalyticsInvoices(applied: Record<string, string>, columns: ColumnSelections, valuesFor?: string) {
+  const { from_month, to_month, currency, company_code, reference, status, charge_code, q } = applied;
+  const query = {
+    from_month: from_month.slice(0, 7), to_month: to_month.slice(0, 7),
+    currency, company: company_code, reference, business_unit: [], operation_code: [],
+  };
+  const term = (q ?? "").toLowerCase();
+  const filters = Object.entries(columns).filter(([key, values]) => key !== valuesFor && values?.length);
+  const lineFilters = filters.filter(([key]) => lineColumns[key]);
+  const invoiceFilters = filters.filter(([key]) => !lineColumns[key]);
+  const optionDimension = valuesFor ? lineColumns[valuesFor] : undefined;
+  const values = new Set<string>();
+  const rows: InvoiceRow[] = [];
+  for (const invoice of demoInvoices) {
+    if (status && invoice.status !== status) continue;
+    const invoiceMatches = [invoice.invoice_number, invoice.supplier_name].some(text => text.toLowerCase().includes(term));
+    const matches = demoInvoiceLines(invoice, query).filter(({ line, keys }) =>
+      (!charge_code || line.charge_code === charge_code) && (invoiceMatches || line.reference?.toLowerCase().includes(term))
+      && lineFilters.every(([key, selected]) => selected?.includes(keys[lineColumns[key]!])),
+    );
+    if (!matches.length) continue;
     const net = matches.reduce((sum, { line }) => sum + Number(line.net_amount), 0);
     const applied = matches.reduce((sum, { line }) => sum + Number(line.applied_amount), 0);
-    return [{ ...invoice, selection: {
-      net_amount: String(net), applied_amount: String(applied), pending_amount: String(Math.max(0, net - applied)),
+    const selection = {
+      net_amount: net.toFixed(4), applied_amount: applied.toFixed(4), pending_amount: Math.max(0, net - applied).toFixed(4),
       line_ids: matches.map(({ line }) => line.id),
-    } }];
-  });
+    };
+    const value = (key: string) => String(key in selection ? selection[key as keyof typeof selection] : invoice[key as keyof InvoiceRow] ?? "");
+    if (!invoiceFilters.every(([key, selected]) => selected?.includes(value(key)))) continue;
+    if (optionDimension) {
+      for (const { keys } of matches) values.add(keys[optionDimension]);
+    } else if (valuesFor) values.add(value(valuesFor));
+    rows.push({ ...invoice, selection });
+  }
+  return { rows, values: [...values] };
 }
 
 export function demoAnalytics(query: AnalyticsQuery): AnalyticsOverview {

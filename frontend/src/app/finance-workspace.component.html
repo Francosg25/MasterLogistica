@@ -10,6 +10,10 @@
       }
     </div>
     <div class="finance-buttons">
+      @if (invoiceSelection) {
+        <button type="button" class="button subtle" (click)="invoiceSelectionCleared.emit()">Ver listado de facturas</button>
+        <button type="button" class="button secondary" (click)="navigated.emit('analytics')">Volver a métricas</button>
+      }
       @if (canWrite && section === 'provisions' && !reportOpen()) {
         <button class="button primary" (click)="openForm()" [disabled]="busy() || formOpen()"><app-icon name="plus" />Nueva provisión</button>
         <button class="button secondary" (click)="provisionImportOpen.set(true)" [disabled]="busy() || formOpen()"><app-icon name="upload" />Importar provisiones</button>
@@ -55,20 +59,9 @@
   @if (notice()) {
     <div class="success" role="status">{{ notice() }}</div>
   }
-  @if (invoiceSelection; as selection) {
-    <div class="finance-selection">
-      <div>
-        <strong>{{ selection.category?.label || 'Facturas de la selección' }}</strong>
-        <p class="hint">{{ invoiceContext }}</p>
-      </div>
-      <div class="finance-buttons">
-        <button type="button" class="button subtle" (click)="invoiceSelectionCleared.emit()">Ver listado de facturas</button>
-        <button type="button" class="button secondary" (click)="navigated.emit('analytics')">Volver a métricas</button>
-      </div>
-    </div>
-  } @else {
   @let financeList = !reportOpen() && (section === 'provisions' || section === 'invoices' && canReadInvoices);
-  <form class="finance-filters" [hidden]="importOpen()" [class.history-filters]="section === 'history'" [class.money-filters]="section !== 'history' && !reportOpen()" [class.demo-filters]="demo" [formGroup]="filters" (ngSubmit)="apply()">
+  <form class="finance-filters" [hidden]="importOpen()" [class.history-filters]="section === 'history'" [class.money-filters]="section !== 'history' && !reportOpen()" [class.demo-filters]="demo" [formGroup]="filters" (ngSubmit)="apply()"
+    [attr.aria-label]="section === 'invoices' && !reportOpen() ? 'Filtros de facturas' : null">
     @if (section === "invoices" && !reportOpen()) {
       <div class="invoice-month-range" role="group" aria-label="Periodo contable">
         <label>Mes inicial<input type="month" formControlName="from_month" min="0001-01" max="9999-12" required /></label>
@@ -151,7 +144,7 @@
       <button class="button secondary" type="submit" [disabled]="loading() || busy()">Consultar</button>
     </div>
     @if (financeList) {
-      <div class="finance-extra-filters" id="finance-extra-filters" [hidden]="!extraFiltersOpen()">
+      <div class="finance-extra-filters" id="finance-extra-filters" [class.selection-extra-filters]="invoiceSelection" [hidden]="!extraFiltersOpen()">
         @if (!demo) {
           <label>Proveedor<select formControlName="supplier_id" aria-label="Filtrar por proveedor">
             <option value="">Todos</option>
@@ -168,11 +161,26 @@
             @if (section === 'invoices' || concepts.includes(concept.value)) { <option [value]="concept.value">{{ concept.label }}</option> }
           }
         </select></label>
+        @if (invoiceSelection) {
+          <label>Referencia del master<input type="search" formControlName="reference" placeholder="Buscar referencia" maxlength="200" /></label>
+        }
         <button class="button subtle" type="button" [disabled]="loading() || busy()" (click)="clearListFilters()">Limpiar filtros</button>
       </div>
     }
+    @if (invoiceSelection) {
+      @let tags = invoiceFilterTags;
+      @if (tags.length) {
+        <div class="finance-selection-filters" role="group" aria-label="Filtros activos">
+          @for (tag of tags; track tag.key) {
+            <span class="finance-filter-tag">{{ tag.label }} <strong>{{ tag.value }}</strong></span>
+          }
+          @if (hasColumnFilters()) {
+            <button class="button subtle" type="button" (click)="clearColumnFilters()" [disabled]="loading() || busy()">Quitar filtros de columna</button>
+          }
+        </div>
+      }
+    }
   </form>
-  }
   @if (section === "provisions" && totals().length) {
     <div class="finance-summary balance-strip">
       <span class="balance-caption">Saldo pendiente</span>
@@ -463,17 +471,17 @@
   } @else if (!error() && !total() && !hasColumnFilters()) {
     <div class="empty-state">
       <h2>No hay movimientos para esta consulta</h2>
-      <p>{{ invoiceSelection ? 'Vuelve a Métricas para elegir otra categoría o periodo.' : 'Cambia los filtros o registra el primer movimiento.' }}</p>
+      <p>{{ invoiceSelection ? 'Cambia los filtros para ajustar la consulta.' : 'Cambia los filtros o registra el primer movimiento.' }}</p>
     </div>
   } @else if ((total() || hasColumnFilters()) && !formOpen() && !cancelTarget()) {
     @let sortDisabled = busy() || reportOpen();
-    @if (hasColumnFilters() && !reportOpen()) {
+    @if (hasColumnFilters() && !reportOpen() && !invoiceSelection) {
       <div class="finance-column-actions">
         <button class="button subtle" type="button" (click)="clearColumnFilters()" [disabled]="busy()">Quitar filtros de columna</button>
       </div>
     }
     <ng-template #headerControls let-column let-title="title">
-      @if (!invoiceSelection && column.key !== 'actions') {
+      @if (column.key !== 'actions') {
         @let panelId = 'finance-column-' + section + '-' + column.key;
         <column-value-filter [panelId]="panelId" [label]="title" [column]="true" [disabled]="sortDisabled"
           [fields]="column.fields ?? [{ value: column.key, label: title }]" [fieldSelections]="columnFilters()"
@@ -486,7 +494,7 @@
         @for (column of columns; track column.key) {
           @let title = invoiceSelection && column.key === 'net_amount' ? 'Importe de la selección' :
             invoiceSelection && column.key === 'status' ? 'Estado actual' : column.label;
-          @let filterable = !invoiceSelection && column.key !== 'actions';
+          @let filterable = column.key !== 'actions';
           @if (column.sort; as key) {
             <th [sortHeader]="title" [class.number]="key.endsWith('_amount')" [class.finance-filter-header]="filterable"
               [attr.data-sort-key]="key" [first]="key === 'reference' || key === 'invoice_number' ? 'asc' : 'desc'"
@@ -545,7 +553,7 @@
         <table class="finance-table" [class.resized-finance-table]="listColumnWidths" [style.width.px]="listTableWidth">
           @if (listColumnWidths; as widths) { <colgroup>@for (width of widths; track $index) { <col [style.width.px]="width" /> }</colgroup> }
           <thead>
-            <ng-container *ngTemplateOutlet="listHeaders; context: { $implicit: invoiceColumns }" />
+            <ng-container *ngTemplateOutlet="listHeaders; context: { $implicit: visibleInvoiceColumns }" />
           </thead>
           <tbody>
             @for (row of invoices(); track row.id) {
