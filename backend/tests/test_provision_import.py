@@ -22,16 +22,22 @@ def download_template(e):
     return response.content
 
 
-def excel(template, rows):
+def excel(template, rows, *, headers=None, sheet_name=None):
     output = io.BytesIO()
     with ZipFile(io.BytesIO(template)) as source, ZipFile(output, "w") as target:
         sheet = "xl/worksheets/sheet1.xml"
         for filename in source.namelist():
-            if filename != sheet:
+            if filename == "xl/workbook.xml" and sheet_name:
+                workbook = ET.fromstring(source.read(filename))
+                workbook.find(f".//{SHEET_NS}sheet").set("name", sheet_name)
+                target.writestr(filename, ET.tostring(workbook))
+            elif filename != sheet:
                 target.writestr(filename, source.read(filename))
         table = ET.fromstring(source.read(sheet))
         sheet_data = table.find(SHEET_NS + "sheetData")
-        for index, values in enumerate(rows, 2):
+        if headers:
+            sheet_data.clear()
+        for index, values in enumerate([headers, *rows] if headers else rows, 1 if headers else 2):
             row = ET.SubElement(sheet_data, SHEET_NS + "row", {"r": str(index)})
             for column, value in enumerate(values):
                 cell = ET.SubElement(
@@ -137,3 +143,69 @@ def test_monthly_import_uses_free_lines_and_rejects_changed_duplicates(local_fin
     result = api(e, "post", PATH + "/preview", changed)
     assert result["ready"] == 0 and result["review"] == 1
     assert "Indica la línea exacta" in result["rows"][0]["reason"]
+
+
+def test_monthly_matrix_only_registers_new_open_amounts(local_financial_environment):
+    e = local_financial_environment
+    shipment = create_shipment(e, company_code="MXG")
+    ref = shipment["reference_raw"]
+    common = [ref, shipment["company_code"], "Example Test Carrier", "67110003"]
+    payload = excel(
+        download_template(e),
+        [
+            [*common, "", "135.12126", "ABIERTO"],
+            [*common, "", "135.12126", "ABIERTO"],
+            [*common, "90", "75", "ABIERTO"],
+            [*common, "", "4000", "CANCELADO"],
+            [*common, "", "-15", "ABIERTO"],
+            [*common, "", "0", "ABIERTO"],
+            ["", "", "", "", "", "4200", "TOTAL"],
+            [
+                "REFERENCIA/STORAGE",
+                "MXG MXT",
+                "Carrier / Broker",
+                "ACCOUNT",
+                "",
+                "Provision Nov-2026",
+                "STATUS",
+            ],
+            [*common, "", "22", "ABIERTO"],
+        ],
+        headers=[
+            "REFERENCIA",
+            "MXG MXT",
+            "Carrier / Broker",
+            "ACCOUNT",
+            "Provision Oct-2026",
+            "Provision Nov-2026",
+            "STATUS",
+        ],
+        sheet_name="PROVISIÓN NOVIEMBRE 2026",
+    )
+    api(e, "post", PATH + "/preview", {**payload, "period_month": "2026-10-01"}, expected=422)
+    initial = api(e, "post", PATH + "/preview", payload)
+    assert initial["ready"] == 0 and initial["review"] == 2
+    assert initial["monthly"] == {
+        "column": "Provision Nov-2026",
+        "carried": 1,
+        "excluded": 2,
+        "identified": 1,
+        "repeated": 1,
+        "groups": [
+            {"id": 1, "supplier": "Example Test Carrier", "account": "67110003", "count": 1}
+        ],
+    }
+    selection = {**payload, "monthly_currency": "USD", "monthly_date": "2026-11-30"}
+    incomplete = api(e, "post", PATH + "/preview", selection)
+    assert incomplete["ready"] == 1 and "Selecciona el concepto" in incomplete["rows"][0]["reason"]
+    selection["monthly_concepts"] = {"1": "FREIGHT"}
+    preview = api(e, "post", PATH + "/preview", selection)
+    assert preview["ready"] == 2 and preview["review"] == 0
+    assert Decimal(preview["totals"]["USD"]) == Decimal("157.1213")
+    assert preview["rows"][0]["row"] == 2 and preview["rows"][0]["date"] == "2026-11-30"
+    assert preview["rows"][1]["row"] == 10 and preview["rows"][1]["concept"] == "STORAGE"
+    command = {**selection, "preview_token": preview["preview_token"]}
+    api(e, "post", PATH + "/confirm", {**command, "monthly_currency": "MXN"}, expected=409)
+    assert balances(e, MONTH)["items"] == []
+    assert api(e, "post", PATH + "/confirm", command, expected=201)["imported"] == 2
+    assert api(e, "post", PATH + "/preview", selection)["duplicates"] == 2

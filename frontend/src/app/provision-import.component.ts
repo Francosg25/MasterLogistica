@@ -3,6 +3,16 @@ import { ApiError, ApiService } from "./api.service";
 import { readWorkbookBase64 } from "./excel-import-review";
 
 type RowStatus = "READY" | "DUPLICATE" | "REVIEW";
+type ChargeCode = "FREIGHT" | "BROKER" | "STORAGE";
+
+interface MonthlyWorkbook {
+  column: string;
+  carried: number;
+  excluded: number;
+  identified: number;
+  repeated: number;
+  groups: { id: number; supplier: string; account: string; count: number }[];
+}
 
 interface ProvisionPreview {
   sheet: string;
@@ -11,6 +21,7 @@ interface ProvisionPreview {
   duplicates: number;
   review: number;
   totals: Record<string, string>;
+  monthly?: MonthlyWorkbook;
   rows: {
     row: number;
     reference: string;
@@ -43,6 +54,7 @@ export class ProvisionImportComponent implements OnInit, AfterViewInit {
   readonly busy = signal(false);
   readonly error = signal("");
   readonly result = signal<ProvisionPreview | null>(null);
+  readonly monthly = signal<MonthlyWorkbook | null>(null);
   readonly status = signal<RowStatus | "">("");
   readonly page = signal(0);
   readonly pageSize = 40;
@@ -54,6 +66,9 @@ export class ProvisionImportComponent implements OnInit, AfterViewInit {
     this.filtered().slice(this.page() * this.pageSize, (this.page() + 1) * this.pageSize),
   );
   month = "";
+  monthlyDate = "";
+  monthlyCurrency = "";
+  monthlyConcepts: Partial<Record<number, ChargeCode>> = {};
   file: File | null = null;
   private content = "";
 
@@ -67,16 +82,36 @@ export class ProvisionImportComponent implements OnInit, AfterViewInit {
   }
   setMonth(value: string) {
     this.month = value;
+    this.resetMonthly();
     this.resetPreview();
   }
   choose(event: Event) {
     this.file = (event.target as HTMLInputElement).files?.[0] ?? null;
     this.content = "";
+    this.resetMonthly();
     this.resetPreview();
     if (this.file && (!/\.xlsx$/i.test(this.file.name) || this.file.size > 10 * 1024 * 1024)) {
       this.file = null;
       this.error.set("Selecciona un Excel .xlsx de hasta 10 MB.");
     }
+  }
+  private resetMonthly() {
+    this.monthly.set(null);
+    this.monthlyDate = "";
+    this.monthlyCurrency = "";
+    this.monthlyConcepts = {};
+  }
+  changeMonthlyDate(value: string) {
+    this.monthlyDate = value;
+    this.resetPreview();
+  }
+  changeMonthlyCurrency(value: string) {
+    this.monthlyCurrency = value;
+    this.resetPreview();
+  }
+  changeMonthlyConcept(id: number, value: ChargeCode | "") {
+    this.monthlyConcepts[id] = value || undefined;
+    this.resetPreview();
   }
   private resetPreview() {
     this.error.set("");
@@ -93,7 +128,14 @@ export class ProvisionImportComponent implements OnInit, AfterViewInit {
   }
   changePage(delta: number) { this.page.update(page => page + delta); }
   private payload() {
-    return { filename: this.file!.name, content_base64: this.content, period_month: this.month + "-01" };
+    return {
+      filename: this.file!.name, content_base64: this.content, period_month: this.month + "-01",
+      ...(this.monthly() ? {
+        monthly_date: this.monthlyDate || null,
+        monthly_currency: this.monthlyCurrency || null,
+        monthly_concepts: this.monthlyConcepts,
+      } : {}),
+    };
   }
   totals(result: ProvisionPreview) { return Object.entries(result.totals); }
   money(value: string) {
@@ -124,6 +166,7 @@ export class ProvisionImportComponent implements OnInit, AfterViewInit {
     try {
       this.content ||= await readWorkbookBase64(this.file);
       const result = await this.api.request<ProvisionPreview>(this.path + "/preview", "POST", this.payload());
+      this.monthly.set(result.monthly ?? null);
       this.result.set(result);
       this.selectStatus(result.review ? "REVIEW" : "");
     } catch (error) {

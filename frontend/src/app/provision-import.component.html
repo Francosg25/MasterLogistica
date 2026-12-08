@@ -9,7 +9,46 @@
       <label>Mes de las provisiones<input type="month" [value]="month" (input)="setMonth($any($event.target).value)" min="1990-01" max="2100-12" required /></label>
       <label>Excel de provisiones<input type="file" accept=".xlsx" (change)="choose($event)" /></label>
     </fieldset>
-    <p class="hint">Usa la fecha exacta de cada provisión y el nombre o código del proveedor registrado.</p>
+    @if (monthly(); as excel) {
+      <p><strong>{{ excel.column }}</strong> · {{ excel.carried }} con saldo anterior · {{ excel.excluded }} canceladas, reclasificadas o con importe negativo @if (excel.repeated) { · {{ excel.repeated }} {{ excel.repeated === 1 ? 'fila repetida' : 'filas repetidas' }} en el Excel }</p>
+      @if (excel.groups.length || excel.identified) {
+        <fieldset [disabled]="busy()">
+          <legend>Datos para registrar las provisiones nuevas</legend>
+          <label>Fecha de registro <input type="date" [value]="monthlyDate" (input)="changeMonthlyDate($any($event.target).value)" /></label>
+          <label>Moneda del Excel
+            <select [value]="monthlyCurrency" (change)="changeMonthlyCurrency($any($event.target).value)">
+              <option value="">Seleccionar</option><option value="USD">USD</option><option value="MXN">MXN</option>
+            </select>
+          </label>
+        </fieldset>
+      }
+      @if (excel.identified) { <p class="hint">{{ excel.identified }} de almacenaje identificadas en el bloque STORAGE.</p> }
+      @if (excel.groups.length) {
+        <details>
+          <summary>Conceptos por proveedor y cuenta</summary>
+          <div class="batch-table">
+            <table>
+              <thead><tr><th>Proveedor</th><th>Cuenta</th><th>Filas</th><th>Concepto</th></tr></thead>
+              <tbody>
+                @for (group of excel.groups; track group.id) {
+                  <tr>
+                    <th scope="row">{{ group.supplier }}</th><td>{{ group.account }}</td><td>{{ group.count }}</td>
+                    <td>
+                      <select [attr.aria-label]="'Concepto para ' + group.supplier + ' ' + group.account" [disabled]="busy()"
+                        [value]="monthlyConcepts[group.id] ?? ''" (change)="changeMonthlyConcept(group.id, $any($event.target).value)">
+                        <option value="">Seleccionar</option><option value="FREIGHT">Flete</option><option value="BROKER">Agencia aduanal</option><option value="STORAGE">Almacenaje</option>
+                      </select>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </details>
+      }
+    } @else {
+      <p class="hint">Carga tu Excel mensual o usa la plantilla con la fecha de cada provisión.</p>
+    }
     <button type="button" class="button subtle" (click)="template()" [disabled]="busy()">Descargar plantilla</button>
     <button type="submit" class="button secondary" [disabled]="busy() || !file || !month">Revisar Excel</button>
   </form>
@@ -22,7 +61,9 @@
       @for (total of totals(preview); track total[0]) {
         <p><strong>{{ money(total[1]) }} {{ total[0] }} a registrar</strong></p>
       }
-      @if (preview.review) { <p class="hint">Corrige las filas indicadas en el Excel y vuelve a cargarlo para guardar el mes.</p> }
+      @if (preview.review) {
+        <p class="hint">{{ preview.monthly ? 'Completa los datos de registro y revisa las incidencias de cada fila antes de guardar.' : 'Corrige las filas indicadas en el Excel y vuelve a cargarlo para guardar el mes.' }}</p>
+      }
       <label>Mostrar filas
         <select [value]="status()" (change)="selectStatus($any($event.target).value)">
           <option value="">Todas</option><option value="READY">Listas</option>

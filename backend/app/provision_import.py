@@ -8,8 +8,8 @@ import re
 import unicodedata
 from collections import defaultdict
 from datetime import date
-from decimal import Decimal, InvalidOperation
-from typing import Annotated
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import Annotated, Literal
 from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -49,12 +49,31 @@ HEADERS = {
 REQUIRED = ("reference", "supplier", "concept", "date", "currency", "amount")
 CONCEPTS = {"FLETE": "FREIGHT", "ADUANA": "BROKER", "ALMACENAJE": "STORAGE"}
 MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MONTH_NAMES = (
+    ("ENE", "ENERO", "JAN"),
+    ("FEB", "FEBRERO"),
+    ("MAR", "MARZO"),
+    ("ABR", "ABRIL", "APR"),
+    ("MAY", "MAYO"),
+    ("JUN", "JUNIO"),
+    ("JUL", "JULIO"),
+    ("AGO", "AGOSTO", "AUG"),
+    ("SEP", "SEPTIEMBRE"),
+    ("OCT", "OCTUBRE"),
+    ("NOV", "NOVIEMBRE"),
+    ("DIC", "DICIEMBRE", "DEC"),
+)
+MONTH_NUMBER = {name: i for i, names in enumerate(MONTH_NAMES, 1) for name in names}
+ChargeCode = Literal["FREIGHT", "BROKER", "STORAGE"]
 
 
 class ImportSelection(Schema):
     filename: Annotated[str, Field(min_length=1, max_length=255)]
     content_base64: Annotated[str, Field(min_length=1, max_length=14_000_000)]
     period_month: date
+    monthly_date: date | None = None
+    monthly_currency: Literal["USD", "MXN"] | None = None
+    monthly_concepts: dict[int, ChargeCode] = Field(default_factory=dict, max_length=MAX_ROWS)
 
 
 class ImportConfirmation(ImportSelection):
@@ -67,6 +86,138 @@ def header_key(value):
     )
 
 
+def named_period(value):
+    match = re.fullmatch(r"PROVISION(?:ES)?[ -]+([A-Z]+)[ -]+(?:DE )?(\d{4})", header_key(value))
+    if match and (month := MONTH_NUMBER.get(match[1])) and 1990 <= int(match[2]) <= 2100:
+        return date(int(match[2]), month, 1)
+    return None
+
+
+def monthly_number(value):
+    if not value:
+        return Decimal(0)
+    try:
+        amount = Decimal(value)
+        return amount if amount.is_finite() else None
+    except InvalidOperation:
+        return None
+
+
+def read_monthly_rows(book, sheet, data):
+    if data.monthly_date and data.monthly_date.replace(day=1) != data.period_month:
+        raise ValueError("La fecha de registro debe pertenecer al mes seleccionado")
+    source = book.rows(sheet)
+    _, headers, _ = next((row for row in source if any(row[1].values())), (0, {}, {}))
+    mapped = defaultdict(list)
+    periods = defaultdict(list)
+    for col, label in headers.items():
+        mapped[header_key(label)].append(col)
+        if period := named_period(label):
+            periods[period].append(col)
+
+    def column(header):
+        if len(mapped[header]) != 1:
+            raise ValueError(f"La hoja mensual debe tener una columna {header}")
+        return mapped[header][0]
+
+    ref = column("REFERENCIA")
+    company = column("MXG MXT")
+    supplier = column("CARRIER / BROKER")
+    account = column("ACCOUNT")
+    status = column("STATUS")
+    if len(periods[data.period_month]) != 1:
+        raise ValueError(
+            "La hoja debe tener una sola columna de provisión para el mes seleccionado"
+        )
+    [amount_col] = periods[data.period_month]
+    prior = [
+        col for period, columns in periods.items() if period < data.period_month for col in columns
+    ]
+    groups, rows, seen = {}, [], set()
+    carried, excluded, identified, repeated = 0, 0, 0, 0
+    section_concept = ""
+    for number, cells, formulas in source:
+        reference = (cells.get(ref) or "").strip()
+        state = header_key(cells.get(status))
+        raw_amount = (cells.get(amount_col) or "").strip()
+        if state == "STATUS" and named_period(raw_amount) == data.period_month:
+            section_concept = "STORAGE" if header_key(reference) == "REFERENCIA/STORAGE" else ""
+            continue
+        if not reference and state != "ABIERTO":
+            continue
+        amount = monthly_number(raw_amount)
+        if amount == 0 and (raw_amount or amount_col not in formulas):
+            continue
+        if state in {"CANCELADO", "CANCELADA", "RECLA"} or (amount is not None and amount < 0):
+            excluded += 1
+            continue
+        if any(monthly_number(cells.get(col)) != 0 for col in prior):
+            carried += 1
+            continue
+
+        provider = (cells.get(supplier) or "").strip()
+        account_code = (cells.get(account) or "").strip()
+        reason = ""
+        if state != "ABIERTO":
+            reason = "Revisa el estado de esta fila en el Excel"
+        elif amount_col in formulas or amount is None:
+            reason = "Revisa el importe del mes. Una provisión nueva debe tener un importe directo"
+        elif not reference:
+            reason = "Falta la referencia"
+        elif not provider:
+            reason = "Falta el proveedor"
+        entity = normalized(cells.get(company))
+        if not reason and entity not in {"MXG", "MXT"}:
+            reason = "Indica MXG o MXT en la columna de empresa"
+        if len(rows) + repeated >= MAX_ROWS:
+            raise ValueError("La hoja supera 20,000 provisiones")
+        if not reason:
+            fingerprint = hashlib.sha256(
+                json.dumps(
+                    [section_concept, {col: value for col, value in cells.items() if value}],
+                    sort_keys=True,
+                ).encode()
+            ).digest()
+            if fingerprint in seen:
+                repeated += 1
+                continue
+            seen.add(fingerprint)
+        concept = section_concept
+        if not reason and concept:
+            identified += 1
+        elif not reason:
+            key = (normalized(provider), account_code)
+            group = groups.get(key)
+            if group is None:
+                group = groups[key] = dict(
+                    id=len(groups) + 1, supplier=provider, account=account_code, count=0
+                )
+            group["count"] += 1
+            concept = data.monthly_concepts.get(group["id"], "")
+        rows.append(
+            dict(
+                row=number,
+                reference=reference,
+                supplier=provider,
+                company=entity,
+                amount=raw_amount,
+                date=data.monthly_date.isoformat() if data.monthly_date else "",
+                currency=data.monthly_currency or "",
+                concept=concept,
+                reason=reason,
+                account=account_code,
+            )
+        )
+    return rows, dict(
+        column=headers[amount_col],
+        carried=carried,
+        excluded=excluded,
+        identified=identified,
+        repeated=repeated,
+        groups=list(groups.values()),
+    )
+
+
 def read_selection(data):
     month_check(data.period_month)
     if not data.filename.lower().endswith(".xlsx"):
@@ -74,12 +225,38 @@ def read_selection(data):
     try:
         content = base64.b64decode(data.content_base64, validate=True)
         with open_workbook(content) as book:
+            digest = hashlib.sha256(content).hexdigest()
+            aliases = {header_key(name): key for key, names in HEADERS.items() for name in names}
             sheet = next((name for name in book.sheets if header_key(name) == "PROVISIONES"), None)
+            if sheet is None and len(book.sheets) == 1:
+                [only_sheet] = book.sheets
+                if named_period(only_sheet):
+                    with_rows = book.rows(only_sheet)
+                    try:
+                        headers = next(
+                            (cells for _, cells, _ in with_rows if any(cells.values())), {}
+                        )
+                    finally:
+                        with_rows.close()
+                    if set(REQUIRED) <= {
+                        aliases.get(header_key(label)) for label in headers.values()
+                    }:
+                        sheet = only_sheet
+            if sheet is None:
+                monthly = {name: month for name in book.sheets if (month := named_period(name))}
+                matches = [name for name, month in monthly.items() if month == data.period_month]
+                if len(matches) == 1:
+                    [sheet] = matches
+                    rows, options = read_monthly_rows(book, sheet, data)
+                    return sheet, digest, book.date1904, rows, options
+                if monthly:
+                    if matches:
+                        raise ValueError("Hay varias hojas de provisiones para el mes seleccionado")
+                    raise ValueError("Selecciona el mes de la hoja: " + ", ".join(monthly))
             if sheet is None and len(book.sheets) == 1:
                 sheet = next(iter(book.sheets))
             if sheet is None:
                 raise ValueError("Nombra Provisiones a la hoja que deseas importar")
-            aliases = {header_key(name): key for key, names in HEADERS.items() for name in names}
             columns, rows = {}, []
             for number, cells, _ in book.rows(sheet):
                 values = {col: str(value or "").strip() for col, value in cells.items()}
@@ -102,7 +279,7 @@ def read_selection(data):
                         raise ValueError("La hoja supera 20,000 provisiones")
             if not rows:
                 raise ValueError("La hoja no contiene provisiones")
-            return sheet, hashlib.sha256(content).hexdigest(), book.date1904, rows
+            return sheet, digest, book.date1904, rows, None
     except (ValueError, OverflowError) as error:
         raise HTTPException(422, str(error)) from None
 
@@ -129,7 +306,7 @@ def shipment_index(session, refs):
     return shipments
 
 
-def import_amount(value, column):
+def import_amount(value, column, *, round_amount=False):
     if re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?", value):
         value = value.replace(",", "")
     try:
@@ -137,15 +314,15 @@ def import_amount(value, column):
         if (
             result.is_finite()
             and 0 <= result < Decimal("100000000000000")
-            and result == (rounded := result.quantize(Decimal("0.0001")))
+            and (round_amount or result == result.quantize(Decimal("0.0001")))
         ):
-            return rounded
+            return result.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
     except InvalidOperation:
         pass
     raise ValueError(f"{column} debe ser un número no negativo de hasta cuatro decimales")
 
 
-def resolve_rows(session, source_rows, month, date1904, *, lock=False):
+def resolve_rows(session, source_rows, month, date1904, *, lock=False, monthly=False):
     refs = {normalize_reference(row["reference"]) for row in source_rows if row["reference"]}
     shipments = shipment_index(session, refs)
     if lock:
@@ -173,6 +350,13 @@ def resolve_rows(session, source_rows, month, date1904, *, lock=False):
             status="REVIEW",
         )
         try:
+            if monthly:
+                if source["reason"]:
+                    raise ValueError(source["reason"])
+                if not source["date"] or not source["currency"]:
+                    raise ValueError("Indica la fecha de registro y la moneda del Excel")
+                if not source["concept"]:
+                    raise ValueError("Selecciona el concepto de este proveedor y cuenta")
             company = normalized(source.get("company"))
             matches = [
                 shipment
@@ -206,7 +390,7 @@ def resolve_rows(session, source_rows, month, date1904, *, lock=False):
                 provided = invoice_date(source["date"], date1904)
             except (ValueError, OverflowError):
                 raise ValueError("Fecha de provisión inválida. Usa dd/mm/aaaa") from None
-            amount = import_amount(source["amount"], "Importe")
+            amount = import_amount(source["amount"], "Importe", round_amount=monthly)
             extras = import_amount(source.get("extras") or "0", "Cargos extra")
             if amount + extras <= 0:
                 raise ValueError("El importe total debe ser mayor que cero")
@@ -333,8 +517,10 @@ def same_new_cost(first, second):
 
 
 def preview_data(session, data, parsed, user, *, lock=False):
-    sheet, digest, date1904, source_rows = parsed
-    resolved = resolve_rows(session, source_rows, data.period_month, date1904, lock=lock)
+    sheet, digest, date1904, source_rows, options = parsed
+    resolved = resolve_rows(
+        session, source_rows, data.period_month, date1904, lock=lock, monthly=options is not None
+    )
     entries = plan_import(session, resolved)
     rows = [row for row, _ in resolved]
     totals = defaultdict(Decimal)
@@ -350,6 +536,8 @@ def preview_data(session, data, parsed, user, *, lock=False):
             review=sum(row["status"] == "REVIEW" for row in rows),
         )
     )
+    if options is not None:
+        response["monthly"] = options
     evidence = [
         str(user.id),
         data.filename,
@@ -382,7 +570,7 @@ def confirm(data: ImportConfirmation, session: DB, user: FinanceWriter, request:
         raise HTTPException(
             409, "La carga cambió o requiere revisión. Genera una nueva vista previa."
         )
-    sheet, digest, _, _ = parsed
+    sheet, digest, _, _, monthly = parsed
     rows = register_provisions(
         session,
         user,
@@ -396,6 +584,7 @@ def confirm(data: ImportConfirmation, session: DB, user: FinanceWriter, request:
                     source_sheet=sheet,
                     source_row=row["row"],
                     source_sha256=digest,
+                    **({"source_column": monthly["column"]} if monthly else {}),
                 ),
             )
             for row, values in entries
