@@ -135,7 +135,7 @@ export class AppComponent implements OnInit {
     { id: "reports", label: "Reporte mensual", icon: "document" },
     { id: "history", label: "Historial", icon: "history" },
   ];
-  openAnalyticsReport(month: string) {
+  openMonthlyReport(month: string) {
     this.changeSection("reports");
     if (this.section() === "reports") this.reportMonth.set(month.slice(0, 7));
   }

@@ -3,7 +3,11 @@
   <div class="workspace-heading finance-heading">
     <div>
       <h1 tabindex="-1">{{ reportOpen() ? "Reporte mensual" : title }}</h1>
-      <p class="hint">{{ invoiceSelection ? 'Importes de las líneas seleccionadas al cierre del periodo.' : reportOpen() ? 'Consulta qué se facturó y cuánto queda pendiente en el mes.' : section === 'history' ? 'Quién cambió cada dato y cuándo.' : section === 'provisions' ? 'Revisa qué referencias siguen con saldo y cuáles están liquidadas.' : 'Facturas registradas y su aplicación a las provisiones.' }}</p>
+      @if (invoiceSelection) {
+        <p class="hint">Importes de las líneas seleccionadas al cierre del periodo.</p>
+      } @else if (section === 'provisions' && !reportOpen()) {
+        <p class="hint">El saldo pendiente pasa al siguiente mes.</p>
+      }
     </div>
     <div class="finance-buttons">
       @if (canWrite && section === 'provisions' && !reportOpen()) {

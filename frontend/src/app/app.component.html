@@ -7,8 +7,7 @@
   <main class="login-page">
     <aside class="login-brand-panel" aria-label="Logística México">
       <span class="section-kicker"><app-icon name="grid" /> Logística México</span>
-      <p>El control de tu operación, en una sola vista.</p>
-      <small>De la referencia al cierre mensual.</small>
+      <p>Embarques, provisiones y facturas.</p>
     </aside>
     <section class="login-card">
       <div class="wordmark">
@@ -74,7 +73,7 @@
       @if (section() === 'analytics' || (section() === 'invoices' && invoiceSelection())) {
         <div [hidden]="section() !== 'analytics'">
           @defer (on immediate) {
-            <logistics-analytics [catalogs]="catalog()!" [demo]="demo()" (reportOpened)="openAnalyticsReport($event)" (invoicesOpened)="openAnalyticsInvoices($event)" />
+            <logistics-analytics [catalogs]="catalog()!" [demo]="demo()" (reportOpened)="openMonthlyReport($event)" (invoicesOpened)="openAnalyticsInvoices($event)" />
           } @loading (after 150ms) {
             <p class="table-loading" role="status">Abriendo métricas…</p>
           } @error {
@@ -85,7 +84,8 @@
       @if (section() === "home") {
         <workspace-home [demo]="demo()" [owners]="logisticsOwners()" [catalogs]="catalog()" [selectedOwner]="masterOwner()"
           [canRefreshMasters]="canRefreshMasters()" (refreshMasters)="openBatchMasterUpdate()"
-          (masterOpened)="openMasterFromHome($event)" (navigate)="changeSection($event)" (referenceOpened)="openReference($event)" />
+          (masterOpened)="openMasterFromHome($event)" (navigate)="changeSection($event)" (referenceOpened)="openReference($event)"
+          (reportOpened)="openMonthlyReport($event)" />
         @if (auth.local && !demo()) {
           <div class="local-banner home-local">Guardado local · Los cambios se guardan en esta computadora.</div>
         }

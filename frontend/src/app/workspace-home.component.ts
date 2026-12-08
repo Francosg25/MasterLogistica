@@ -45,6 +45,7 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   @Input() canRefreshMasters = false;
   @Output() masterOpened = new EventEmitter<string>();
   @Output() refreshMasters = new EventEmitter<void>();
+  @Output() reportOpened = new EventEmitter<string>();
   @Output() navigate = new EventEmitter<Section>();
   @Output() referenceOpened = new EventEmitter<{
     id: string;

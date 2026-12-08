@@ -34,7 +34,7 @@ async function navigate(page:Page,label:string){const menu=page.getByRole("butto
 
 test("file workspace opens a master directly and connects references to finance",async({page})=>{
  await setup(page);
- await expect(page.locator(".archive-footer")).toContainText("24 referencias activas");
+ await expect(page.getByRole("button",{name:"Referencias activas 24",exact:true})).toBeVisible();
  await expect(page.getByRole("list", {name:"Masters disponibles"}).getByRole("button")).toHaveCount(demoOwners.length);
  await expect(page.locator(".archive-ledger")).toContainText("700.00");
  await expect(page.getByRole("button",{name:"Abrir master de DENI",exact:true})).toContainText("51 columnas");
@@ -68,7 +68,9 @@ test("file workspace opens a master directly and connects references to finance"
  await expect(page.getByRole("heading",{name:"Consolidar facturas",exact:true})).toBeVisible();
  await expect(page.getByLabel("Archivo consolidado (.xlsx)")).toBeVisible();
  await page.screenshot({path:"test-results/workspace-consolidate.png",fullPage:true,animations:"disabled"});
- await navigate(page,"Reporte mensual");
+ await navigate(page,"Inicio");
+ await page.getByRole("button",{name:"Ver reporte mensual",exact:true}).click();
+ await expect(page.getByLabel("Mes",{exact:true})).toHaveValue("2026-10");
  await expect(page.locator(".report-balances")).toContainText("Liquidada");
  await page.screenshot({path:"test-results/workspace-report.png",fullPage:true,animations:"disabled"});
 });
@@ -181,7 +183,12 @@ test("command search opens a reference family and works from the keyboard",async
 
 test("mobile navigation opens and returns focus to a usable page without overflow",async({page})=>{
  await page.setViewportSize({width:390,height:844});
+ await page.emulateMedia({reducedMotion:"no-preference"});
  await setup(page);
+ const heading = page.locator(".archive-heading");
+ await expect(heading).toHaveCSS("animation-name","panel-enter");
+ await page.emulateMedia({reducedMotion:"reduce"});
+ await expect(heading).toHaveCSS("animation-name","none");
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
  await page.screenshot({path:"test-results/workspace-mobile.png",fullPage:true,animations:"disabled"});
  await navigate(page,"Reporte mensual");
