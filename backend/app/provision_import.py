@@ -29,7 +29,14 @@ from app.finance import (
 )
 from app.invoice_excel import MAX_ROWS, invoice_date, normalized
 from app.master_import import chunks
-from app.models import AccountingPeriod, Provision, Shipment, ShipmentIdentifier, Supplier
+from app.models import (
+    AccountingPeriod,
+    Provision,
+    ReconciliationLog,
+    Shipment,
+    ShipmentIdentifier,
+    Supplier,
+)
 from app.references import normalize_reference
 from app.schemas import ProvisionCreate, Schema
 from app.xlsx import NS, open_workbook
@@ -78,6 +85,7 @@ class ImportSelection(Schema):
 
 class ImportConfirmation(ImportSelection):
     preview_token: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    ready_only: bool = False
 
 
 def header_key(value):
@@ -350,9 +358,14 @@ def resolve_rows(session, source_rows, month, date1904, *, lock=False, monthly=F
             status="REVIEW",
         )
         try:
+            if monthly and source["reason"]:
+                raise ValueError(source["reason"])
+            amount = import_amount(source["amount"], "Importe", round_amount=monthly)
+            extras = import_amount(source.get("extras") or "0", "Cargos extra")
+            row["amount"] = amount + extras
+            if amount + extras <= 0:
+                raise ValueError("El importe total debe ser mayor que cero")
             if monthly:
-                if source["reason"]:
-                    raise ValueError(source["reason"])
                 if not source["date"] or not source["currency"]:
                     raise ValueError("Indica la fecha de registro y la moneda del Excel")
                 if not source["concept"]:
@@ -390,10 +403,6 @@ def resolve_rows(session, source_rows, month, date1904, *, lock=False, monthly=F
                 provided = invoice_date(source["date"], date1904)
             except (ValueError, OverflowError):
                 raise ValueError("Fecha de provisión inválida. Usa dd/mm/aaaa") from None
-            amount = import_amount(source["amount"], "Importe", round_amount=monthly)
-            extras = import_amount(source.get("extras") or "0", "Cargos extra")
-            if amount + extras <= 0:
-                raise ValueError("El importe total debe ser mayor que cero")
             line = source.get("line", "")
             if line and not re.fullmatch(r"[0-9]{1,10}", line):
                 raise ValueError("Línea debe ser un entero positivo")
@@ -415,7 +424,6 @@ def resolve_rows(session, source_rows, month, date1904, *, lock=False, monthly=F
                 concept=concept,
                 date=provided,
                 currency=values.currency,
-                amount=amount + extras,
             )
             resolved.append((row, values))
         except ValidationError as exc:
@@ -448,7 +456,26 @@ def same_provision(saved, values):
     )
 
 
-def plan_import(session, resolved):
+def booked_rows(session, sheet, digest, month):
+    source = ReconciliationLog.after_values
+    return dict(
+        (row, provision)
+        for row, provision in session.execute(
+            select(source["source_row"].as_integer(), Provision)
+            .select_from(ReconciliationLog)
+            .join(Provision, Provision.id == ReconciliationLog.provision_id)
+            .where(
+                ReconciliationLog.event_type == "PROVISION_CREATED",
+                source["source_sha256"].as_string() == digest,
+                source["source_sheet"].as_string() == sheet,
+                Provision.month_accrued == month,
+            )
+            .order_by(ReconciliationLog.occurred_at, ReconciliationLog.id)
+        )
+    )
+
+
+def plan_import(session, resolved, booked):
     existing = defaultdict(dict)
     requested = defaultdict(set)
     shipment_ids = set()
@@ -462,7 +489,22 @@ def plan_import(session, resolved):
             existing[provision_group(provision)][provision.line_no] = provision
 
     entries, planned = [], defaultdict(dict)
+    booked_ids = {provision.id for provision in booked.values()}
     for row, values in resolved:
+        if provision := booked.get(row["row"]):
+            if provision.status == "CANCELLED":
+                row["reason"] = "Esta fila se registró y la provisión fue cancelada"
+            else:
+                row.update(
+                    status="DUPLICATE",
+                    reason="Esta fila ya está registrada",
+                    line=provision.line_no,
+                    concept=provision.charge_code,
+                    date=provision.provision_date,
+                    currency=provision.currency,
+                    amount=provision.total_amount,
+                )
+            continue
         if values is None:
             continue
         group = provision_group(values)
@@ -472,7 +514,8 @@ def plan_import(session, resolved):
             if len(exact) == 1:
                 values.line_no = exact[0]
             elif exact or any(
-                value.month_accrued == values.month_accrued for value in saved.values()
+                value.month_accrued == values.month_accrued and value.id not in booked_ids
+                for value in saved.values()
             ):
                 row["reason"] = (
                     "Ya hay provisiones de este mes para este concepto. Indica la línea exacta"
@@ -521,7 +564,7 @@ def preview_data(session, data, parsed, user, *, lock=False):
     resolved = resolve_rows(
         session, source_rows, data.period_month, date1904, lock=lock, monthly=options is not None
     )
-    entries = plan_import(session, resolved)
+    entries = plan_import(session, resolved, booked_rows(session, sheet, digest, data.period_month))
     rows = [row for row, _ in resolved]
     totals = defaultdict(Decimal)
     for row, _ in entries:
@@ -566,10 +609,10 @@ def confirm(data: ImportConfirmation, session: DB, user: FinanceWriter, request:
     parsed = read_selection(data)
     ensure_period(session, user, request, data.period_month)
     result, entries = preview_data(session, data, parsed, user, lock=True)
-    if result["preview_token"] != data.preview_token or result["review"] or not entries:
-        raise HTTPException(
-            409, "La carga cambió o requiere revisión. Genera una nueva vista previa."
-        )
+    if result["preview_token"] != data.preview_token:
+        raise HTTPException(409, "La carga cambió. Actualiza la revisión antes de registrar.")
+    if not entries or (result["review"] and not data.ready_only):
+        raise HTTPException(409, "Confirma el registro de las filas listas en la vista previa.")
     sheet, digest, _, _, monthly = parsed
     rows = register_provisions(
         session,
@@ -591,7 +634,12 @@ def confirm(data: ImportConfirmation, session: DB, user: FinanceWriter, request:
         ],
     )
     commit(session)
-    return dict(imported=len(rows), duplicates=result["duplicates"], period_month=data.period_month)
+    return dict(
+        imported=len(rows),
+        duplicates=result["duplicates"],
+        pending=result["review"],
+        period_month=data.period_month,
+    )
 
 
 @router.get("/template")

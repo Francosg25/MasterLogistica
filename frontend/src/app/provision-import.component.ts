@@ -1,6 +1,7 @@
 import { AfterViewInit, Component, ElementRef, EventEmitter, Input, OnInit, Output, ViewChild, computed, inject, signal } from "@angular/core";
 import { ApiError, ApiService } from "./api.service";
 import { readWorkbookBase64 } from "./excel-import-review";
+import { IconComponent } from "./icon.component";
 
 type RowStatus = "READY" | "DUPLICATE" | "REVIEW";
 type ChargeCode = "FREIGHT" | "BROKER" | "STORAGE";
@@ -36,29 +37,41 @@ interface ProvisionPreview {
   }[];
 }
 
+export interface ProvisionImportResult {
+  period_month: string;
+  imported: number;
+  pending: number;
+}
+
 @Component({
   selector: "provision-import",
   standalone: true,
+  imports: [IconComponent],
   templateUrl: "./provision-import.component.html",
-  styleUrl: "./invoice-reconcile-batch.component.css",
+  styleUrl: "./provision-import.component.css",
 })
 export class ProvisionImportComponent implements OnInit, AfterViewInit {
   @Input({ required: true }) initialMonth = "";
   @Output() working = new EventEmitter<boolean>();
   @Output() closed = new EventEmitter<void>();
-  @Output() imported = new EventEmitter<{ period_month: string; imported: number }>();
+  @Output() imported = new EventEmitter<ProvisionImportResult>();
   @ViewChild("dialog", { static: true }) private dialog!: ElementRef<HTMLDialogElement>;
   private readonly api = inject(ApiService);
   private readonly path = "/finance/provisions/import";
   private readonly numberFormat = new Intl.NumberFormat("es-MX");
+  private readonly monthFormat = new Intl.DateTimeFormat("es-MX", { month: "long", year: "numeric", timeZone: "UTC" });
+  private readonly dateFormat = new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeZone: "UTC" });
+  readonly step = signal<"file" | "booking" | "review">("file");
   readonly busy = signal(false);
   readonly error = signal("");
+  readonly savedCount = signal(0);
   readonly result = signal<ProvisionPreview | null>(null);
   readonly monthly = signal<MonthlyWorkbook | null>(null);
   readonly status = signal<RowStatus | "">("");
   readonly page = signal(0);
   readonly pageSize = 40;
-  readonly labels = { READY: "Lista", DUPLICATE: "Ya registrada", REVIEW: "Revisar" };
+  readonly labels = { READY: "Lista", DUPLICATE: "Ya registrada", REVIEW: "Pendiente" };
+  readonly concepts = { FREIGHT: "Flete", BROKER: "Agencia aduanal", STORAGE: "Almacenaje" };
   readonly filtered = computed(() =>
     (this.result()?.rows ?? []).filter(row => !this.status() || row.status === this.status()),
   );
@@ -74,6 +87,10 @@ export class ProvisionImportComponent implements OnInit, AfterViewInit {
 
   ngOnInit() { this.month = this.initialMonth; }
   ngAfterViewInit() { this.dialog.nativeElement.showModal(); }
+  get monthEnd() {
+    const [year, month] = this.month.split("-").map(Number);
+    return this.month ? `${this.month}-${new Date(Date.UTC(year, month, 0)).getUTCDate()}` : "";
+  }
   close(event?: Event) {
     event?.preventDefault();
     if (this.busy()) return;
@@ -97,9 +114,14 @@ export class ProvisionImportComponent implements OnInit, AfterViewInit {
   }
   private resetMonthly() {
     this.monthly.set(null);
+    this.savedCount.set(0);
     this.monthlyDate = "";
     this.monthlyCurrency = "";
     this.monthlyConcepts = {};
+  }
+  editSelection(step: "file" | "booking") {
+    this.error.set("");
+    this.step.set(step);
   }
   changeMonthlyDate(value: string) {
     this.monthlyDate = value;
@@ -138,6 +160,12 @@ export class ProvisionImportComponent implements OnInit, AfterViewInit {
     };
   }
   totals(result: ProvisionPreview) { return Object.entries(result.totals); }
+  monthLabel() { return this.monthFormat.format(new Date(`${this.month}-01T00:00:00Z`)); }
+  dateLabel(date: string) { return this.dateFormat.format(new Date(`${date}T00:00:00Z`)); }
+  conceptLabel(concept: string) { return this.concepts[concept as ChargeCode] ?? concept; }
+  registrationLabel(count: number) {
+    return count === 1 ? "1 provisión registrada" : `${count} provisiones registradas`;
+  }
   money(value: string) {
     const [whole, fraction = ""] = value.split(".");
     return /^\d+$/.test(whole)
@@ -169,6 +197,10 @@ export class ProvisionImportComponent implements OnInit, AfterViewInit {
       this.monthly.set(result.monthly ?? null);
       this.result.set(result);
       this.selectStatus(result.review ? "REVIEW" : "");
+      const excel = result.monthly;
+      const needsBooking = excel && (excel.groups.length || excel.identified)
+        && result.review && (!this.monthlyDate || !this.monthlyCurrency);
+      this.step.set(needsBooking ? "booking" : "review");
     } catch (error) {
       this.error.set(error instanceof Error ? error.message : "No se pudo revisar el Excel.");
     } finally {
@@ -177,24 +209,40 @@ export class ProvisionImportComponent implements OnInit, AfterViewInit {
   }
   async confirm() {
     const result = this.result();
-    if (!result?.ready || result.review || this.busy()) return;
+    if (this.step() !== "review" || !result?.ready || this.busy()) return;
     this.error.set("");
     this.setBusy(true);
-    let saved: { imported: number; period_month: string } | undefined;
+    let saved: ProvisionImportResult | undefined;
     try {
       saved = await this.api.request(this.path + "/confirm", "POST", {
         ...this.payload(), preview_token: result.preview_token,
+        ...(result.review ? { ready_only: true } : {}),
       });
     } catch (error) {
       this.result.set(null);
       this.error.set(error instanceof ApiError && error.status === 0
-        ? "Se perdió la conexión. Vuelve a generar la vista previa para ver qué quedó registrado."
+        ? "Se perdió la conexión. Actualiza la revisión para comprobar qué quedó registrado."
         : error instanceof Error ? error.message : "No se pudo guardar el lote.");
     } finally {
       this.setBusy(false);
     }
     if (saved) {
-      this.dialog.nativeElement.close();
+      if (saved.pending) {
+        this.savedCount.update(count => count + saved.imported);
+        this.result.set({
+          ...result,
+          preview_token: "",
+          ready: 0,
+          duplicates: result.duplicates + saved.imported,
+          totals: {},
+          rows: result.rows.map(row => row.status === "READY"
+            ? { ...row, status: "DUPLICATE", reason: "Esta fila ya está registrada" }
+            : row),
+        });
+        this.selectStatus("REVIEW");
+      } else {
+        this.close();
+      }
       this.imported.emit(saved);
     }
   }

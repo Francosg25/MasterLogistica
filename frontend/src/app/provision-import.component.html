@@ -1,103 +1,172 @@
 <dialog #dialog aria-labelledby="provision-import-title" (cancel)="close($event)">
-  <header>
+  <header class="import-header">
     <h2 id="provision-import-title">Importar provisiones</h2>
     <button type="button" class="button subtle" (click)="close()" [disabled]="busy()">Cerrar</button>
   </header>
-  <form (submit)="preview($event)">
-    <fieldset [disabled]="busy()">
-      <legend>Selecciona el mes y el archivo</legend>
-      <label>Mes de las provisiones<input type="month" [value]="month" (input)="setMonth($any($event.target).value)" min="1990-01" max="2100-12" required /></label>
-      <label>Excel de provisiones<input type="file" accept=".xlsx" (change)="choose($event)" /></label>
-    </fieldset>
-    @if (monthly(); as excel) {
-      <p><strong>{{ excel.column }}</strong> · {{ excel.carried }} con saldo anterior · {{ excel.excluded }} canceladas, reclasificadas o con importe negativo @if (excel.repeated) { · {{ excel.repeated }} {{ excel.repeated === 1 ? 'fila repetida' : 'filas repetidas' }} en el Excel }</p>
-      @if (excel.groups.length || excel.identified) {
-        <fieldset [disabled]="busy()">
-          <legend>Datos para registrar las provisiones nuevas</legend>
-          <label>Fecha de registro <input type="date" [value]="monthlyDate" (input)="changeMonthlyDate($any($event.target).value)" /></label>
+
+  <form class="import-form" (submit)="preview($event)">
+    <div class="import-body">
+      @if (step() === 'file') {
+        <fieldset class="import-fields" [disabled]="busy()">
+          <label>Mes de las provisiones
+            <input #period type="month" lang="es-MX" [value]="month" (input)="setMonth(period.value)" min="1990-01" max="2100-12" required />
+          </label>
+          <label>Excel de provisiones
+            <span class="file-picker">
+              <app-icon name="upload" />
+              <span>{{ file?.name || 'Elegir Excel' }}</span>
+              <input type="file" accept=".xlsx" aria-label="Excel de provisiones" (change)="choose($event)" />
+            </span>
+          </label>
+        </fieldset>
+      } @else {
+        <div class="file-summary">
+          <app-icon name="document" />
+          <div><strong>{{ file?.name }}</strong><small>{{ monthLabel() }}</small></div>
+          <button type="button" class="button subtle" [disabled]="busy()" (click)="editSelection('file')">Cambiar archivo</button>
+        </div>
+      }
+
+      @if (step() === 'booking') {
+        <fieldset class="import-fields" [disabled]="busy()">
+          <label>Fecha de registro
+            <input #bookingDate type="date" lang="es-MX" [value]="monthlyDate" (input)="changeMonthlyDate(bookingDate.value)" [min]="month + '-01'" [max]="monthEnd" required />
+          </label>
           <label>Moneda del Excel
-            <select [value]="monthlyCurrency" (change)="changeMonthlyCurrency($any($event.target).value)">
-              <option value="">Seleccionar</option><option value="USD">USD</option><option value="MXN">MXN</option>
+            <select #bookingCurrency [value]="monthlyCurrency" (change)="changeMonthlyCurrency(bookingCurrency.value)" required>
+              <option value="">Seleccionar moneda</option>
+              <option value="USD">USD · Dólares</option>
+              <option value="MXN">MXN · Pesos</option>
             </select>
           </label>
         </fieldset>
       }
-      @if (excel.identified) { <p class="hint">{{ excel.identified }} de almacenaje identificadas en el bloque STORAGE.</p> }
-      @if (excel.groups.length) {
-        <details>
-          <summary>Conceptos por proveedor y cuenta</summary>
-          <div class="batch-table">
-            <table>
-              <thead><tr><th>Proveedor</th><th>Cuenta</th><th>Filas</th><th>Concepto</th></tr></thead>
-              <tbody>
-                @for (group of excel.groups; track group.id) {
-                  <tr>
-                    <th scope="row">{{ group.supplier }}</th><td>{{ group.account }}</td><td>{{ group.count }}</td>
-                    <td>
-                      <select [attr.aria-label]="'Concepto para ' + group.supplier + ' ' + group.account" [disabled]="busy()"
-                        [value]="monthlyConcepts[group.id] ?? ''" (change)="changeMonthlyConcept(group.id, $any($event.target).value)">
-                        <option value="">Seleccionar</option><option value="FREIGHT">Flete</option><option value="BROKER">Agencia aduanal</option><option value="STORAGE">Almacenaje</option>
-                      </select>
-                    </td>
-                  </tr>
-                }
-              </tbody>
-            </table>
+
+      @if (step() === 'review') {
+        @if (monthly() && monthlyDate && monthlyCurrency) {
+          <p class="booking-summary">
+            <span>{{ dateLabel(monthlyDate) }} · {{ monthlyCurrency }}</span>
+            <button type="button" class="button subtle" [disabled]="busy()" (click)="editSelection('booking')">Cambiar fecha o moneda</button>
+          </p>
+        }
+        @if (savedCount()) {
+          <p class="success" role="status">{{ registrationLabel(savedCount()) }}.</p>
+        }
+        @if (result(); as preview) {
+          <div class="review-summary" aria-live="polite">
+            @if (preview.ready) {
+              <h3>{{ preview.ready }} {{ preview.ready === 1 ? 'provisión lista' : 'provisiones listas' }}</h3>
+              @for (total of totals(preview); track total[0]) {
+                <p class="review-amount">{{ money(total[1]) }} {{ total[0] }} a registrar</p>
+              }
+            } @else if (!savedCount()) {
+              <h3>{{ preview.review ? 'Todavía no hay provisiones listas' : preview.duplicates ? 'El Excel ya está registrado' : 'No hay provisiones nuevas para este mes' }}</h3>
+            }
+            @if (preview.review) {
+              <p class="hint">{{ preview.review }} {{ preview.review === 1 ? 'pendiente en el Excel' : 'pendientes en el Excel' }}.</p>
+            }
           </div>
-        </details>
+        } @else if (!busy() && !error()) {
+          <p class="hint" role="status">Actualiza la revisión para ver qué provisiones están listas.</p>
+        }
+
+        @if (monthly(); as excel) {
+          @if (excel.groups.length) {
+            <details class="import-details">
+              <summary>Asignar conceptos</summary>
+              <div class="table-scroll">
+                <table>
+                  <thead><tr><th scope="col">Proveedor y cuenta</th><th scope="col">Concepto</th></tr></thead>
+                  <tbody>
+                    @for (group of excel.groups; track group.id) {
+                      <tr>
+                        <th scope="row">{{ group.supplier }}<small>Cuenta {{ group.account || 'sin indicar' }} · {{ group.count }} {{ group.count === 1 ? 'fila' : 'filas' }}</small></th>
+                        <td>
+                          <select #concept [attr.aria-label]="'Concepto para ' + group.supplier + ' ' + group.account"
+                            [disabled]="busy()" [value]="monthlyConcepts[group.id] ?? ''" (change)="changeMonthlyConcept(group.id, $any(concept.value))">
+                            <option value="">Seleccionar</option>
+                            <option value="FREIGHT">Flete</option>
+                            <option value="BROKER">Agencia aduanal</option>
+                            <option value="STORAGE">Almacenaje</option>
+                          </select>
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          }
+        }
+
+        @if (result(); as preview) {
+          <details class="import-details">
+            <summary>Ver filas y omisiones</summary>
+            @if (preview.monthly; as excel) {
+              <ul class="import-counts">
+                @if (excel.carried) { <li>{{ excel.carried }} con saldo de meses anteriores</li> }
+                @if (excel.excluded) { <li>{{ excel.excluded }} canceladas, reclasificadas o con importe negativo</li> }
+                @if (excel.repeated) { <li>{{ excel.repeated }} {{ excel.repeated === 1 ? 'fila repetida' : 'filas repetidas' }} en el Excel</li> }
+              </ul>
+            }
+            @if (preview.rows.length) {
+              <label class="row-filter">Mostrar filas
+                <select #rowFilter [value]="status()" (change)="selectStatus(rowFilter.value)">
+                  <option value="">Todas</option>
+                  <option value="READY">Listas ({{ preview.ready }})</option>
+                  <option value="REVIEW">Pendientes ({{ preview.review }})</option>
+                  <option value="DUPLICATE">Registradas ({{ preview.duplicates }})</option>
+                </select>
+              </label>
+              <div class="table-scroll">
+                <table>
+                  <thead><tr><th scope="col">Fila</th><th scope="col">Referencia y proveedor</th><th scope="col">Importe</th><th scope="col">Estado</th></tr></thead>
+                  <tbody>
+                    @for (row of visible(); track row.row) {
+                      <tr>
+                        <th scope="row">{{ row.row }}</th>
+                        <td>{{ row.reference }}<small>{{ row.supplier }}</small>
+                          @if (row.concept || row.date) { <small>{{ conceptLabel(row.concept) }}{{ row.concept && row.date ? ' · ' : '' }}{{ row.date }}</small> }
+                        </td>
+                        <td class="row-amount">{{ row.amount ? money(row.amount) : '—' }} {{ row.currency }}</td>
+                        <td>{{ labels[row.status] }}<small>{{ row.reason }}</small></td>
+                      </tr>
+                    } @empty { <tr><td colspan="4">Sin filas para este estado.</td></tr> }
+                  </tbody>
+                </table>
+              </div>
+              @if (filtered().length > pageSize) {
+                <nav class="import-pages" aria-label="Páginas de filas del Excel">
+                  <button type="button" class="button subtle" [disabled]="page() === 0" (click)="changePage(-1)">Anterior</button>
+                  {{ page() * pageSize + 1 }}–{{ page() * pageSize + visible().length }} de {{ filtered().length }}
+                  <button type="button" class="button subtle" [disabled]="(page() + 1) * pageSize >= filtered().length" (click)="changePage(1)">Siguiente</button>
+                </nav>
+              }
+            }
+          </details>
+        }
       }
-    } @else {
-      <p class="hint">Carga tu Excel mensual o usa la plantilla con la fecha de cada provisión.</p>
-    }
-    <button type="button" class="button subtle" (click)="template()" [disabled]="busy()">Descargar plantilla</button>
-    <button type="submit" class="button secondary" [disabled]="busy() || !file || !month">Revisar Excel</button>
-  </form>
-  @if (busy()) { <p role="status">{{ result() ? 'Guardando provisiones…' : 'Revisando Excel…' }}</p> }
-  @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
-  @if (result(); as preview) {
-    <section aria-labelledby="provision-review-title">
-      <h3 id="provision-review-title">Vista previa · {{ preview.sheet }}</h3>
-      <p>{{ preview.ready }} listas · {{ preview.duplicates }} ya registradas · {{ preview.review }} por revisar</p>
-      @for (total of totals(preview); track total[0]) {
-        <p><strong>{{ money(total[1]) }} {{ total[0] }} a registrar</strong></p>
-      }
-      @if (preview.review) {
-        <p class="hint">{{ preview.monthly ? 'Completa los datos de registro y revisa las incidencias de cada fila antes de guardar.' : 'Corrige las filas indicadas en el Excel y vuelve a cargarlo para guardar el mes.' }}</p>
-      }
-      <label>Mostrar filas
-        <select [value]="status()" (change)="selectStatus($any($event.target).value)">
-          <option value="">Todas</option><option value="READY">Listas</option>
-          <option value="DUPLICATE">Ya registradas</option><option value="REVIEW">Por revisar</option>
-        </select>
-      </label>
-      <div class="batch-table">
-        <table>
-          <thead><tr><th>Fila Excel</th><th>Referencia / proveedor</th><th>Fecha / concepto</th><th>Total</th><th>Estado</th></tr></thead>
-          <tbody>
-            @for (row of visible(); track $index) {
-              <tr>
-                <th scope="row">{{ row.row }}</th>
-                <td>{{ row.reference }}<small>{{ row.supplier }}</small></td>
-                <td>{{ row.date }}<small>{{ row.concept }} @if (row.line) { · Línea {{ row.line }} }</small></td>
-                <td>{{ money(row.amount) }} {{ row.currency }}</td>
-                <td>{{ labels[row.status] }}<small>{{ row.reason }}</small></td>
-              </tr>
-            } @empty { <tr><td colspan="5">Sin filas para este estado.</td></tr> }
-          </tbody>
-        </table>
+    </div>
+
+    <footer class="import-footer">
+      @if (busy()) { <p class="hint" role="status">{{ result() ? 'Guardando provisiones…' : 'Revisando Excel…' }}</p> }
+      @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+      <div class="import-actions">
+        @if (step() === 'file') {
+          <button type="button" class="button subtle template-button" (click)="template()" [disabled]="busy()">Descargar plantilla</button>
+          <button type="submit" class="button primary" [disabled]="busy() || !file || !month">Revisar Excel</button>
+        } @else if (step() === 'booking') {
+          <button type="submit" class="button primary" [disabled]="busy() || !monthlyDate || !monthlyCurrency">Ver provisiones</button>
+        } @else if (result()?.ready) {
+          <button type="button" class="button primary" [disabled]="busy()" (click)="confirm()">
+            Registrar {{ result()?.ready }} {{ result()?.ready === 1 ? 'provisión' : 'provisiones' }}
+          </button>
+        } @else if (!result() || result()?.review) {
+          <button type="submit" class="button primary" [disabled]="busy()">Actualizar revisión</button>
+        } @else {
+          <button type="button" class="button secondary" (click)="close()">Listo</button>
+        }
       </div>
-      @if (filtered().length > pageSize) {
-        <p>
-          <button type="button" class="button subtle" [disabled]="page() === 0" (click)="changePage(-1)">Anterior</button>
-          {{ page() * pageSize + 1 }}–{{ page() * pageSize + visible().length }} de {{ filtered().length }}
-          <button type="button" class="button subtle" [disabled]="(page() + 1) * pageSize >= filtered().length" (click)="changePage(1)">Siguiente</button>
-        </p>
-      }
-    </section>
-    <footer>
-      <button type="button" class="button primary" [disabled]="busy() || !!preview.review || !preview.ready" (click)="confirm()">
-        {{ preview.ready === 1 ? 'Registrar 1 provisión' : 'Registrar ' + preview.ready + ' provisiones' }}
-      </button>
     </footer>
-  }
+  </form>
 </dialog>

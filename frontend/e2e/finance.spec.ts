@@ -170,7 +170,7 @@ test("monthly provision import previews the workbook before registering it", asy
       ...requests.at(-1), preview_token: "a".repeat(64),
     });
     saved = true;
-    return route.fulfill({ status: 201, json: { imported: 1, period_month: "2026-11-01" } });
+    return route.fulfill({ status: 201, json: { imported: 1, pending: 0, period_month: "2026-11-01" } });
   });
   await page.route(path + "/template", route => route.fulfill({
     contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -190,8 +190,11 @@ test("monthly provision import previews the workbook before registering it", asy
   });
   await changeFile("por-corregir.xlsx");
   await dialog.getByRole("button", { name: "Revisar Excel" }).click();
+  await expect(dialog.getByText("Proveedor activo no encontrado")).toBeHidden();
+  await dialog.getByText("Ver filas y omisiones", { exact: true }).click();
   await expect(dialog.getByText("Proveedor activo no encontrado")).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Registrar 0 provisiones" })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: /^Registrar / })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Cambiar archivo" }).click();
   await changeFile("noviembre.xlsx");
   await dialog.getByRole("button", { name: "Revisar Excel" }).click();
   await expect(dialog.getByText("1,234.00 USD a registrar")).toBeVisible();
@@ -203,25 +206,42 @@ test("monthly provision import previews the workbook before registering it", asy
   expect(saved).toBe(true);
 });
 
-test("monthly closing workbook requires booking details before it can be registered", async ({ page }) => {
+test("monthly closing workbook keeps the review compact and registers ready rows before pending ones", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 650 });
   await setup(page);
   const path = "**/api/v1/finance/provisions/import";
-  const booking = { monthly_date: "2026-07-31", monthly_currency: "USD", monthly_concepts: { "1": "BROKER" } };
+  const booking = { monthly_date: "2026-07-15", monthly_currency: "USD" };
+  const concepts = { "1": "BROKER" };
+  let saved = 0;
   await page.route(path + "/preview", route => {
     const data = route.request().postDataJSON();
     const configured = !!data.monthly_date;
-    if (configured) expect(data).toMatchObject(booking);
+    const assigned = !!data.monthly_concepts?.[1];
+    if (configured) expect(data).toMatchObject({ ...booking, monthly_concepts: assigned ? concepts : {} });
+    const ready = configured ? assigned ? 295 : 41 - saved : 0;
+    const pending = 336 - saved - ready;
     return route.fulfill({ json: {
       sheet: "PROVISION JULIO 2026", preview_token: "b".repeat(64),
-      ready: Number(configured), review: Number(!configured), duplicates: 0,
-      totals: configured ? { USD: "150.00" } : {}, rows: [],
-      monthly: { column: "Provision Jul-2026", carried: 10, excluded: 3, identified: 0, repeated: 1,
-        groups: [{ id: 1, supplier: "Agencia de prueba", account: "67115005", count: 1 }] },
+      ready, review: pending, duplicates: saved,
+      totals: ready ? { USD: assigned ? "12500.50" : "88533.3332" } : {},
+      rows: Array.from({ length: 336 }, (_, index) => {
+        const status = index < saved ? "DUPLICATE" : index < saved + ready ? "READY" : "REVIEW";
+        return { row: 2 + index, reference: `RM-M-${500 + index}-SI26-M19`, supplier: "Agencia de prueba", status,
+          concept: index < 41 ? "STORAGE" : assigned ? "BROKER" : "", date: data.monthly_date ?? "",
+          currency: data.monthly_currency ?? "", amount: "150.5000", line: status === "REVIEW" ? "" : 1,
+          reason: status === "REVIEW" ? "Selecciona el concepto de este proveedor y cuenta" : "" };
+      }),
+      monthly: { column: "Provision Jul-2026", carried: 118, excluded: 279, identified: 41, repeated: 1,
+        groups: [{ id: 1, supplier: "Agencia de prueba", account: "67115005", count: 295 }] },
     } });
   });
   await page.route(path + "/confirm", route => {
-    expect(route.request().postDataJSON()).toMatchObject({ ...booking, preview_token: "b".repeat(64) });
-    return route.fulfill({ status: 201, json: { imported: 1, period_month: "2026-07-01" } });
+    const data = route.request().postDataJSON();
+    const imported = saved ? 295 : 41;
+    expect(data).toMatchObject({ ...booking, preview_token: "b".repeat(64), monthly_concepts: saved ? concepts : {} });
+    expect(data.ready_only).toBe(saved ? undefined : true);
+    saved += imported;
+    return route.fulfill({ status: 201, json: { imported, pending: 336 - saved, period_month: "2026-07-01" } });
   });
   await section(page, "Provisiones");
   await page.getByRole("button", { name: "Importar provisiones", exact: true }).click();
@@ -231,19 +251,34 @@ test("monthly closing workbook requires booking details before it can be registe
     name: "PROVISION JULIO 2026.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     buffer: Buffer.from("Monthly worksheet validated by the API tests."),
   });
-  const review = dialog.getByRole("button", { name: "Revisar Excel" });
-  await review.click();
-  await expect(dialog.getByText(/10 con saldo anterior/)).toBeVisible();
-  await expect(dialog.getByText(/1 fila repetida en el Excel/)).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Registrar 0 provisiones" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Revisar Excel" }).click();
+  await expect(dialog.getByLabel("Excel de provisiones")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Ver provisiones" })).toBeDisabled();
   await dialog.getByLabel("Fecha de registro").fill(booking.monthly_date);
   await dialog.getByLabel("Moneda del Excel").selectOption("USD");
-  await dialog.getByText("Conceptos por proveedor y cuenta", { exact: true }).click();
+  await dialog.getByRole("button", { name: "Ver provisiones" }).click();
+  await expect(dialog.getByText("295 pendientes en el Excel.")).toBeVisible();
+  await expect(dialog.getByText("88,533.3332 USD a registrar")).toBeVisible();
+  await expect(dialog.getByLabel("Fecha de registro")).toHaveCount(0);
+  await expect(dialog.getByText("1 fila repetida en el Excel")).toBeHidden();
+  const register = dialog.getByRole("button", { name: "Registrar 41 provisiones", exact: true });
+  await expect(register).toBeEnabled();
+  await expect(register).toBeInViewport();
+  await dialog.getByText("Ver filas y omisiones", { exact: true }).click();
+  await dialog.getByText("1 fila repetida en el Excel").scrollIntoViewIfNeeded();
+  await expect(dialog.getByText("1 fila repetida en el Excel")).toBeVisible();
+  await expect(register).toBeInViewport();
+  await register.click();
+  await expect(dialog.getByText("41 provisiones registradas.", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("295 pendientes en el Excel.")).toBeVisible();
+  await expect(register).toHaveCount(0);
+  await dialog.getByText("Asignar conceptos", { exact: true }).click();
   await dialog.getByLabel("Concepto para Agencia de prueba 67115005").selectOption("BROKER");
-  await review.click();
-  await expect(dialog.getByText("150.00 USD a registrar")).toBeVisible();
-  await dialog.getByRole("button", { name: "Registrar 1 provisión" }).click();
-  await expect(page.getByText("1 provisión registrada.", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Actualizar revisión" }).click();
+  await expect(dialog.getByText("12,500.50 USD a registrar")).toBeVisible();
+  await dialog.getByRole("button", { name: "Registrar 295 provisiones" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("295 provisiones registradas.", { exact: true })).toBeVisible();
 });
 
 async function setup(page: Page, role = "FINANCE") {

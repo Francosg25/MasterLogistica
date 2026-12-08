@@ -209,3 +209,64 @@ def test_monthly_matrix_only_registers_new_open_amounts(local_financial_environm
     assert balances(e, MONTH)["items"] == []
     assert api(e, "post", PATH + "/confirm", command, expected=201)["imported"] == 2
     assert api(e, "post", PATH + "/preview", selection)["duplicates"] == 2
+
+
+def test_monthly_partial_registration_preserves_pending_rows_for_the_same_file(
+    local_financial_environment,
+):
+    e = local_financial_environment
+    shipment = create_shipment(e, company_code="MXG")
+    common = [shipment["reference_raw"], "MXG", "Example Test Carrier"]
+    payload = excel(
+        download_template(e),
+        [
+            [*common, "67110003", "150", "ABIERTO"],
+            [*common, "67110004", "52.2525000000001", "ABIERTO"],
+            ["MISSING-REFERENCE", *common[1:], "67110004", "22", "ABIERTO"],
+        ],
+        headers=[
+            "REFERENCIA",
+            "MXG MXT",
+            "Carrier / Broker",
+            "ACCOUNT",
+            "Provision Nov-2026",
+            "STATUS",
+        ],
+        sheet_name="PROVISIÓN NOVIEMBRE 2026",
+    )
+    payload.update(
+        monthly_currency="USD", monthly_date="2026-11-30", monthly_concepts={"1": "FREIGHT"}
+    )
+    first = api(e, "post", PATH + "/preview", payload)
+    assert (first["ready"], first["review"]) == (1, 2)
+    assert Decimal(first["rows"][1]["amount"]) == Decimal("52.2525")
+    command = {**payload, "preview_token": first["preview_token"]}
+    api(e, "post", PATH + "/confirm", command, expected=409)
+    assert balances(e, MONTH)["items"] == []
+    command["ready_only"] = True
+    saved = api(e, "post", PATH + "/confirm", command, expected=201)
+    assert (saved["imported"], saved["pending"]) == (1, 2)
+    api(e, "post", PATH + "/confirm", command, expected=409)
+    assert len(balances(e, MONTH)["items"]) == 1
+
+    resumed = api(e, "post", PATH + "/preview", {**payload, "monthly_concepts": {}})
+    assert (resumed["ready"], resumed["review"], resumed["duplicates"]) == (0, 2, 1)
+    payload["monthly_concepts"] = {"1": "BROKER", "2": "FREIGHT"}
+    second = api(e, "post", PATH + "/preview", payload)
+    assert (second["ready"], second["review"], second["duplicates"]) == (1, 1, 1)
+    assert second["rows"][0]["concept"] == "FREIGHT"
+    assert second["rows"][1]["line"] == 2
+    assert "Referencia no encontrada" in second["rows"][2]["reason"]
+    api(
+        e,
+        "post",
+        PATH + "/confirm",
+        {**payload, "preview_token": second["preview_token"], "ready_only": True},
+        expected=201,
+    )
+    items = balances(e, MONTH)["items"]
+    assert sorted((row["line_no"], row["charge_code"]) for row in items) == [
+        (1, "FREIGHT"),
+        (2, "FREIGHT"),
+    ]
+    assert sum(Decimal(row["total_amount"]) for row in items) == Decimal("202.2525")

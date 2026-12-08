@@ -21,7 +21,7 @@ import { ApiError, ApiService } from "./api.service";
 import { ColumnSelections, ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { InvoiceImportComponent } from "./invoice-import.component";
 import { InvoiceReconcileBatchComponent } from "./invoice-reconcile-batch.component";
-import { ProvisionImportComponent } from "./provision-import.component";
+import { ProvisionImportComponent, ProvisionImportResult } from "./provision-import.component";
 import { ReferenceActivityComponent } from "./reference-activity.component";
 import { IconComponent } from "./icon.component";
 import { ColumnResize, ColumnResizeHandleComponent } from "./column-resize-handle.component";
@@ -710,12 +710,12 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       this.busy.set(false);
     }
   }
-  async provisionsImported(result: { imported: number; period_month: string }) {
-    this.provisionImportOpen.set(false);
+  async provisionsImported(result: ProvisionImportResult) {
     this.filters.controls.month.setValue(result.period_month.slice(0, 7));
     this.applied["month"] = result.period_month;
     this.offset.set(0);
-    this.notice.set(result.imported === 1 ? "1 provisión registrada." : `${result.imported} provisiones registradas.`);
+    const registered = result.imported === 1 ? "1 provisión registrada." : `${result.imported} provisiones registradas.`;
+    this.notice.set(result.pending ? `${registered} Pendientes en el Excel: ${result.pending}.` : registered);
     await this.load();
   }
   async saveProvision() {
