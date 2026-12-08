@@ -20,6 +20,7 @@ import { InvoiceSelection, UNASSIGNED, analyticsParams } from "./analytics.types
 import { ApiError, ApiService } from "./api.service";
 import { ColumnSelections, ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { InvoiceImportComponent } from "./invoice-import.component";
+import { InvoiceReconcileBatchComponent } from "./invoice-reconcile-batch.component";
 import { ReferenceActivityComponent } from "./reference-activity.component";
 import { IconComponent } from "./icon.component";
 import { ColumnResize, ColumnResizeHandleComponent } from "./column-resize-handle.component";
@@ -72,12 +73,13 @@ const collator = new Intl.Collator("es-MX", { numeric: true, sensitivity: "base"
 @Component({
   selector: "finance-workspace",
   standalone: true,
-  imports: [ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
+  imports: [ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, InvoiceReconcileBatchComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
   templateUrl: "./finance-workspace.component.html",
 })
 export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   @ViewChild(InvoiceImportComponent) importer?: InvoiceImportComponent;
   importOpen = signal(false);
+  batchOpen = signal(false);
   activity = signal<{ id: string; reference: string } | null>(null);
   @Input({ required: true }) section!: Section;
   @Input({ required: true }) user!: User;
@@ -154,6 +156,9 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   reportTab = signal("balances");
   cancelTarget = signal<InvoiceRow | null>(null);
   expandedInvoice = signal("");
+  readonly pendingReasons = signal<Record<string, string>>({});
+  readonly reasonsError = signal("");
+  private reasonsController?: AbortController;
   labels = FINANCE_STATUS;
   events = EVENTS;
   fields = FIELDS;
@@ -194,6 +199,12 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   }
   get invoiceEndMonth() {
     return this.applied["to_month"]?.slice(0, 7) ?? this.currentMonth;
+  }
+  get invoiceStartMonth() {
+    return this.applied["from_month"]?.slice(0, 7) ?? this.currentMonth;
+  }
+  get batchSupplierId() {
+    return this.applied["supplier_id"] ?? "";
   }
   get multipleInvoiceMonths() {
     return this.applied["from_month"] !== this.applied["to_month"];
@@ -264,6 +275,24 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     const closing = this.expandedInvoice() === row.id;
     this.reconciliationFxForm.reset({ mxn_per_usd: row.fx?.mxn_per_usd ?? "", rate_date: row.fx?.rate_date ?? row.issue_date });
     this.expandedInvoice.set(closing ? "" : row.id);
+    void this.loadInvoiceReasons(closing ? undefined : row);
+  }
+  private async loadInvoiceReasons(row?: InvoiceRow) {
+    this.reasonsController?.abort();
+    this.pendingReasons.set({});
+    this.reasonsError.set("");
+    if (!row || this.demo || this.invoiceSelection || !["RECEIVED", "UNDER_REVIEW"].includes(row.status) || Number(row.pending_amount) <= 0) return;
+    const controller = new AbortController();
+    this.reasonsController = controller;
+    try {
+      const reasons = await this.api.request<Record<string, string>>(
+        `/finance/invoices/${row.id}/pending-reasons`, "GET", undefined, controller.signal,
+      );
+      if (!controller.signal.aborted && this.expandedInvoice() === row.id) this.pendingReasons.set(reasons);
+    } catch {
+      if (!controller.signal.aborted && this.expandedInvoice() === row.id)
+        this.reasonsError.set("No se pudo consultar el motivo del saldo pendiente.");
+    }
   }
   cancelForm = this.fb.group({
     period_month: [this.currentMonth, Validators.required],
@@ -290,6 +319,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     }
     this.expandedInvoice.set("");
     this.importOpen.set(false);
+    this.batchOpen.set(false);
     this.formOpen.set(false);
     this.reportOpen.set(false);
     this.report.set(null);
@@ -323,6 +353,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   }
   ngOnDestroy() {
     this.controller?.abort();
+    this.reasonsController?.abort();
     this.requestNumber++;
   }
   @HostListener("window:beforeunload", ["$event"])
@@ -560,6 +591,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   }
   async load() {
     this.controller?.abort();
+    this.reasonsController?.abort();
     const controller = new AbortController();
     this.controller = controller;
     const generation = ++this.requestNumber;
@@ -601,7 +633,10 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       if (this.section === "provisions") {
         this.balances.set(result.items);
         this.totals.set(result.totals ?? []);
-      } else if (this.section === "invoices") this.invoices.set(result.items);
+      } else if (this.section === "invoices") {
+        this.invoices.set(result.items);
+        void this.loadInvoiceReasons(result.items.find(row => row.id === this.expandedInvoice()));
+      }
       else this.history.set(result.items);
     } catch (e) {
       if (
@@ -748,6 +783,17 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       }
       this.suppliersChanged.emit(suppliers);
     } catch (e) { this.error.set(this.message(e)); }
+  }
+  openBatch() {
+    if (!this.canWrite || !this.canLeave()) return;
+    this.expandedInvoice.set("");
+    this.reconciliationFxForm.markAsPristine();
+    this.batchOpen.set(true);
+  }
+  async batchApplied(count: number) {
+    this.batchOpen.set(false);
+    this.notice.set(count === 1 ? "Se aplicó saldo a 1 factura." : `Se aplicó saldo a ${count} facturas.`);
+    await this.load();
   }
   async reconcile(row: InvoiceRow) {
     const values = this.reconciliationFxForm.getRawValue();

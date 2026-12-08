@@ -1,0 +1,66 @@
+<dialog #batchDialog aria-labelledby="reconcile-batch-title" (cancel)="close($event)">
+  <header>
+    <h2 id="reconcile-batch-title">Aplicar pendientes en lote</h2>
+    <button class="button subtle" type="button" (click)="close()" [disabled]="busy()">Cerrar</button>
+  </header>
+  <form [formGroup]="form" (ngSubmit)="preview()">
+    <fieldset (input)="invalidate()" (change)="invalidate()" [disabled]="busy()">
+      <legend>Selecciona las facturas</legend>
+      <label>Mes inicial<input type="month" formControlName="from_month" min="0001-01" max="9999-12" required /></label>
+      <label>Mes final<input type="month" formControlName="to_month" min="0001-01" max="9999-12" required /></label>
+      <label>Proveedor<select formControlName="supplier_id">
+        <option value="">Todos</option>
+        @for (supplier of suppliers; track supplier.id) { <option [value]="supplier.id">{{ supplier.legal_name }}</option> }
+      </select></label>
+      <label>Referencia<input type="search" formControlName="reference" maxlength="160" placeholder="Referencia exacta" /></label>
+      <label>Mes de aplicación<input type="month" formControlName="period_month" min="0001-01" max="9999-12" required /></label>
+    </fieldset>
+    <p class="hint">Se aplica primero la factura con fecha de emisión más antigua.</p>
+    <button class="button secondary" [disabled]="busy() || form.invalid" type="submit">Ver vista previa</button>
+  </form>
+  @if (busy()) { <p role="status">{{ result() ? 'Aplicando facturas…' : 'Calculando importes…' }}</p> }
+  @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+  @if (result(); as batch) {
+    <section aria-labelledby="reconcile-preview-title">
+      <h3 id="reconcile-preview-title">Vista previa</h3>
+      @if (batch.rows.length === 0) {
+        <p>Sin facturas pendientes para estos filtros.</p>
+      } @else {
+        <ul class="batch-totals">
+          @for (currency of currencies(batch); track currency) {
+            <li><strong>{{ money(batch.totals[currency].to_apply) }} {{ currency }} por aplicar</strong>
+              · {{ money(batch.totals[currency].pending_after) }} {{ currency }} quedarían pendientes</li>
+          }
+        </ul>
+        <div class="batch-table">
+          <table>
+            <thead><tr><th scope="col">Factura</th><th scope="col">Referencia</th><th scope="col">Por aplicar</th><th scope="col">Pendiente después</th><th scope="col">Provisiones y motivos</th></tr></thead>
+            <tbody>
+              @for (row of batch.rows; track row.id) {
+                @for (line of row.lines; track line.id) {
+                  <tr>
+                    <th scope="row">{{ row.invoice_number }}<small>{{ row.supplier }}</small></th>
+                    <td>{{ line.reference || 'Sin referencia' }}<small>{{ conceptLabel(line.concept) }}</small></td>
+                    <td>{{ money(line.to_apply) }} {{ row.currency }}</td>
+                    <td>{{ money(line.pending_after) }} {{ row.currency }}</td>
+                    <td>
+                      @for (provision of line.provisions; track provision.provision_id) {
+                        <div>Línea {{ provision.provision_line_no }} · {{ month(provision.provision_month) }} · {{ money(provision.provision_amount) }} {{ provision.provision_currency }}</div>
+                      }
+                      @if (line.reason) { <small>{{ line.reason }}</small> }
+                    </td>
+                  </tr>
+                }
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </section>
+    <footer>
+      <button class="button primary" type="button" (click)="confirm()" [disabled]="busy() || !batch.applicable_invoices">
+        {{ batch.applicable_invoices === 1 ? 'Aplicar 1 factura' : 'Aplicar ' + batch.applicable_invoices + ' facturas' }}
+      </button>
+    </footer>
+  }
+</dialog>

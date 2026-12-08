@@ -96,6 +96,12 @@ BalanceColumn = Literal[
 ]
 ColumnKey = TypeVar("ColumnKey", bound=str)
 INVOICE_AMOUNTS = {"net_amount", "applied_amount", "pending_amount"}
+INVOICE_PRIORITY = (
+    Invoice.issue_date,
+    Invoice.created_at,
+    Invoice.invoice_number_normalized,
+    Invoice.id,
+)
 
 
 class ColumnQuery(BaseModel, Generic[ColumnKey]):
@@ -405,24 +411,36 @@ def set_settlement_fx(session, row, fx, user, request):
     )
 
 
-def match_invoice(session, row, period, user, request, *, new_provision=None):
+def last_invoice_period(session, invoice_id):
+    return session.scalar(
+        select(func.max(Allocation.period_month))
+        .join(InvoiceLine)
+        .where(InvoiceLine.invoice_id == invoice_id)
+    )
+
+
+def matching_provisions(line, supplier_id):
+    return select(Provision).where(
+        Provision.shipment_id == line.shipment_id,
+        Provision.supplier_id == supplier_id,
+        Provision.charge_code == line.charge_code,
+    )
+
+
+def match_invoice(session, row, period, user, request, *, new_provision=None, batch_lines=None):
     if row.status in {"CANCELLED", "REJECTED"}:
         raise HTTPException(409, "No se puede conciliar una factura cancelada o rechazada")
     if not row.accounting_period or (new_provision is None and period < row.accounting_period):
         raise HTTPException(422, "La conciliación no puede ser anterior al registro de la factura")
     fx = invoice_fx(row)
     if new_provision is not None and new_provision.currency != row.currency and fx is None:
-        return 0
+        return []
     lines = session.scalars(
         select(InvoiceLine)
         .where(InvoiceLine.invoice_id == row.id)
         .order_by(InvoiceLine.shipment_id, InvoiceLine.line_no)
     ).all()
-    last_period = session.scalar(
-        select(func.max(Allocation.period_month))
-        .join(InvoiceLine)
-        .where(InvoiceLine.invoice_id == row.id)
-    )
+    last_period = last_invoice_period(session, row.id)
     if new_provision is not None:
         last_release = session.scalar(
             select(func.max(Allocation.period_month)).where(
@@ -436,11 +454,13 @@ def match_invoice(session, row, period, user, request, *, new_provision=None):
             .with_for_update(read=True)
         )
         if not is_open:
-            return 0
+            return []
     if last_period and period < last_period:
         raise HTTPException(409, "No se puede conciliar antes del último movimiento de la factura")
-    count = 0
+    applications = []
     for line in lines:
+        if batch_lines is not None and line.id not in batch_lines:
+            continue
         if new_provision is not None and (
             line.shipment_id != new_provision.shipment_id
             or line.charge_code != new_provision.charge_code
@@ -450,12 +470,9 @@ def match_invoice(session, row, period, user, request, *, new_provision=None):
         if remaining <= 0 or not line.shipment_id:
             continue
         eligible = (
-            select(Provision)
+            matching_provisions(line, row.supplier_id)
             .where(
-                Provision.shipment_id == line.shipment_id,
-                Provision.supplier_id == row.supplier_id,
                 Provision.currency.in_(["USD", "MXN"] if fx else [row.currency]),
-                Provision.charge_code == line.charge_code,
                 Provision.month_accrued <= period,
                 Provision.status.in_(["OPEN", "PARTIALLY_MATCHED"]),
             )
@@ -472,6 +489,8 @@ def match_invoice(session, row, period, user, request, *, new_provision=None):
                 )
             )
             if newest and period < newest:
+                if batch_lines is not None:
+                    continue
                 raise HTTPException(
                     409, "La referencia tiene movimientos posteriores; usa ese mes o uno posterior"
                 )
@@ -529,16 +548,28 @@ def match_invoice(session, row, period, user, request, *, new_provision=None):
                 rule_version=entry.rule_version,
             )
             remaining -= invoice_amount
-            count += 1
+            applications.append(
+                dict(
+                    line_id=line.id,
+                    provision_id=provision.id,
+                    provision_line_no=provision.line_no,
+                    provision_month=provision.month_accrued,
+                    provision_currency=provision.currency,
+                    invoice_amount=invoice_amount,
+                    provision_amount=release_amount,
+                )
+            )
             if remaining == 0:
                 break
+    if batch_lines is not None and not applications:
+        return []
     pending = sum((line.net_amount - applied(session, line.id) for line in lines), ZERO)
     row.status = "APPROVED" if pending == 0 else "UNDER_REVIEW"
     # Version also advances when matching additional lines while status stays UNDER_REVIEW.
-    if count:
+    if applications:
         row.row_version += 1
     session.flush()
-    return count
+    return applications
 
 
 def apply_pending_invoices(session, provision, company_code, user, request):
@@ -556,7 +587,7 @@ def apply_pending_invoices(session, provision, company_code, user, request):
             Invoice.accounting_period.is_not(None),
             Invoice.status.in_(["RECEIVED", "UNDER_REVIEW"]),
         )
-        .order_by(Invoice.issue_date, Invoice.created_at, Invoice.invoice_number_normalized)
+        .order_by(*INVOICE_PRIORITY)
         .with_for_update()
         .execution_options(populate_existing=True)
     )

@@ -85,6 +85,69 @@ test("reference detail shows its provisions invoices and audit trail", async ({ 
   await dialog.getByRole("button", { name: "Cerrar movimientos" }).click();
   await expect(dialog).toHaveCount(0);
 });
+
+test("pending invoices show their reason and batch application requires a current preview", async ({ page }) => {
+  await setup(page);
+  const sample = demoInvoices[0];
+  const line = { ...sample.lines[0], pending_amount: "651.0590" };
+  const pending = { ...sample, status: "UNDER_REVIEW", pending_amount: "651.0590", lines: [line] };
+  await page.route("**/api/v1/finance/invoices?**", route =>
+    route.fulfill({ json: { items: [pending], total: 1, limit: 20, offset: 0 } }),
+  );
+  const reason = "Saldo insuficiente en las provisiones compatibles.";
+  await page.route("**/api/v1/finance/invoices/*/pending-reasons", route =>
+    route.fulfill({ json: { [line.id]: reason } }),
+  );
+  let confirmed = false;
+  const requests: Record<string, string>[] = [];
+  const preview = {
+    preview_token: "a".repeat(64), applicable_invoices: 1,
+    totals: { USD: { pending_before: "942.5295", to_apply: "291.4705", pending_after: "651.0590" } },
+    rows: [{
+      id: pending.id, invoice_number: pending.invoice_number, supplier: pending.supplier_name, currency: "USD",
+      lines: [{
+        id: line.id, reference: line.reference, concept: line.charge_code, to_apply: "291.4705",
+        pending_after: "651.0590", reason,
+        provisions: [{ provision_id: "p-1", provision_line_no: 2, provision_month: "2026-11-01", provision_currency: "USD", provision_amount: "291.4705" }],
+      }],
+    }],
+  };
+  await page.route("**/api/v1/finance/invoices/reconcile-batch/preview", route => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: preview });
+  });
+  await page.route("**/api/v1/finance/invoices/reconcile-batch", route => {
+    expect(route.request().postDataJSON()).toEqual({ ...requests.at(-1), preview_token: preview.preview_token });
+    confirmed = true;
+    return route.fulfill({ json: preview });
+  });
+  await section(page, "Facturas");
+  await page.getByRole("button", { name: "Detalle", exact: true }).click();
+  await expect(page.getByText(reason)).toBeVisible();
+  await page.getByRole("button", { name: "Aplicar pendientes en lote", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Aplicar pendientes en lote" });
+  await dialog.getByLabel("Mes inicial", { exact: true }).fill("2026-10");
+  await dialog.getByLabel("Mes final", { exact: true }).fill("2026-11");
+  await dialog.getByRole("combobox", { name: "Proveedor", exact: true }).selectOption("supplier-1");
+  await dialog.getByLabel("Referencia", { exact: true }).fill(line.reference!);
+  await dialog.getByLabel("Mes de aplicación").fill("2026-12");
+  await dialog.getByRole("button", { name: "Ver vista previa" }).click();
+  await expect(dialog.getByText("Línea 2 · 2026-11 · 291.4705 USD")).toBeVisible();
+  await expect(dialog.getByText(reason)).toBeVisible();
+  expect(confirmed).toBe(false);
+  expect(requests[0]).toMatchObject({
+    from_month: "2026-10-01", to_month: "2026-11-01", period_month: "2026-12-01",
+    supplier_id: "supplier-1", reference: line.reference,
+  });
+  await dialog.getByLabel("Referencia", { exact: true }).fill("");
+  await expect(dialog.getByRole("button", { name: "Aplicar 1 factura", exact: true })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Ver vista previa" }).click();
+  await dialog.getByRole("button", { name: "Aplicar 1 factura", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Se aplicó saldo a 1 factura.")).toBeVisible();
+  expect(confirmed).toBe(true);
+});
+
 async function setup(page: Page, role = "FINANCE") {
   const writes: { path: string; body: any }[] = [];
   await page.route("**/api/v1/**", async (route) => {
