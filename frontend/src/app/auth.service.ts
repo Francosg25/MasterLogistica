@@ -12,9 +12,16 @@ export class AuthService {
   config: AuthConfig | null = null;
 
   async initialize(): Promise<boolean> {
-    const response = await fetch("/api/v1/auth/config", { cache: "no-store" });
+    this.config = null;
+    this.client = null;
+    let response: Response;
+    try {
+      response = await fetch("/api/v1/auth/config", { cache: "no-store", signal: AbortSignal.timeout(15000) });
+    } catch {
+      throw new Error("No se pudo conectar con el servidor. Comprueba que el piloto esté iniciado y vuelve a intentar.");
+    }
     if (!response.ok)
-      throw new Error("No se pudo conectar con el servicio de acceso.");
+      throw new Error("El servicio no está disponible. Comprueba que el piloto esté iniciado y vuelve a intentar.");
     this.config = (await response.json()) as AuthConfig;
     if (this.config.auth_mode === "development") return true;
     const { enabled, authority, frontend_client_id, scope } = this.config;

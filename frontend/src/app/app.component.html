@@ -3,38 +3,25 @@
     <span class="brand-mark">M</span>
     <p role="status">Cargando MasterLogistica…</p>
   </main>
-} @else if (phase() === "login") {
-  <main class="login-page">
-    <aside class="login-brand-panel" aria-label="Logística México">
-      <span class="section-kicker"><app-icon name="grid" /> Logística México</span>
-      <p>Embarques, provisiones y facturas.</p>
-    </aside>
-    <section class="login-card">
+} @else if (phase() === "unavailable") {
+  <main class="startup-screen">
+    <section class="startup-panel" aria-labelledby="startup-title">
       <div class="wordmark">
         <span class="brand-mark">M</span><strong>MasterLogistica</strong>
       </div>
-      <h1>Acceso al sistema</h1>
-      <p>Inicia sesión con tu cuenta corporativa.</p>
-      @if (error()) {
-        <div class="error" role="alert">{{ error() }}</div>
-      }
-      @if (auth.configured) {
-        <button class="button primary full" (click)="login()">
-          Continuar con Microsoft
-        </button>
-      } @else {
-        <div class="notice">
-          El acceso corporativo aún no está disponible. Puedes consultar la
-          demostración.
+      <h1 id="startup-title">No se pudo abrir la aplicación</h1>
+      <p role="alert">{{ error() }}</p>
+      <button class="button primary" (click)="start()">
+        <app-icon name="refresh" />Reintentar
+      </button>
+      <details class="startup-options">
+        <summary>Opciones de prueba</summary>
+        <p>Datos ficticios. La práctica se guarda en este navegador.</p>
+        <div>
+          <button class="button secondary" (click)="preview()">Ver demostración</button>
+          <button class="button secondary" (click)="preview(true)">Practicar con el master</button>
         </div>
-      }
-      <button class="button secondary full" (click)="preview()">
-        Ver demostración
-      </button>
-      <button class="button primary full" (click)="preview(true)">
-        Practicar con el master
-      </button>
-      <p class="hint">La práctica permite editar datos ficticios y guardarlos solo en este navegador.</p>
+      </details>
     </section>
   </main>
 } @else {

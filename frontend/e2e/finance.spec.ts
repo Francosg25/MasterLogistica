@@ -676,6 +676,7 @@ test("production demo finance never calls operational endpoints", async ({
     });
   });
   await page.goto("http://127.0.0.1:4301");
+  await page.getByText("Opciones de prueba", { exact: true }).click();
   await page.getByRole("button", { name: "Ver demostración" }).click();
   await section(page, "Provisiones");
   await expect(page.locator(".finance-table")).toContainText("Liquidada");

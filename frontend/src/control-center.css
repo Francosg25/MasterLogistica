@@ -23,8 +23,8 @@
 body { font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
 .workspace.workbench-shell { background: var(--canvas); }
 .workspace .button { border-radius: 8px; font-weight: 600; }
-.workspace .button.primary, .login-card .button.primary { color: #fff; background: var(--accent); }
-.workspace .button.primary:hover:not(:disabled), .login-card .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.workspace .button.primary, .startup-panel .button.primary { color: #fff; background: var(--accent); }
+.workspace .button.primary:hover:not(:disabled), .startup-panel .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 .workspace .button.secondary { color: #294259; background: #fff; border: 1px solid var(--border-strong); }
 .workspace .button.secondary:hover:not(:disabled) { background: #eaf2fc; }
 .workspace .button.subtle { color: #37516a; }
@@ -40,7 +40,7 @@ body { font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
   background: #ffffff; color: var(--text); border-bottom-color: var(--border);
 }
 .workspace .topbar .brand-button { color: var(--text); font-weight: 740; font-size: 16px; gap: 9px; }
-:is(.workspace, .login-card, .loading-screen) .brand-mark {
+:is(.workspace, .startup-panel, .loading-screen) .brand-mark {
   display: inline-grid; place-items: center; flex: 0 0 30px; width: 30px; height: 30px;
   margin: 0; border-radius: 9px; color: #fff; background: linear-gradient(145deg, #4265e4, #203ab0);
   box-shadow: 0 2px 5px #2b46af3d, inset 0 1px #ffffff50; font-size: 16px; font-weight: 800;
@@ -84,13 +84,12 @@ body { font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
   background: radial-gradient(ellipse at 100% 0%, #d8e7ff 0%, transparent 60%), linear-gradient(105deg, #ffffff, #edf3ff);
   box-shadow: var(--shadow-panel);
 }
-.archive-heading::after, .login-brand-panel::after {
+.archive-heading::after {
   content: ""; position: absolute; z-index: -1; pointer-events: none; inset: 0 0 0 43%;
   background: radial-gradient(circle, #3262ba55 1px, transparent 1.3px) 0 0 / 15px 15px;
   mask-image: linear-gradient(120deg, transparent 8%, #000 80%);
 }
 .archive-heading .section-kicker { color: #305695; }
-.login-brand-panel .section-kicker { color: #bfe3ff; }
 .workspace .archive-heading h1 { color: var(--text); font-size: 46px; font-weight: 750; letter-spacing: -.05em; }
 .archive-heading .archive-description { margin: 6px 0 0; color: var(--muted); }
 .archive-actions { display: flex; gap: 9px; flex-wrap: wrap; }
@@ -322,19 +321,16 @@ dialog.editor .editor-footer { background: #f4f7fb; }
 .reference-workspace .family-member.selected { background: #eaf6f3; border-color: #8dc7ba; }
 .command-dialog .command-head, .command-dialog footer { background: #eef4fb; }
 
-.login-page {
-  display: flex; align-items: stretch; justify-content: center; align-content: center; flex-wrap: wrap; gap: 0;
-  padding: 36px; background: radial-gradient(ellipse at 55% 0%, #dce8fd, transparent 62%), var(--canvas);
-}
-.login-brand-panel {
-  position: relative; isolation: isolate; display: flex; flex-direction: column; justify-content: center;
-  flex: 0 1 430px; padding: 38px; border-radius: 18px 0 0 18px; overflow: hidden;
-  background: radial-gradient(ellipse at 100% 5%, #355db7, transparent 70%), var(--navy-deep);
-}
-.login-brand-panel::after { inset-inline-start: 30%; background-image: radial-gradient(circle, #a3bcff80 1px, transparent 1.3px); }
-.login-brand-panel > p { color: #f5f9ff; font-size: clamp(32px, 4vw, 50px); font-weight: 720; letter-spacing: -.045em; line-height: 1.07; margin: 12px 0; max-width: 12ch; }
-.login-page .login-card { border-radius: 0 18px 18px 0; }
-.login-card .button { border-radius: 8px; }
+.startup-screen { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--canvas); }
+.startup-panel { width: 100%; max-width: 440px; color: var(--text); overflow-wrap: anywhere; }
+.startup-panel .wordmark { color: var(--text); margin-bottom: 28px; }
+.startup-panel h1 { font-size: 24px; font-weight: 650; line-height: 1.2; letter-spacing: -.025em; margin: 0 0 12px; }
+.startup-panel p { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 0 0 20px; }
+.startup-panel .button { border-radius: 8px; }
+.startup-options { margin-top: 28px; border-top: 1px solid var(--border); padding-top: 14px; color: var(--muted); font-size: 13px; }
+.startup-options summary { cursor: pointer; }
+.startup-options p { margin: 14px 0; font-size: 13px; }
+.startup-options > div { display: flex; flex-wrap: wrap; gap: 8px; }
 
 @media (max-width: 1390px) {
   .workspace:not(.sheet-focus) .topbar { padding-inline: 20px; gap: 12px; }
@@ -370,7 +366,7 @@ dialog.editor .editor-footer { background: #f4f7fb; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .archive-heading, .archive-overview, .login-brand-panel, .login-card {
+  .archive-heading, .archive-overview {
     animation: panel-enter 280ms var(--ease-out) both;
   }
   .archive-overview { animation-delay: 45ms; }
@@ -387,12 +383,6 @@ dialog.editor .editor-footer { background: #f4f7fb; }
     to { opacity: 1; transform: translateY(0); }
   }
 }
-@media (max-width: 850px) {
-  .login-page { flex-direction: column; align-items: center; justify-content: center; }
-  .login-brand-panel { flex: none; width: 100%; max-width: 450px; padding: 22px; border-radius: 14px 14px 0 0; }
-  .login-brand-panel > p { max-width: 24ch; margin: 8px 0; font-size: 27px; }
-  .login-page .login-card { width: 100%; border-radius: 0 0 14px 14px; }
-}
 @media (max-width: 580px) {
   .workspace.finance-page .main-content, .workspace.archive-workspace .main-content { padding: 14px 12px 20px; }
   .workspace .topbar .brand-button { font-size: 15px; gap: 7px; }
@@ -403,8 +393,6 @@ dialog.editor .editor-footer { background: #f4f7fb; }
   .archive-file-panel { padding-inline: 10px; }
   .archive-file-panel .file-identity > strong { font-size: 17px; }
   .archive-ledger { padding: 12px 14px; }
-  .login-page { padding: 16px; }
-  .login-page .login-card { padding: 22px; }
 }
 
 /* Keep Excel actions beside the sheet without permanently taking another row. */

@@ -59,6 +59,23 @@ test("local configuration creates and edits real records without corporate login
   expect(authorization).toEqual([]);
 });
 
+test("local startup recovers from service failures and enters directly without a login", async ({ page }) => {
+  await page.route("**/api/v1/auth/config", route => route.abort("failed"), { times: 1 });
+  await page.route("**/api/v1/auth/me", route => route.abort("failed"), { times: 1 });
+  await page.goto("/");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await expect(page.getByRole("heading", { name: "No se pudo abrir la aplicación" })).toBeVisible();
+    await expect(page.getByRole("alert")).toContainText(/conecta[r]?|conexión/);
+    await expect(page.getByRole("heading", { name: "Acceso al sistema" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Continuar con Microsoft" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Ver demostración" })).toBeHidden();
+    await page.getByRole("button", { name: "Reintentar", exact: true }).click();
+  }
+  await expect(page.getByRole("heading", { name: "Masters", exact: true })).toBeVisible();
+  await expect(page.locator(".local-banner")).toContainText("Guardado local");
+  await expect(page.locator(".demo-banner")).toHaveCount(0);
+});
+
 test("local responsible masters keep mixed operations separate and save exact provision dates", async ({ page }) => {
   await page.goto("/");
   const navigation = page.getByRole("navigation", { name: "Secciones" });

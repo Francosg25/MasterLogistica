@@ -169,7 +169,7 @@ export class AppComponent implements OnInit {
   readonly auth = inject(AuthService);
   private api = inject(ApiService);
   private practiceStore = inject(MasterPracticeService);
-  phase = signal<"loading" | "login" | "workspace">("loading");
+  phase = signal<"loading" | "unavailable" | "workspace">("loading");
   user = signal<User | null>(null);
   accountName = computed(() => this.auth.local || this.demo() ? "Usuario de pruebas" : this.user()?.display_name ?? "Usuario");
   userInitials = computed(() => this.auth.local || this.demo() ? "UP" : this.accountName().trim().split(/\s+/).slice(0, 2).map(part => part[0] ?? "").join("").toUpperCase());
@@ -347,26 +347,27 @@ export class AppComponent implements OnInit {
   private listRequest = 0;
   private demoRows: Shipment[] = [];
   async ngOnInit(): Promise<void> {
+    await this.start();
+  }
+  async start(): Promise<void> {
+    this.phase.set("loading");
+    this.error.set("");
     try {
       if (await this.auth.initialize()) await this.enter();
-      else this.phase.set("login");
+      else if (this.auth.configured) await this.auth.login();
+      else {
+        this.error.set("El servicio no está listo. Comprueba que el piloto esté iniciado y vuelve a intentar.");
+        this.phase.set("unavailable");
+      }
     } catch (error) {
       this.error.set(this.message(error));
-      this.phase.set("login");
+      this.phase.set("unavailable");
     }
   }
   message(error: unknown): string {
     return error instanceof Error
       ? error.message
       : "Ocurrió un error. Intenta nuevamente.";
-  }
-  async login(): Promise<void> {
-    this.error.set("");
-    try {
-      await this.auth.login();
-    } catch (error) {
-      this.error.set(this.message(error));
-    }
   }
   async logout(): Promise<void> {
     if (this.finance && !this.finance.canLeave()) return;
@@ -379,7 +380,7 @@ export class AppComponent implements OnInit {
       this.rows.set([]);
       this.invoiceSelection.set(null);
       this.section.set("home");
-      this.phase.set("login");
+      await this.start();
       return;
     }
     try {

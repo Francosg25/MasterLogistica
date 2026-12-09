@@ -34,7 +34,7 @@ button, input, select, textarea { font-family: inherit; }
 h1, h2, h3 { color: var(--text); font-weight: 600; letter-spacing: -.025em; }
 .workspace h1 { color: var(--text); font-size: 32px; font-weight: 600; letter-spacing: -.025em; line-height: 1.1; }
 .workspace h2 { color: var(--text); font-weight: 600; letter-spacing: -.025em; line-height: 1.2; }
-.workspace p, .login-card > p { max-width: 65ch; line-height: 1.5; }
+.workspace p { max-width: 65ch; line-height: 1.5; }
 a, .workspace .reference-link, .reference-workspace .reference-link { color: var(--accent); }
 a:hover, .workspace .reference-link:hover { color: var(--accent-hover); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -374,18 +374,7 @@ dialog::backdrop, .activity-dialog::backdrop, .command-dialog::backdrop { backgr
 .workspace .master-placeholder p, .workspace .empty-state p { color: var(--muted); }
 .table-loading { color: var(--muted); background: transparent; }
 
-/* Login and loading belong to the same product. */
 .loading-screen { background: var(--canvas); color: var(--muted); }
-.login-page { background: #f5f5f7; }
-.login-card { background: #fff; border: 1px solid var(--border); border-radius: 20px; padding: 40px; box-shadow: var(--shadow-panel); max-width: 450px; }
-.login-card h1 { color: var(--text); font-size: 32px; font-weight: 600; letter-spacing: -.025em; line-height: 1.1; margin-top: 24px; }
-.login-card > p { color: var(--muted); font-size: 13px; }
-.login-card .wordmark { color: var(--text); }
-.login-card .brand-mark { width: 32px; height: 34px; color: var(--text); background: #f5f5f7; }
-.login-card .button { border-radius: 9999px; min-height: 40px; }
-.login-card .button + .button { margin-top: 8px; }
-.login-card .button.secondary { background: #f5f5f7; }
-.login-card .hint { color: var(--subtle); font-size: 12px; }
 .notice, .workspace .notice { color: var(--muted); background: #f5f5f7; border: 1px solid var(--border); border-radius: 12px; font-size: 12px; box-shadow: none; }
 .success, .workspace .success { color: #145a36; background: #eaf7ef; border: 1px solid #b7ddc5; border-radius: 12px; font-size: 12px; }
 .error, .workspace .error { color: #a32935; background: #fff0f1; border: 1px solid #efbfc4; border-radius: 12px; font-size: 12px; }
@@ -488,7 +477,6 @@ dialog::backdrop, .activity-dialog::backdrop, .command-dialog::backdrop { backgr
   .reference-tabs button { font-size: 12px; padding: 12px 5px; }
   .reference-workspace .activity-content { padding: 20px; }
   .reference-facts { padding: 16px; gap: 16px; }
-  .login-card { padding: 32px 24px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }

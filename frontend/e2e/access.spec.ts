@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("production build uses real access flow and offers an isolated read-only preview", async ({
+test("an unavailable service offers retry and optional preview without a login screen", async ({
   page,
 }) => {
   const apiCalls: string[] = [];
@@ -21,17 +21,21 @@ test("production build uses real access flow and offers an isolated read-only pr
   });
   await page.goto("http://127.0.0.1:4301/");
   await expect(
-    page.getByRole("heading", { name: "Acceso al sistema" }),
+    page.getByRole("heading", { name: "No se pudo abrir la aplicación" }),
   ).toBeVisible();
   await expect(
-    page.getByText("El acceso corporativo aún no está disponible.", {
+    page.getByText("Comprueba que el piloto esté iniciado", {
       exact: false,
     }),
   ).toBeVisible();
   await page.screenshot({
-    path: "test-results/login-desktop.png",
+    path: "test-results/service-unavailable.png",
     fullPage: true,
   });
+  await expect(page.getByRole("button", { name: "Reintentar" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Acceso al sistema" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Ver demostración" })).toBeHidden();
+  await page.getByText("Opciones de prueba", { exact: true }).click();
   await page.getByRole("button", { name: "Ver demostración" }).click();
   await expect(page.locator(".demo-banner")).toBeVisible();
   await expect(page.locator(".account-name")).toContainText("Usuario de pruebas");
@@ -64,9 +68,9 @@ test("production build uses real access flow and offers an isolated read-only pr
   ).toBeTruthy();
   await page.getByRole("button", { name: "Salir de demo" }).click();
   await expect(
-    page.getByRole("button", { name: "Ver demostración" }),
+    page.getByRole("button", { name: "Reintentar" }),
   ).toBeVisible();
-  expect(apiCalls).toHaveLength(1);
+  expect(apiCalls).toHaveLength(2);
   expect(errors).toEqual([]);
 });
 
@@ -77,6 +81,7 @@ test("practice edits persist only in the browser, survive reopening and can be r
     return route.fulfill({ json: { enabled: false, authority: null, frontend_client_id: null, scope: null } });
   });
   await page.goto("http://127.0.0.1:4301/");
+  await page.getByText("Opciones de prueba", { exact: true }).click();
   await page.getByRole("button", { name: "Practicar con el master", exact: true }).click();
   await expect(page.locator(".demo-banner")).toContainText("Guardado en este navegador");
   const origin = page.locator('td[data-row="0"][data-field="origin"]');
@@ -96,6 +101,7 @@ test("practice edits persist only in the browser, survive reopening and can be r
   await page.getByRole("button", { name: "Guardar cambios", exact: false }).click();
   await expect(page.locator(".sheet-message")).toContainText("en este navegador");
   await page.reload();
+  await page.getByText("Opciones de prueba", { exact: true }).click();
   await page.getByRole("button", { name: "Practicar con el master", exact: true }).click();
   await expect(origin).toHaveText("Origen ficticio modificado");
   await expect(page.locator('td[data-row="0"][data-field="reference_raw"] .cell-text')).toHaveText("REFERENCIA DE PRACTICA");
@@ -114,6 +120,7 @@ test("practice edits persist only in the browser, survive reopening and can be r
   await expect(origin).toHaveText("Shanghái, CN");
   expect(apiCalls.every(call => call.startsWith("GET ") && call.endsWith("/auth/config"))).toBeTruthy();
   await page.getByRole("button", { name: "Salir de demo", exact: true }).click();
+  await page.getByText("Opciones de prueba", { exact: true }).click();
   await page.getByRole("button", { name: "Ver demostración", exact: true }).click();
   await expect(page.locator(".demo-banner")).toContainText("Solo lectura");
 });
@@ -121,6 +128,7 @@ test("practice edits persist only in the browser, survive reopening and can be r
 test("practice retains unsaved cells when browser storage cannot confirm the write", async ({ page }) => {
   await page.route("**/api/v1/**", route => route.fulfill({ json: { enabled: false } }));
   await page.goto("http://127.0.0.1:4301/");
+  await page.getByText("Opciones de prueba", { exact: true }).click();
   await page.getByRole("button", { name: "Practicar con el master", exact: true }).click();
   await page.locator('td[data-row="0"][data-field="origin"]').dblclick();
   await page.getByLabel("Editar Origin", { exact: true }).fill("Conservar este cambio");
@@ -142,6 +150,7 @@ test("corrupted practice reports the problem and can recover without touching th
   await page.route("**/api/v1/**", route => route.fulfill({ json: { enabled: false } }));
   await page.goto("http://127.0.0.1:4301/");
   await page.evaluate(() => localStorage.setItem("masterlogistica.master-practice.v1", "invalid stored data"));
+  await page.getByText("Opciones de prueba", { exact: true }).click();
   await page.getByRole("button", { name: "Practicar con el master", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("No se pudo leer la práctica guardada");
   page.once("dialog", dialog => dialog.accept());

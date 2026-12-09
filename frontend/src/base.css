@@ -711,8 +711,7 @@ kbd { display: inline-block; background: white; border: 1px solid #d6dfeb; borde
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
 }
-.loading-screen,
-.login-page {
+.loading-screen {
   min-height: 100dvh;
   display: flex;
   align-items: center;
@@ -720,33 +719,6 @@ kbd { display: inline-block; background: white; border: 1px solid #d6dfeb; borde
 }
 .loading-screen {
   gap: 12px;
-}
-.login-card {
-  width: 400px;
-  max-width: calc(100% - 32px);
-  padding: 30px;
-  background: white;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-.login-card .wordmark {
-  margin-bottom: 36px;
-}
-.login-card h1 {
-  font-size: 22px;
-  margin-bottom: 8px;
-}
-.login-card > p {
-  color: var(--muted);
-  line-height: 1.5;
-  margin-bottom: 22px;
-}
-.login-card .button {
-  margin-top: 12px;
-}
-.login-card .hint {
-  margin: 14px 0 0;
-  text-align: center;
 }
 .editor {
   width: 720px;
@@ -1491,11 +1463,6 @@ textarea {
 .editor-footer { background: #fafbfe; box-shadow: 0 -4px 16px #14284904; }
 .activity-dialog { border-radius: 14px; border-color: #dce4ef; box-shadow: 0 24px 80px #10234433; }
 .activity-timeline article { border-left-color: #d3e0fa; }
-.login-page { background: radial-gradient(ellipse at 50% 0%, #e7eefb 0%, #f4f6fa 60%); padding: 30px 0; }
-.login-card { width: 430px; padding: 36px; border-color: #dce3ef; border-radius: 16px; box-shadow: 0 16px 50px #1937650a, 0 1px 4px #19376505; }
-.login-card h1 { font-size: 25px; letter-spacing: -.025em; }
-.login-card .wordmark { margin-bottom: 32px; }
-.login-card .button { min-height: 40px; }
 @media (max-width: 1200px) {
   .account-action-label { display: none; }
   .topbar .local-banner { display: none; }
@@ -1539,7 +1506,6 @@ textarea {
   .finance-workspace .finance-filters { padding: 10px; }
   .finance-workspace .finance-entry, .finance-workspace .import-panel { padding: 14px; }
   .editor-head, .editor-content { padding: 18px; }
-  .login-card { padding: 28px; }
 }
 @media (prefers-contrast: more) {
   :root { --muted: #36455c; --border: #8998af; --border-strong: #71839e; }
