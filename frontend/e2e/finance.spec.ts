@@ -580,7 +580,7 @@ test("review a paid week ZIP with nested documents and select which invoices to 
   await page.getByRole("button",{name:"Revisar semana"}).click();
   await page.getByRole("checkbox",{name:/A-102/}).uncheck();
   await page.getByRole("button",{name:"Registrar 1 como pagada"}).click();
-  await expect(page.getByRole("status")).toContainText("1 factura registrada como pagada");
+  await expect(page.getByRole("status").filter({hasText:"1 factura registrada como pagada"})).toBeVisible();
 });
 
 test("carry-forward totals and full report export", async ({ page }) => {
