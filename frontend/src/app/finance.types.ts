@@ -208,3 +208,12 @@ export const FIELDS: Record<string, string> = {
   business_unit: "BU",
   department_code: "Departamento",
 };
+
+const paymentDigits = new Intl.NumberFormat("es-MX");
+
+export function formatPaymentAmount(value: string | null): string {
+  if (value === null) return "—";
+  const [whole, fraction = ""] = value.replace(/^-/, "").split(".");
+  return (value.startsWith("-") ? "−" : "") + paymentDigits.format(BigInt(whole)) + "."
+    + fraction.replace(/0+$/, "").padEnd(2, "0");
+}

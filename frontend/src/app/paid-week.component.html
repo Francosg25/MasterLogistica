@@ -1,46 +1,100 @@
-<details><summary>Cargar semana de facturas pagadas</summary>
-  <div class="intake">
-    <p>Elige la semana que Tesorería archivó como pagada. Se revisan sus carpetas MXG o MXT y sus proveedores.</p>
-    <div class="week-files">
-      <label>Carpeta semanal<input type="file" #folder webkitdirectory multiple [disabled]="busy()" (change)="choose(folder, archive)" /></label>
-      <label>Archivo ZIP de la semana<input type="file" #archive accept=".zip" [disabled]="busy()" (change)="choose(archive, folder)" /></label>
-      <label>Fecha efectiva de pago o corte confirmado<input type="date" [(ngModel)]="asOf" (ngModelChange)="plan.set(null)" [disabled]="busy()" /></label>
+@if (plan(); as result) {
+  <div class="week-body">
+    <div class="week-summary">
+      <h3 data-step-heading tabindex="-1">{{ result.rows.length === 0 ? 'Sin facturas identificadas' : result.rows.length === 1 ? '1 factura identificada' : result.rows.length + ' facturas identificadas' }}</h3>
+      <p>{{ source }} · {{ company }} · {{ currency }} · <time [attr.datetime]="asOf">{{ paymentDate() }}</time></p>
     </div>
-    <p class="hint">Si la semana cruza dos meses, selecciona para cada fecha las facturas que ya estaban pagadas ese día.</p>
-    @if (source) { <strong>{{ source }} · {{ company }} · {{ currency }}</strong> }
-    @if (folders.length) {
-      <details><summary>Equivalencias de proveedor</summary><div class="week-files">
-        @for (vendor of folders; track vendor) {
-          <label>{{ vendor }}<select [(ngModel)]="aliases[vendor]" (ngModelChange)="plan.set(null)" [disabled]="busy()">
-            <option value="">Detectar por documento y layout</option>
-            @for (supplier of suppliers; track supplier.id) { <option [value]="supplier.id">{{ supplier.legal_name }}</option> }
-          </select></label>
-        }
-      </div></details>
+    @if (result.rows.length) {
+      <details class="review-section">
+        <summary>Elegir facturas <span>{{ selected().size }} {{ selected().size === 1 ? 'seleccionada' : 'seleccionadas' }}</span></summary>
+        <div class="review-content">
+          <label>Buscar en la semana<input type="search" placeholder="Folio o proveedor" [ngModel]="search()" (ngModelChange)="search.set($event)" /></label>
+          <div class="choices">
+            <table class="week-rows">
+              <thead><tr><th class="pick-cell"><input #all type="checkbox" aria-label="Seleccionar todas las facturas visibles"
+                [checked]="selectable().length > 0 && markedVisible() === selectable().length"
+                [indeterminate]="markedVisible() > 0 && markedVisible() < selectable().length"
+                [disabled]="busy() || !selectable().length" (change)="toggleVisible(all.checked)" /></th>
+                <th>Factura / proveedor</th><th class="amount">Importe ({{ currency }})</th></tr></thead>
+              <tbody>
+                @for (row of visibleRows(); track row.id) {
+                  <tr><td class="pick-cell"><input type="checkbox" [id]="'pay-' + row.id" [attr.aria-label]="'Seleccionar factura ' + row.folio"
+                    [checked]="row.already || selected().has(row.id)" [disabled]="busy() || row.already" (change)="toggle(row)" /></td>
+                    <td [title]="row.paths.join('\n')"><label [for]="'pay-' + row.id" class="row-label">{{ row.folio }}</label>
+                      <small>{{ row.supplier }} @if (row.already) { · Ya pagada }</small></td>
+                    <td class="amount">{{ money(row.amount) }}</td></tr>
+                } @empty { <tr><td colspan="3">Sin coincidencias para esa búsqueda.</td></tr> }
+              </tbody>
+            </table>
+          </div>
+          <button type="button" class="button subtle" (click)="exportMatches(result)"><app-icon name="download" /> Descargar facturas identificadas</button>
+        </div>
+      </details>
     }
-    <button class="button secondary" [disabled]="busy() || !source || !asOf" (click)="preview()">Revisar semana</button>
-    @if (busy()) { <p role="status">Procesando la semana…</p> }
+    @if (result.review.length) {
+      <details class="review-section">
+        <summary>Archivos por revisar <span>{{ result.review.length }}</span></summary>
+        <div class="review-content">
+          <ul class="issues">@for (issue of result.review.slice(0, 20); track $index) {
+            <li><strong>{{ issue.path }}</strong><small>{{ issue.reason }}</small></li>
+          }</ul>
+          <button type="button" class="button subtle" (click)="exportReview(result)"><app-icon name="download" /> Descargar revisión completa</button>
+          @if (folders.length) { <button type="button" class="button secondary" (click)="back(true)" [disabled]="busy()">Ajustar proveedores</button> }
+        </div>
+      </details>
+    }
+    @if (!result.rows.length && !result.review.length) { <p class="context">Comprueba la empresa y el contenido de la semana.</p> }
+    @if (allAlready()) { <p class="context">Todas las facturas identificadas ya estaban pagadas.</p> }
     @if (error()) { <p role="alert" class="error">{{ error() }}</p> }
-    @if (plan(); as result) {
-      <p>{{ result.rows.length }} facturas identificadas · {{ result.review.length }} archivos por revisar</p>
-      @if (result.review.length) {
-        <details><summary>Archivos por revisar</summary>
-          <ul>@for (issue of result.review.slice(0, 20); track $index) { <li>{{ issue.path }} · {{ issue.reason }}</li> }</ul>
-          <button class="button subtle" (click)="exportReview(result)">Descargar revisión completa</button>
-        </details>
-      }
-      @if (result.rows.length) {
-        <button type="button" class="button subtle" (click)="exportMatches(result)">Descargar facturas identificadas</button>
-        <div class="choices">
-          @for (row of result.rows; track row.id) {
-            <label class="pick" [title]="row.paths.join('\n')">
-              <input type="checkbox" [checked]="row.already || selected().has(row.id)" [disabled]="busy() || row.already" (change)="toggle(row)" />
-              {{ row.folio }} · {{ row.supplier }} · {{ row.amount }} {{ currency }} {{ row.already ? '· Ya pagada' : '' }}
-            </label>
+  </div>
+  <footer class="week-footer">
+    <button type="button" class="button subtle" [disabled]="busy()" (click)="back()">Volver a la selección</button>
+    @if (result.rows.length && !allAlready()) {
+      <button type="button" class="button primary" [disabled]="busy() || !selected().size" (click)="register(result)">
+        {{ busy() ? activity() : selected().size === 1 ? 'Registrar 1 pago' : 'Registrar ' + selected().size + ' pagos' }}
+      </button>
+    }
+  </footer>
+} @else {
+  <div class="week-body">
+    <div class="week-summary">
+      <h3 data-step-heading tabindex="-1">Seleccionar semana</h3>
+      <p>{{ company }} · {{ currency }}</p>
+    </div>
+    <div class="method-switch" role="group" aria-label="Origen de la semana">
+      <button type="button" [attr.aria-pressed]="method() === 'folder'" [disabled]="busy()" (click)="changeMethod('folder')">Carpeta compartida</button>
+      <button type="button" [attr.aria-pressed]="method() === 'zip'" [disabled]="busy()" (click)="changeMethod('zip')">Archivo ZIP</button>
+    </div>
+    <div class="week-fields">
+      <label>{{ method() === 'folder' ? 'Carpeta de la semana' : 'Archivo ZIP de la semana' }}
+        <span class="file-picker"><app-icon name="upload" /><span>{{ source || (method() === 'folder' ? 'Elegir carpeta' : 'Elegir ZIP') }}</span>
+          @if (method() === 'folder') {
+            <input #folder type="file" aria-label="Carpeta de la semana" webkitdirectory multiple [disabled]="busy()" (change)="choose(folder)" />
+          } @else {
+            <input #archive type="file" aria-label="Archivo ZIP de la semana" accept=".zip" [disabled]="busy()" (change)="choose(archive)" />
+          }
+        </span>
+      </label>
+      <label>Fecha de pago o corte<input type="date" lang="es-MX" [(ngModel)]="asOf" [disabled]="busy()" /></label>
+    </div>
+    <p class="context">Si la semana abarca dos meses, selecciona las facturas pagadas en cada fecha.</p>
+    @if (folders.length) {
+      <details class="review-section supplier-aliases">
+        <summary>Ajustar proveedores</summary><div class="review-content">
+          @for (vendor of folders; track vendor) {
+            <label>{{ vendor }}<select [ngModel]="aliases[vendor] || ''" (ngModelChange)="aliases[vendor] = $event" [disabled]="busy()">
+              <option value="">Detectar automáticamente</option>
+              @for (supplier of suppliers; track supplier.id) { <option [value]="supplier.id">{{ supplier.legal_name }}</option> }
+            </select></label>
           }
         </div>
-        <button class="button primary" [disabled]="busy() || !selected().size" (click)="register(result)">Registrar {{ selected().size }} {{ selected().size === 1 ? 'como pagada' : 'como pagadas' }}</button>
-      }
+      </details>
     }
+    @if (busy()) { <p role="status" class="context">{{ activity() }}</p> }
+    @if (error()) { <p role="alert" class="error">{{ error() }}</p> }
   </div>
-</details>
+  <footer class="week-footer">
+    <button type="button" class="button subtle" [disabled]="busy()" (click)="useExcel.emit()">Usar Excel de pagos</button>
+    <button type="button" class="button primary" [disabled]="busy() || !source || !asOf" (click)="preview()">Revisar semana <app-icon name="arrow" /></button>
+  </footer>
+}

@@ -60,6 +60,8 @@
     <div class="success" role="status">{{ notice() }}</div>
   }
   @let financeList = !reportOpen() && (section === 'provisions' || section === 'invoices' && canReadInvoices);
+  @let paymentReport = reportOpen() && reportTab() === 'payments' && canReadInvoices && !demo;
+  @if (!paymentReport) {
   <form class="finance-filters" [hidden]="importOpen()" [class.history-filters]="section === 'history'" [class.money-filters]="section !== 'history' && !reportOpen()" [class.demo-filters]="demo" [formGroup]="filters" (ngSubmit)="apply()"
     [attr.aria-label]="section === 'invoices' && !reportOpen() ? 'Filtros de facturas' : null">
     @if (section === "invoices" && !reportOpen()) {
@@ -76,7 +78,6 @@
           required
       /></label>
     }
-    @if (!(reportOpen() && reportTab() === 'payments' && canReadInvoices && !demo)) {
     <label class="finance-search"
       >{{ financeList ? (section === 'invoices' ? 'Buscar facturas' : 'Buscar provisiones') : 'Referencia' }}
       <input type="search" [formControl]="section === 'invoices' && reportOpen() ? filters.controls.report_q : filters.controls.q"
@@ -100,7 +101,6 @@
           }
         </select></label
       >
-    }
     }
     @if (section === "history") {
       <label
@@ -183,7 +183,8 @@
       }
     }
   </form>
-  @if (section === "provisions" && totals().length) {
+  }
+  @if (!paymentReport && section === "provisions" && totals().length) {
     <div class="finance-summary balance-strip">
       <span class="balance-caption">Saldo pendiente</span>
       @for (total of totals(); track total.currency) {
@@ -744,8 +745,10 @@
   @if (reportOpen() && report(); as data) {
     <section class="finance-report" aria-label="Reporte de conciliación">
       <div class="segmented-tabs report-tabs" aria-label="Vistas del reporte"><button [attr.aria-pressed]="reportTab() === 'balances'" (click)="reportTab.set('balances')" [disabled]="busy()">Estado de provisiones</button><button [attr.aria-pressed]="reportTab() === 'movements'" (click)="reportTab.set('movements')" [disabled]="busy()">Facturas aplicadas</button>@if (canReadInvoices && !demo) {<button [attr.aria-pressed]="reportTab() === 'payments'" (click)="reportTab.set('payments')" [disabled]="busy()">Pagos y cierre</button>}</div>
-      @if (reportTab() === 'payments' && canReadInvoices && !demo) {
-        <monthly-payments [month]="data.month" [companies]="catalogs.company_codes" [suppliers]="suppliers" [canWrite]="canWrite" (working)="busy.set($event)" />
+      @if (paymentReport) {
+        <monthly-payments [month]="data.month" [companies]="catalogs.company_codes" [suppliers]="suppliers"
+          [canWrite]="canWrite" [changingMonth]="paymentMonthLoading()"
+          (monthSelected)="changePaymentMonth($event)" (working)="busy.set($event)" />
       } @else {
       <div class="report-overview">
         <div><strong>{{ data.month.slice(0, 7) }}</strong><span>{{ reportCount('live') }} {{ reportCount('live') === 1 ? 'viva' : 'vivas' }} · {{ reportCount('CLOSED') }} {{ reportCount('CLOSED') === 1 ? 'liquidada' : 'liquidadas' }}</span></div>

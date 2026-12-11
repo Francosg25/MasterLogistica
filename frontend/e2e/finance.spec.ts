@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { strToU8, zipSync } from "fflate";
 import { test, expect, Page } from "@playwright/test";
 import { demoCatalogs } from "../src/app/demo";
@@ -531,18 +531,27 @@ test("supplier payments complete the monthly close and can be recorded from the 
   await page.getByRole("button", { name: "Ver reporte de este mes", exact: true }).click();
   await page.getByRole("button", { name: "Pagos y cierre", exact: true }).click();
   const panel = page.getByRole("region", { name: "Pagos y cierre mensual" });
+  await expect(page.locator(".balance-strip")).toHaveCount(0);
+  await expect(panel.getByRole("table")).toHaveCount(0);
+  await expect(panel.getByText("Gasto facturado pendiente", {exact: true})).toBeHidden();
+  await panel.getByText("Ver cálculo del cierre", {exact: true}).click();
+  await expect(panel.getByText("Gasto facturado pendiente", {exact: true})).toBeVisible();
+  await panel.getByRole("button", {name:"1 factura sin confirmar"}).click();
+  await expect(panel.getByLabel("Estado del pago")).toHaveValue("UNVERIFIED");
   await expect(panel.locator("tbody").getByText("Sin confirmar", {exact: true})).toBeVisible();
   await expect(panel.getByRole("button", {name: "Registrar cierre del mes"})).toHaveCount(0);
   await panel.getByRole("button", {name: "Confirmar pago", exact: true}).click();
+  await expect(panel.getByRole("dialog", {name:"Confirmar pago · F-0032"})).toBeVisible();
   await panel.getByLabel("Pagado acumulado (USD)", {exact: true}).fill("25.0001");
   await panel.getByLabel("Comprobante o reporte de Cuentas por Pagar").fill("Reporte AP");
   await panel.getByRole("button", {name: "Guardar confirmación"}).click();
   await expect(panel.getByText("125.00 USD", {exact: true})).toBeVisible();
   await panel.getByRole("button", {name: "Registrar cierre del mes"}).click();
   await expect(panel.getByText("Registrado", {exact: true})).toBeVisible();
+  await expect(panel.getByRole("dialog")).toHaveCount(0);
 });
 
-test("review a paid week ZIP with nested documents and select which invoices to settle", async ({ page }) => {
+test("review a paid week ZIP with nested documents and select which invoices to settle", async ({ page }, testInfo) => {
   await setup(page);
   const rows = [
     {id:"first", folio:"A-101", supplier:"Proveedor", amount:"100.22", paths:["Semana/MXG/Proveedor/A-101.xml"], already:false},
@@ -557,7 +566,7 @@ test("review a paid week ZIP with nested documents and select which invoices to 
       expect(body.files).toHaveLength(2);
       expect(body.files.find((f: any) => f.path.endsWith("A-102.pdf")).content).toBeUndefined();
       expect(body.files.some((f: any) => f.path.endsWith("docs.zip/A-101.xml") && f.content)).toBe(true);
-      return route.fulfill({json:{rows, review:[], folders:["Proveedor"], fingerprint:"semana-v1"}});
+      return route.fulfill({json:{rows, review:[{path:"anexo.pdf", reason:"Folio sin coincidencia"}], folders:["Proveedor"], fingerprint:"semana-v1"}});
     }
     if (url.pathname.endsWith("/weeks/confirm")) {
       expect(req.postDataJSON().selected).toEqual(["first"]);
@@ -572,15 +581,145 @@ test("review a paid week ZIP with nested documents and select which invoices to 
   await section(page,"Provisiones");
   await page.getByRole("button",{name:"Ver reporte de este mes",exact:true}).click();
   await page.getByRole("button",{name:"Pagos y cierre",exact:true}).click();
-  await page.getByText("Cargar semana de facturas pagadas",{exact:true}).click();
+  const launch = page.getByRole("button", {name:"Cargar pagos de la semana"});
+  await launch.click();
+  const dialog = page.getByRole("dialog", {name:"Pagos de la semana"});
+  const folderPath = testInfo.outputPath("Carpeta semanal");
+  await mkdir(folderPath + "/MXG/Proveedor", {recursive:true});
+  await writeFile(folderPath + "/MXG/Proveedor/A-102.pdf", "ejemplo");
+  await dialog.getByLabel("Carpeta de la semana", {exact:true}).setInputFiles(folderPath);
+  await expect(dialog.getByText("Carpeta semanal", {exact:true})).toBeVisible();
+  await expect(dialog.getByLabel("Archivo ZIP de la semana")).toHaveCount(0);
+  await dialog.getByRole("button", {name:"Archivo ZIP",exact:true}).click();
+  await expect(dialog.getByText("Carpeta semanal", {exact:true})).toHaveCount(0);
   const archive = zipSync({"Semana/MXG/Proveedor/docs.zip":zipSync({"A-101.xml":strToU8("<invoice/>")}),
     "Semana/MXG/Proveedor/A-102.pdf":strToU8("documento de ejemplo")});
   await page.getByLabel("Archivo ZIP de la semana").setInputFiles({name:"Semana.zip",mimeType:"application/zip",buffer:Buffer.from(archive)});
-  await page.getByLabel("Fecha efectiva de pago o corte confirmado").fill("2026-10-04");
-  await page.getByRole("button",{name:"Revisar semana"}).click();
-  await page.getByRole("checkbox",{name:/A-102/}).uncheck();
-  await page.getByRole("button",{name:"Registrar 1 como pagada"}).click();
+  await dialog.getByLabel("Fecha de pago o corte").fill("2026-10-04");
+  await dialog.getByRole("button",{name:"Revisar semana"}).click();
+  await expect(dialog.getByRole("heading", {name:"2 facturas identificadas"})).toBeVisible();
+  await expect(dialog.getByText("4 de octubre de 2026", {exact:true})).toBeVisible();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await expect(dialog.getByRole("button",{name:"Registrar 2 pagos"})).toBeVisible();
+  await dialog.getByText("Archivos por revisar").click();
+  await expect(dialog.getByText("Folio sin coincidencia")).toBeVisible();
+  await dialog.getByRole("button", {name:"Ajustar proveedores"}).click();
+  await expect(dialog.getByRole("combobox", {name:"Proveedor",exact:true})).toBeVisible();
+  await expect(dialog.getByRole("combobox", {name:"Proveedor",exact:true})).toHaveValue("");
+  await expect(dialog.getByLabel("Fecha de pago o corte")).toHaveValue("2026-10-04");
+  await dialog.getByRole("button",{name:"Revisar semana"}).click();
+  await dialog.getByText("Elegir facturas").click();
+  await dialog.getByLabel("Buscar en la semana").fill("A-102");
+  const all = dialog.getByRole("checkbox", {name:"Seleccionar todas las facturas visibles"});
+  await all.uncheck();
+  await dialog.getByLabel("Buscar en la semana").fill("");
+  await expect(dialog.getByRole("checkbox",{name:/A-101/})).toBeChecked();
+  await expect(dialog.getByRole("checkbox",{name:/A-102/})).not.toBeChecked();
+  expect(await all.evaluate(el => (el as HTMLInputElement).indeterminate)).toBe(true);
+  await page.setViewportSize({ width: 390, height: 667 });
+  await expect(dialog.getByRole("button",{name:"Registrar 1 pago"})).toBeInViewport();
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const box = await all.boundingBox();
+  expect(box!.width).toBeLessThanOrEqual(18);
+  expect(box!.height).toBeLessThanOrEqual(18);
+  await dialog.getByRole("button",{name:"Registrar 1 pago"}).click();
   await expect(page.getByRole("status").filter({hasText:"1 factura registrada como pagada"})).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect(launch).toBeFocused();
+});
+
+function paymentOverview(month: string, company: string, currency: string) {
+  return {
+    month, company, currency, prior_month:"2026-09-01", billed:"100", verified_paid:"0", outstanding:"0",
+    unverified:"100", provision:"80", prior_provision:"30", confirmed_subtotal:"50", result:null,
+    counts:{UNVERIFIED:1,PAID:0,UNPAID:0,PARTIAL:0}, items:[], total:0, fingerprint:"inicial", recorded:null,
+  };
+}
+
+test("monthly close keeps Excel and unpaid confirmations inside their own dialogs", async ({page}) => {
+  await setup(page);
+  let certified = false;
+  await page.route("**/api/v1/finance/payments/**", async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.pathname.endsWith("/worksheet")) {
+      if (req.method() === "GET") return route.fulfill({body:Buffer.from("plantilla")});
+      expect(url.searchParams.get("company")).toBe("MXG");
+      expect(req.postDataBuffer()?.toString()).toBe("pagos");
+      return route.fulfill({json:{saved:1, unchanged:0}});
+    }
+    if (url.pathname.endsWith("/confirm-unpaid")) {
+      expect(req.postDataJSON()).toEqual({all_weeks_reviewed:true, fingerprint:"inicial", evidence:"Semanas 40–44"});
+      certified = true;
+      return route.fulfill({json:{saved:1}});
+    }
+    const close = paymentOverview(url.searchParams.get("month")!, "MXG", "USD");
+    return route.fulfill({json:certified ? {...close, result:"150", counts:{...close.counts, UNVERIFIED:0, UNPAID:1}} : close});
+  });
+  await section(page, "Reporte mensual");
+  await page.getByRole("button", {name:"Pagos y cierre",exact:true}).click();
+  const launch = page.getByRole("button",{name:"Cargar pagos de la semana"});
+  await launch.click();
+  await page.getByRole("button",{name:"Usar Excel de pagos"}).click();
+  const excel = page.getByRole("dialog",{name:"Cargar pagos desde Excel"});
+  const downloaded = page.waitForEvent("download");
+  await excel.getByRole("button",{name:"Descargar Excel de facturas"}).click();
+  expect((await downloaded).suggestedFilename()).toContain("MXG");
+  await excel.getByLabel("Archivo de pagos").setInputFiles({name:"pagos.xlsx",mimeType:"application/octet-stream",buffer:Buffer.from("pagos")});
+  await excel.getByRole("button",{name:"Registrar pagos del Excel"}).click();
+  await expect(excel).toHaveCount(0);
+  await expect(page.getByRole("status").filter({hasText:"1 confirmaci"})).toBeVisible();
+
+  await page.getByRole("button",{name:"1 factura sin confirmar"}).click();
+  const coverageAction = page.getByRole("button",{name:"Confirmar pendientes sin pagar"});
+  await coverageAction.click();
+  let coverage = page.getByRole("dialog", {name:"Confirmar pendientes sin pagar"});
+  await coverage.getByLabel("Semanas o reporte revisado").fill("Borrador");
+  await page.keyboard.press("Escape");
+  await expect(coverageAction).toBeFocused();
+  await coverageAction.click();
+  coverage = page.getByRole("dialog", {name:"Confirmar pendientes sin pagar"});
+  await expect(coverage.getByLabel("Semanas o reporte revisado")).toHaveValue("");
+  const certify = coverage.getByRole("button",{name:"Confirmar 1 sin pagar al cierre"});
+  await expect(certify).toBeDisabled();
+  await coverage.getByLabel("Semanas o reporte revisado").fill("Semanas 40–44");
+  await coverage.getByRole("checkbox").check();
+  await certify.click();
+  await expect(coverage).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Registrar cierre del mes"})).toBeEnabled();
+});
+
+test("payment report switches accounting month in Spanish and restricts a read-only view", async ({page}) => {
+  await setup(page, "MANAGER");
+  await page.route("**/api/v1/finance/report?**", route => {
+    const month = new URL(route.request().url()).searchParams.get("month");
+    return route.fulfill({json:{...demoReport, month}});
+  });
+  let scope = "";
+  await page.route("**/api/v1/finance/payments/close?**", route => {
+    const params = new URL(route.request().url()).searchParams;
+    const month = params.get("month")!, company = params.get("company")!, currency = params.get("currency")!;
+    scope = [month, company, currency].join("/");
+    return route.fulfill({json:paymentOverview(month, company, currency)});
+  });
+  await section(page, "Reporte mensual");
+  await page.getByRole("button",{name:"Pagos y cierre",exact:true}).click();
+  const panel = page.getByRole("region",{name:"Pagos y cierre mensual"});
+  await panel.getByRole("button",{name:/^Mes /}).click();
+  const picker = panel.getByRole("dialog",{name:"Mes",exact:true});
+  await picker.getByLabel("Año").fill("2027");
+  await picker.getByLabel("Mes", {exact:true}).selectOption("03");
+  await picker.getByRole("button",{name:"Aceptar"}).click();
+  await expect(panel.getByRole("button",{name:"Mes Marzo 2027"})).toBeVisible();
+  await panel.getByRole("combobox", {name:"Empresa",exact:true}).selectOption("MXT");
+  await panel.getByRole("combobox", {name:"Moneda",exact:true}).selectOption("MXN");
+  await expect.poll(() => scope).toBe("2027-03-01/MXT/MXN");
+  await expect(panel.getByText("50.00 MXN", {exact:true})).toBeVisible();
+  await panel.getByText("Consultar facturas al corte").click();
+  await expect(panel.getByRole("table")).toBeVisible();
+  await expect(panel.getByRole("button", {name:/Cargar pagos|Registrar cierre|Confirmar pendientes/})).toHaveCount(0);
+  await page.getByRole("button",{name:"Estado de provisiones",exact:true}).click();
+  await expect(page.locator(".finance-filters").getByLabel("Mes",{exact:true})).toHaveValue("2027-03");
+  await expect(page.locator(".report-balances")).toBeVisible();
 });
 
 test("carry-forward totals and full report export", async ({ page }) => {

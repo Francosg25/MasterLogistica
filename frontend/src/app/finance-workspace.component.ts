@@ -172,6 +172,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   formOpen = signal(false);
   reportOpen = signal(false);
   reportTab = signal("balances");
+  paymentMonthLoading = signal(false);
   cancelTarget = signal<InvoiceRow | null>(null);
   expandedInvoice = signal("");
   readonly pendingReasons = signal<Record<string, string>>({});
@@ -904,26 +905,39 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   calendarDate(value?: string) { return value ? value.slice(0, 10).split("-").reverse().join("/") : "—"; }
   reportCount(state: string) { return this.report()?.balances.filter(b => state === "live" ? ["OPEN", "PARTIALLY_MATCHED"].includes(b.status) : b.status === state).length ?? 0; }
 
+  async changePaymentMonth(value: string) {
+    if (this.busy() || !validMonth(value) || value === this.report()?.month.slice(0, 7)) return;
+    this.paymentMonthLoading.set(true);
+    try {
+      this.filters.controls.month.setValue(value);
+      await this.showReport();
+      const loadedMonth = this.report()?.month;
+      if (loadedMonth) this.filters.controls.month.setValue(loadedMonth.slice(0, 7));
+    } finally { this.paymentMonthLoading.set(false); }
+  }
+
   async showReport() {
     if (this.busy() || this.loading()) return;
+    const opening = !this.reportOpen();
     this.busy.set(true);
     this.error.set("");
     try {
       if (!this.reportOpen() && this.section === "invoices") {
         this.filters.patchValue({ month: this.demo ? DEMO_MONTH : this.invoiceEndMonth, report_q: "" });
       }
-      this.reportParams = this.reportQuery();
+      const params = this.reportQuery();
       if (this.demo) {
         const { demoReport } = await import("./finance-demo");
         this.report.set(demoReport);
       } else
         this.report.set(
           await this.api.request<Report>(
-            "/finance/report?" + this.reportParams,
+            "/finance/report?" + params,
           ),
         );
+      this.reportParams = params;
       this.reportOpen.set(true);
-      setTimeout(
+      if (opening || this.reportTab() !== "payments") setTimeout(
         () =>
           document
             .querySelector(".finance-report")

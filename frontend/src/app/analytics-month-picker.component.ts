@@ -10,6 +10,7 @@ const months = [
   selector: "analytics-month-picker",
   standalone: true,
   imports: [IconComponent],
+  styleUrl: "./analytics-month-picker.component.css",
   template: `
     <span class="analytics-month-label" [id]="fieldId() + '-label'">{{ label() }}</span>
     <button class="analytics-month-trigger" type="button" [attr.popovertarget]="fieldId()"

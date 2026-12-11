@@ -1,10 +1,14 @@
-import { Component, EventEmitter, Input, OnChanges, OnDestroy, Output, inject, signal } from "@angular/core";
+import { Component, ElementRef, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, ViewChild, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
+import { AnalyticsMonthPickerComponent } from "./analytics-month-picker.component";
 import { ApiService } from "./api.service";
+import { formatPaymentAmount } from "./finance.types";
+import { IconComponent } from "./icon.component";
 import { PaidWeekComponent } from "./paid-week.component";
 import { Supplier } from "./types";
 
 type PaymentState = "PAID" | "PARTIAL" | "UNPAID" | "UNVERIFIED";
+type PaymentTask = "week" | "excel" | "coverage" | "invoice";
 interface Confirmation {
   as_of: string; paid_amount: string; evidence: string; row_version: number; actor: string;
 }
@@ -46,7 +50,7 @@ interface MonthlyClose {
 @Component({
   selector: "monthly-payments",
   standalone: true,
-  imports: [FormsModule, PaidWeekComponent],
+  imports: [FormsModule, PaidWeekComponent, AnalyticsMonthPickerComponent, IconComponent],
   templateUrl: "./monthly-payments.component.html",
   styleUrl: "./monthly-payments.component.css",
 })
@@ -55,11 +59,16 @@ export class MonthlyPaymentsComponent implements OnChanges, OnDestroy {
   @Input({ required: true }) companies: string[] = [];
   @Input() canWrite = false;
   @Input() suppliers: Supplier[] = [];
+  @Input() changingMonth = false;
+  @Output() monthSelected = new EventEmitter<string>();
   @Output() working = new EventEmitter<boolean>();
+  @ViewChild("taskDialog", { static: true }) private dialog!: ElementRef<HTMLDialogElement>;
+  @ViewChild("invoiceList") private invoiceList?: ElementRef<HTMLDetailsElement>;
   private api = inject(ApiService);
   private controller?: AbortController;
   private editBasis: { date: string; version: number } | null = null;
-  private digits = new Intl.NumberFormat("es-MX");
+  readonly money = formatPaymentAmount;
+  readonly task = signal<PaymentTask | null>(null);
   readonly labels: Record<PaymentState, string> = {
     PAID: "Pagada", PARTIAL: "Pago parcial", UNPAID: "Sin pagar", UNVERIFIED: "Sin confirmar",
   };
@@ -84,35 +93,64 @@ export class MonthlyPaymentsComponent implements OnChanges, OnDestroy {
   complete = false;
   coverageEvidence = "";
 
-  ngOnChanges() {
-    if (!this.companies.includes(this.company)) this.company = this.companies[0] || "";
-    this.reset();
+  ngOnChanges(changes: SimpleChanges) {
+    const company = this.companies.includes(this.company) ? this.company : this.companies[0] || "";
+    if (changes["month"] || this.company !== company) {
+      this.company = company;
+      this.resetContext();
+    }
   }
   ngOnDestroy() { this.controller?.abort(); }
 
-  money(value: string | null): string {
-    if (value === null) return "—";
-    const [whole, fraction = ""] = value.replace(/^-/, "").split(".");
-    return (value.startsWith("-") ? "−" : "") + this.digits.format(BigInt(whole)) + "."
-      + fraction.replace(/0+$/, "").padEnd(2, "0");
-  }
   day(value: string) { return value.slice(0, 10).split("-").reverse().join("/"); }
   private params() {
     return new URLSearchParams({month: this.month, company: this.company, currency: this.currency});
   }
-  reset() {
+  resetContext() {
+    this.dismiss();
+    this.data.set(null);
+    this.notice.set("");
+    this.filterInvoices();
+  }
+  filterInvoices() {
     this.offset = 0;
+    void this.load();
+  }
+  reviewUnverified() {
+    this.scope = "month";
+    this.status = "UNVERIFIED";
+    this.search = "";
+    const list = this.invoiceList?.nativeElement;
+    if (list) {
+      list.open = true;
+      list.querySelector("summary")?.focus();
+    }
+    this.filterInvoices();
+  }
+  openTask(task: PaymentTask) {
+    if (!this.canWrite || this.busy() || this.changingMonth) return;
+    this.error.set("");
+    this.task.set(task);
+    if (!this.dialog.nativeElement.open) this.dialog.nativeElement.showModal();
+    this.dialog.nativeElement.querySelector<HTMLElement>("h2")?.focus();
+  }
+  closeTask(event?: Event) {
+    event?.preventDefault();
+    if (this.busy()) return;
+    this.error.set("");
+    this.dismiss();
+  }
+  private dismiss() {
+    if (this.dialog?.nativeElement.open) this.dialog.nativeElement.close();
+    this.task.set(null);
     this.file = null;
     this.complete = false;
     this.coverageEvidence = "";
     this.editing.set(null);
-    this.notice.set("");
-    void this.load();
   }
   async load() {
     this.controller?.abort();
-    this.data.set(null);
-    if (!this.month || !this.company) return;
+    if (!this.month || !this.company) { this.loading.set(false); return; }
     const controller = this.controller = new AbortController();
     this.loading.set(true);
     this.error.set("");
@@ -126,7 +164,10 @@ export class MonthlyPaymentsComponent implements OnChanges, OnDestroy {
         "GET", undefined, controller.signal);
       if (!controller.signal.aborted) this.data.set(data);
     } catch (error) {
-      if (!controller.signal.aborted) this.error.set(this.message(error));
+      if (!controller.signal.aborted) {
+        this.data.set(null);
+        this.error.set(this.message(error));
+      }
     } finally {
       if (!controller.signal.aborted) this.loading.set(false);
     }
@@ -148,6 +189,7 @@ export class MonthlyPaymentsComponent implements OnChanges, OnDestroy {
     this.error.set("");
     this.confirmations.set([]);
     this.editing.set(row);
+    this.openTask("invoice");
     try {
       const entries = await this.api.request<Confirmation[]>("/finance/payments/invoices/" + row.id + "/history");
       if (this.editing()?.id === row.id) this.confirmations.set(entries);
@@ -184,11 +226,11 @@ export class MonthlyPaymentsComponent implements OnChanges, OnDestroy {
       const reply = await this.api.request<{saved: number}>("/finance/payments/close/confirm-unpaid?" + this.params(),
         "POST", {all_weeks_reviewed: true, fingerprint: close.fingerprint, evidence: this.coverageEvidence.trim()});
       this.complete = false; this.coverageEvidence = "";
-      return reply.saved + " facturas confirmadas sin pagar al cierre.";
+      return reply.saved === 1 ? "1 factura confirmada sin pagar al cierre." : reply.saved + " facturas confirmadas sin pagar al cierre.";
     });
   }
   weekBusy(value: boolean) { this.busy.set(value); this.working.emit(value); }
-  weekRegistered(message: string) { this.notice.set(message); void this.load(); }
+  weekRegistered(message: string) { this.dismiss(); this.notice.set(message); void this.load(); }
   async download() {
     this.error.set("");
     try {
@@ -214,7 +256,8 @@ export class MonthlyPaymentsComponent implements OnChanges, OnDestroy {
         "/finance/payments/worksheet?" + params, "POST", file);
       this.file = null;
       input.value = "";
-      return result.saved + " confirmaciones guardadas · " + result.unchanged + " sin cambios.";
+      const saved = result.saved === 1 ? "1 confirmación guardada" : result.saved + " confirmaciones guardadas";
+      return saved + (result.unchanged ? " · " + result.unchanged + " sin cambios." : ".");
     });
   }
   private async mutate(action: () => Promise<string>) {
@@ -225,6 +268,7 @@ export class MonthlyPaymentsComponent implements OnChanges, OnDestroy {
     this.notice.set("");
     try {
       this.notice.set(await action());
+      this.dismiss();
       await this.load();
     } catch (error) { this.error.set(this.message(error)); }
     finally { this.busy.set(false); this.working.emit(false); }

@@ -1,17 +1,60 @@
-:host { display: block; }
-.payment-panel { display: grid; gap: 1rem; min-width: 0; }
-.controls, .close-title, .detail-heading { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem 1.25rem; }
-.close-title, .detail-heading { align-items: center; justify-content: space-between; }
-label { display: grid; gap: .3rem; }
-h2, h3, p, dl, dd { margin: 0; }
-.close-card, .entry, .batch[open] { padding: 1rem; border: 1px solid var(--border, #d5dde5); border-radius: .75rem; }
-.close-card, .entry, .batch[open] { display: grid; gap: .75rem; }
-.close-card .button, .batch .button { justify-self: start; }
-.amounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 1rem; }
-.amounts dt { font-size: .875rem; color: var(--muted, #475569); }
-.amounts dd { margin-top: .2rem; font-size: 1.2rem; font-weight: 650; font-variant-numeric: tabular-nums; }
-.amounts div:last-child dd { color: var(--primary, #174b9c); }
-.batch summary { cursor: pointer; font-weight: 600; }
-.batch[open] { flex-basis: 100%; }
-.finance-table-scroll { max-height: 32rem; overflow: auto; }
-.number { white-space: nowrap; font-variant-numeric: tabular-nums; }
+:host { display: block; min-width: 0; }
+.payment-panel { display: grid; gap: .875rem; padding-top: .65rem; min-width: 0; }
+.payment-panel :is(h2, h3, p, dl, dd) { margin: 0; }
+.scope-bar { display: flex; align-items: end; flex-wrap: wrap; gap: .625rem; padding: 0; margin: 0; border: 0; min-width: 0; }
+.scope-bar analytics-month-picker { width: 10rem; }
+.scope-bar label { min-width: 5.5rem; }
+label { display: grid; gap: .25rem; min-width: 0; }
+.scope-bar label, .invoice-filters label { font-size: .75rem; font-weight: 600; }
+.scope-bar select { min-height: 36px; padding: .3rem .55rem; }
+.close-card, .invoice-card { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.close-main { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; padding: 1.2rem 1.4rem; }
+.result-title, .actions, .text-action { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
+.result-title h2 { font-size: .98rem; font-weight: 650; color: var(--text); letter-spacing: normal; }
+.close-state { padding: .15rem .5rem; border-radius: 5px; color: #3e536d; background: #eef2f8; font-size: .72rem; font-weight: 600; }
+.close-state.recorded { color: #116249; background: #e6f4eb; }
+p.result-amount { margin: .4rem 0 .1rem; font-size: clamp(1.8rem, 3vw, 2.6rem); font-weight: 700; line-height: 1.14; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
+.result-amount span { color: var(--muted); font-size: .52em; font-weight: 600; letter-spacing: 0; }
+.text-action { min-height: 28px; margin-top: .3rem; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: .85rem; font-weight: 600; }
+.text-action app-icon { width: 14px; height: 14px; }
+summary { cursor: pointer; }
+.calculation { padding: 0 1.4rem; border-top: 1px solid var(--border); }
+.calculation > summary, .invoice-card > summary { padding-block: .75rem; font-weight: 600; }
+.calculation > summary { color: var(--muted); font-size: .85rem; }
+.calculation[open] { padding-bottom: .9rem; }
+.breakdown { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: .7rem; }
+.breakdown dt, .supporting, .context { color: var(--muted); font-size: .83rem; }
+.breakdown dd { margin-top: .2rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+p.supporting { margin-top: .65rem; }
+.invoice-card > summary { padding-inline: 1.4rem; }
+.invoice-body { display: grid; gap: .7rem; min-width: 0; padding: .3rem 1.4rem 1rem; }
+.invoice-body > button, .dialog-body > button { justify-self: start; }
+.invoice-filters { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; }
+.invoice-filters input, .invoice-filters select { width: 100%; }
+.invoice-body .finance-table-scroll { margin: 0; max-height: 32rem; overflow: auto; }
+.number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.payment-dialog { width: min(40rem, calc(100vw - 1.75rem)); max-height: calc(100dvh - 2rem); padding: 0; overflow: hidden; }
+.payment-dialog[open] { display: flex; flex-direction: column; }
+.dialog-head { display: flex; justify-content: space-between; align-items: center; gap: .7rem; flex: none; padding: .75rem 1.2rem; border-bottom: 1px solid var(--border); }
+.dialog-head h2 { margin: 0; font-size: 1.15rem; letter-spacing: -.02em; }
+.dialog-head h2:focus, .dialog-head h2:focus-visible { outline: none; }
+.dialog-body { display: grid; align-content: start; gap: .9rem; min-height: 0; padding: 1.1rem 1.2rem; overflow: auto; }
+.dialog-body label > :is(input:not([type="checkbox"]), select) { width: 100%; }
+.dialog-error { padding: .6rem 1.2rem; }
+.form-footer { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; padding-top: .75rem; border-top: 1px solid var(--border); }
+.form-footer > .subtle:first-child { margin-right: auto; }
+.field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+.acknowledge { display: flex; align-items: flex-start; gap: .6rem; line-height: 1.5; }
+.acknowledge input[type="checkbox"] { flex: none; width: 1rem; height: 1rem; min-height: 0; margin: .15rem 0 0; padding: 0; }
+.file-picker { position: relative; display: flex; align-items: center; gap: .5rem; padding: .55rem .75rem; min-width: 0; overflow-wrap: anywhere; color: var(--accent); border: 1px solid var(--border-strong); border-radius: var(--radius-control); }
+.file-picker app-icon { width: 1rem; height: 1rem; flex: none; }
+.file-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.file-picker:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 550px) {
+  .close-main, .calculation, .invoice-card > summary, .invoice-body { padding-inline: .9rem; }
+  .scope-bar { display: grid; grid-template-columns: minmax(8rem, 1.4fr) repeat(2, minmax(4rem, 1fr)); }
+  .scope-bar analytics-month-picker, .scope-bar label { width: 100%; min-width: 0; }
+  .invoice-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .invoice-filters :first-child { grid-column: 1 / -1; }
+  .field-pair { grid-template-columns: 1fr; }
+}

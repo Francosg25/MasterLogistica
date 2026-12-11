@@ -14,7 +14,7 @@
 }
 .analytics-months { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .analytics-dimensions { display: grid; grid-template-columns: minmax(80px, 1fr) minmax(110px, 1.3fr) minmax(72px, .8fr) minmax(65px, .7fr); gap: 8px; }
-.workspace .analytics-filters label, .workspace .breakdown-tools label, .analytics-filter-field, .analytics-month-label {
+.workspace .analytics-filters label, .workspace .breakdown-tools label, .analytics-filter-field {
   color: #3d536a; font-size: 12px; font-weight: 650; gap: 4px; min-width: 0;
 }
 .analytics-filter-field { display: grid; }
@@ -22,27 +22,6 @@
   width: 100%; min-width: 0; min-height: 36px; padding: 6px 8px;
   border-radius: 7px; background: #f8fafc; color: var(--text); font-size: 12px;
 }
-analytics-month-picker { display: grid; gap: 4px; min-width: 0; }
-.analytics-month-trigger {
-  display: flex; justify-content: space-between; align-items: center; gap: 6px; min-height: 36px;
-  min-width: 0; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 7px;
-  background: #f8fafc; color: var(--text); font: inherit; font-size: 12px; text-align: left;
-}
-.analytics-month-trigger > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.analytics-month-trigger app-icon { flex: 0 0 15px; width: 15px; height: 15px; color: #486787; }
-.analytics-month-trigger:hover:not(:disabled), .analytics-month-trigger:has(+ :popover-open) { border-color: #a9c4e7; background: #edf4fc; }
-.analytics-month-popover {
-  width: min(15rem, calc(100vw - 16px)); padding: 10px; border: 1px solid var(--border-strong);
-  border-radius: 9px; background: var(--surface); color: var(--text); box-shadow: 0 8px 22px #152e4b29;
-}
-@supports (position-area: bottom span-right) {
-  .analytics-month-popover {
-    inset: auto; margin: 4px 0; position-area: bottom span-right; align-self: start; justify-self: start;
-    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-  }
-}
-.analytics-month-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(74px, .65fr); gap: 8px; }
-.analytics-month-popover footer { display: flex; justify-content: end; gap: 5px; padding-top: 8px; }
 .analytics-reference-search > span { position: relative; }
 .analytics-reference-search app-icon {
   position: absolute; inset-inline-start: 9px; top: 50%; transform: translateY(-50%);
