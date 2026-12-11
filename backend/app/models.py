@@ -399,6 +399,23 @@ class Invoice(IdentityMixin, VersionedMixin, Base):
     )
 
 
+class InvoicePayment(VersionedMixin, Base):
+    """Documented cumulative amount paid to the supplier at a particular date."""
+
+    __tablename__ = "invoice_payments"
+    invoice_id: Mapped[UUID] = mapped_column(
+        ForeignKey("invoices.id", ondelete="RESTRICT"), primary_key=True
+    )
+    as_of: Mapped[date] = mapped_column(Date, primary_key=True)
+    paid_amount: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    evidence: Mapped[str] = mapped_column(String(200))
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    __table_args__ = (
+        finite_check("ck_invoice_payment_amount", "paid_amount", nonnegative=True),
+        CheckConstraint("length(btrim(evidence)) > 0", name="ck_invoice_payment_evidence"),
+    )
+
+
 class InvoiceLine(IdentityMixin, Base):
     __tablename__ = "invoice_lines"
     invoice_id: Mapped[UUID] = mapped_column(ForeignKey("invoices.id", ondelete="RESTRICT"))

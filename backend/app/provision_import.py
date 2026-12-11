@@ -2,7 +2,6 @@
 
 import base64
 import hashlib
-import io
 import json
 import re
 import unicodedata
@@ -10,8 +9,6 @@ from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Annotated, Literal
-from xml.sax.saxutils import escape
-from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field, ValidationError
@@ -39,7 +36,7 @@ from app.models import (
 )
 from app.references import normalize_reference
 from app.schemas import ProvisionCreate, Schema
-from app.xlsx import NS, open_workbook
+from app.xlsx import open_workbook, simple_workbook
 
 router = APIRouter(prefix="/api/v1/finance/provisions/import", tags=["Finance"])
 HEADERS = {
@@ -644,42 +641,8 @@ def confirm(data: ImportConfirmation, session: DB, user: FinanceWriter, request:
 
 @router.get("/template")
 def template(user: FinanceWriter):
-    ns = NS["s"]
-    office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-    package = "http://schemas.openxmlformats.org/package/2006/relationships"
-    cells = "".join(
-        f'<c r="{chr(65 + i)}1" t="inlineStr"><is><t>{escape(names[0])}</t></is></c>'
-        for i, names in enumerate(HEADERS.values())
-    )
-    output = io.BytesIO()
-    with ZipFile(output, "w", ZIP_DEFLATED) as book:
-        book.writestr(
-            "[Content_Types].xml",
-            """
-          <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-            <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-            <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-            <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-          </Types>""",
-        )
-        book.writestr(
-            "_rels/.rels",
-            f'<Relationships xmlns="{package}"><Relationship Id="r1" Type="{office}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
-        )
-        book.writestr(
-            "xl/workbook.xml",
-            f'<workbook xmlns="{ns}" xmlns:r="{office}"><sheets><sheet name="Provisiones" sheetId="1" r:id="r1"/></sheets></workbook>',
-        )
-        book.writestr(
-            "xl/_rels/workbook.xml.rels",
-            f'<Relationships xmlns="{package}"><Relationship Id="r1" Type="{office}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
-        )
-        book.writestr(
-            "xl/worksheets/sheet1.xml",
-            f'<worksheet xmlns="{ns}"><sheetData><row r="1">{cells}</row></sheetData></worksheet>',
-        )
     return Response(
-        output.getvalue(),
+        simple_workbook("Provisiones", [[names[0] for names in HEADERS.values()]]),
         media_type=MIME,
         headers={"Content-Disposition": 'attachment; filename="Plantilla_Provisiones.xlsx"'},
     )

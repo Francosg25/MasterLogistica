@@ -15,7 +15,7 @@ from app.master_sequences import backfill_master_sec_v1
 from app.models import Base, MasterPendingWorkbook, ReferenceCounter, Supplier, User
 from app.storage_types import ExactNumeric
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 LOCAL_TENANT = UUID("f0000000-0000-0000-0000-000000000001")
 LOCAL_USER = UUID("f0000000-0000-0000-0000-000000000002")
 LOCAL_SUPPLIER = UUID("f0000000-0000-0000-0000-000000000003")
@@ -266,6 +266,11 @@ def initialize_local(engine, session_factory):
                 tables.add(pending_table)
                 connection.exec_driver_sql("UPDATE local_schema_version SET version = 8")
                 version = [8]
+            if version == [8]:
+                local_metadata().tables["invoice_payments"].create(connection, checkfirst=True)
+                tables.add("invoice_payments")
+                connection.exec_driver_sql("UPDATE local_schema_version SET version = 9")
+                version = [9]
             if version != [SCHEMA_VERSION]:
                 raise ValueError(
                     "La versión de la base local requiere una actualización explícita; conserva el archivo."

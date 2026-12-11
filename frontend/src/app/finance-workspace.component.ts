@@ -19,6 +19,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from "@angular/forms";
 import { Breakdown, InvoiceSelection, UNASSIGNED, validAnalyticsPeriod } from "./analytics.types";
 import { ApiError, ApiService } from "./api.service";
 import { ColumnSelections, ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
+import { MonthlyPaymentsComponent } from "./monthly-payments.component";
 import { InvoiceImportComponent } from "./invoice-import.component";
 import { InvoiceReconcileBatchComponent } from "./invoice-reconcile-batch.component";
 import { ProvisionImportComponent, ProvisionImportResult } from "./provision-import.component";
@@ -87,7 +88,7 @@ const unassignedLabels: Record<string, string> = {
 @Component({
   selector: "finance-workspace",
   standalone: true,
-  imports: [ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, InvoiceReconcileBatchComponent, ProvisionImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
+  imports: [ReactiveFormsModule, NgTemplateOutlet, MonthlyPaymentsComponent, InvoiceImportComponent, InvoiceReconcileBatchComponent, ProvisionImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
   templateUrl: "./finance-workspace.component.html",
 })
 export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {

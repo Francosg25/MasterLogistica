@@ -76,6 +76,7 @@
           required
       /></label>
     }
+    @if (!(reportOpen() && reportTab() === 'payments' && canReadInvoices && !demo)) {
     <label class="finance-search"
       >{{ financeList ? (section === 'invoices' ? 'Buscar facturas' : 'Buscar provisiones') : 'Referencia' }}
       <input type="search" [formControl]="section === 'invoices' && reportOpen() ? filters.controls.report_q : filters.controls.q"
@@ -99,6 +100,7 @@
           }
         </select></label
       >
+    }
     }
     @if (section === "history") {
       <label
@@ -741,12 +743,15 @@
   }
   @if (reportOpen() && report(); as data) {
     <section class="finance-report" aria-label="Reporte de conciliación">
+      <div class="segmented-tabs report-tabs" aria-label="Vistas del reporte"><button [attr.aria-pressed]="reportTab() === 'balances'" (click)="reportTab.set('balances')" [disabled]="busy()">Estado de provisiones</button><button [attr.aria-pressed]="reportTab() === 'movements'" (click)="reportTab.set('movements')" [disabled]="busy()">Facturas aplicadas</button>@if (canReadInvoices && !demo) {<button [attr.aria-pressed]="reportTab() === 'payments'" (click)="reportTab.set('payments')" [disabled]="busy()">Pagos y cierre</button>}</div>
+      @if (reportTab() === 'payments' && canReadInvoices && !demo) {
+        <monthly-payments [month]="data.month" [companies]="catalogs.company_codes" [suppliers]="suppliers" [canWrite]="canWrite" (working)="busy.set($event)" />
+      } @else {
       <div class="report-overview">
         <div><strong>{{ data.month.slice(0, 7) }}</strong><span>{{ reportCount('live') }} {{ reportCount('live') === 1 ? 'viva' : 'vivas' }} · {{ reportCount('CLOSED') }} {{ reportCount('CLOSED') === 1 ? 'liquidada' : 'liquidadas' }}</span></div>
         <button class="button secondary" (click)="exportReport()" [disabled]="busy() || demo">Descargar CSV para Excel</button>
       </div>
       <div class="finance-summary">@for (total of data.totals; track total.currency) {<div><span class="currency-label">{{ total.currency }}</span><span>Aplicado en el mes <strong>{{ money(total.released_amount) }}</strong></span><span class="live-balance">Saldo pendiente <strong>{{ money(total.closing_amount) }}</strong></span></div>}</div>
-      <div class="segmented-tabs report-tabs" aria-label="Vistas del reporte"><button [attr.aria-pressed]="reportTab() === 'balances'" (click)="reportTab.set('balances')">Estado de provisiones</button><button [attr.aria-pressed]="reportTab() === 'movements'" (click)="reportTab.set('movements')">Facturas aplicadas</button></div>
       @if (reportTab() === 'balances') {
         <p class="hint">Viva: tiene saldo pendiente. Viva · parcial: ya recibió facturas. Liquidada: saldo en cero. Los saldos pendientes pasan al siguiente mes.</p>
         <div class="finance-table-scroll"><table class="finance-table report-balances"><thead><tr><th>Referencia</th><th>Proveedor / concepto</th><th>Fecha de provisión</th><th>Moneda</th><th class="number">Provisionado</th><th class="number">Aplicado este mes</th><th class="number">Saldo pendiente</th><th>Estado al cierre</th></tr></thead><tbody>
@@ -761,6 +766,7 @@
         </tbody></table></div>
       }
       @if (data.pending_invoices.length) {<details class="report-pending"><summary>{{ data.pending_invoices.length }} movimientos de factura con importe pendiente de aplicar</summary><p class="hint">La factura está registrada. Revisa si falta una provisión compatible o su tipo de cambio.</p><div class="finance-table-scroll"><table class="finance-table"><thead><tr><th>Referencia</th><th>Factura</th><th>Concepto</th><th>Mes</th><th class="number">Pendiente</th></tr></thead><tbody>@for (m of data.pending_invoices; track $index) {<tr><td>{{ m.reference }}</td><td>{{ m.invoice_number }}</td><td>{{ conceptLabel(m.charge_code || '') }}</td><td>{{ m.period_month.slice(0, 7) }}</td><td class="number">{{ money(m.amount) }} {{ m.currency }}</td></tr>}</tbody></table></div></details>}
+      }
     </section>
   }
 

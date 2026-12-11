@@ -1,0 +1,117 @@
+<section aria-label="Pagos y cierre mensual" class="payment-panel">
+  <div class="controls">
+    <label>Empresa del cierre<select [(ngModel)]="company" (ngModelChange)="reset()" [disabled]="busy()">
+      @for (code of companies; track code) { <option [value]="code">{{ code }}</option> }
+    </select></label>
+    <label>Moneda del cierre<select [(ngModel)]="currency" (ngModelChange)="reset()" [disabled]="busy()">
+      <option>USD</option><option>MXN</option>
+    </select></label>
+  </div>
+  @if (error()) { <p role="alert" class="error">{{ error() }}</p> }
+  @if (notice()) { <p role="status" class="success">{{ notice() }}</p> }
+  @if (loading()) { <p role="status">Consultando el cierre…</p> }
+  @if (data(); as close) {
+    <div class="close-card">
+      <div class="close-title"><h2>Resultado de {{ month.slice(5, 7) }}/{{ month.slice(0, 4) }}</h2>
+        @if (close.result === null) { <span class="finance-status">Provisional</span> }
+        @else if (close.recorded?.fingerprint === close.fingerprint) { <span class="finance-status settled">Registrado</span> }
+      </div>
+      <dl class="amounts">
+        <div><dt>Gasto facturado pendiente</dt><dd>{{ money(close.outstanding) }}</dd></div>
+        <div><dt>+ Provisión al cierre</dt><dd>{{ money(close.provision) }}</dd></div>
+        <div><dt>− Provisión del mes anterior</dt><dd>{{ money(close.prior_provision) }}</dd></div>
+        <div><dt>{{ close.result === null ? 'Subtotal confirmado' : 'Resultado del mes' }}</dt>
+          <dd>{{ money(close.result ?? close.confirmed_subtotal) }} {{ close.currency }}</dd></div>
+      </dl>
+      <p>Facturación registrada del mes <strong>{{ money(close.billed) }} {{ close.currency }}</strong> ·
+        Pagos confirmados de esas facturas <strong>{{ money(close.verified_paid) }} {{ close.currency }}</strong></p>
+      @if (close.counts.UNVERIFIED) {
+        <p class="notice">{{ close.counts.UNVERIFIED }} {{ close.counts.UNVERIFIED === 1 ? 'factura por' : 'facturas por' }} {{ money(close.unverified) }} {{ close.currency }}
+          {{ close.counts.UNVERIFIED === 1 ? 'necesita' : 'necesitan' }} confirmación de pago para registrar el resultado.</p>
+        @if (canWrite) {
+          <details><summary>Confirmar pendientes después de revisar todas las semanas</summary>
+            <label><input type="checkbox" [(ngModel)]="complete" />
+              Confirmo que revisé todos los pagos de {{ company }} en {{ currency }} hasta el fin del mes, incluidos los pagos parciales.</label>
+            <label>Semanas o reporte revisado<input [(ngModel)]="coverageEvidence" maxlength="200" /></label>
+            <button class="button secondary" [disabled]="busy() || !complete || !coverageEvidence.trim()" (click)="certify(close)">
+              Confirmar {{ close.counts.UNVERIFIED }} sin pagar al cierre</button>
+          </details>
+        }
+      }
+      @if (close.recorded; as saved) {
+        <p>Último cierre registrado por {{ saved.recorded_by }} el {{ day(saved.recorded_at) }} ·
+          Versión {{ saved.revision }} · {{ money(saved.result) }} {{ close.currency }}</p>
+      }
+      @if (canWrite && close.result !== null && close.recorded?.fingerprint !== close.fingerprint) {
+        <button type="button" class="button primary" (click)="record(close)" [disabled]="busy()">
+          {{ close.recorded ? 'Registrar cierre actualizado' : 'Registrar cierre del mes' }}</button>
+      }
+    </div>
+    <div class="detail-heading"><h3>Facturas al corte</h3>
+      @if (canWrite) {
+        <paid-week [company]="company" [currency]="currency" [suppliers]="suppliers" (working)="weekBusy($event)" (registered)="weekRegistered($event)" />
+        <details class="batch">
+          <summary>Cargar pagos desde Excel</summary>
+          <p>Completa la fecha de corte, el pagado acumulado y el comprobante. Escribe 0 para confirmar una factura sin pagar. Las filas en blanco se omiten.</p>
+          <button type="button" class="button secondary" (click)="download()">Descargar Excel de facturas</button>
+          <label>Archivo de pagos<input #workbook type="file" accept=".xlsx" [disabled]="busy()"
+            (change)="file = workbook.files?.item(0) ?? null" /></label>
+          <button type="button" class="button primary" [disabled]="!file || busy()" (click)="upload(workbook)">Registrar pagos del Excel</button>
+        </details>
+      }
+    </div>
+    <form class="controls" (ngSubmit)="reset()">
+      <label>Facturas a consultar<select name="scope" [(ngModel)]="scope" (ngModelChange)="reset()" [disabled]="busy()">
+        <option value="month">Del mes contable</option><option value="portfolio">De todos los meses hasta el corte</option>
+      </select></label>
+      <label>Estado del pago<select name="status" [(ngModel)]="status" (ngModelChange)="reset()" [disabled]="busy()">
+        <option value="">Todos</option><option value="UNVERIFIED">Sin confirmar</option>
+        <option value="UNPAID">Sin pagar</option><option value="PARTIAL">Pago parcial</option><option value="PAID">Pagada</option>
+      </select></label>
+      <label>Buscar factura<input name="q" type="search" [(ngModel)]="search" placeholder="Folio o proveedor" maxlength="160" /></label>
+      <button type="submit" class="button secondary" [disabled]="busy()">Buscar</button>
+    </form>
+    @if (editing(); as row) {
+      <form class="entry" (ngSubmit)="save(row)">
+        <h3>Confirmar pago · {{ row.folio }}</h3>
+        <p>{{ row.supplier }} · Importe de la factura {{ money(row.amount) }} {{ currency }}</p>
+        @if (confirmations().length) {
+          <details><summary>Confirmaciones registradas</summary>
+            @for (entry of confirmations(); track entry.as_of) {
+              <p><button type="button" class="button subtle" (click)="selectConfirmation(entry)">{{ day(entry.as_of) }}</button>
+                {{ money(entry.paid_amount) }} {{ currency }} · {{ entry.evidence }} · {{ entry.actor }}</p>
+            }
+          </details>
+        }
+        <div class="controls">
+          <label>Fecha de corte<input type="date" name="asOf" [(ngModel)]="date" required /></label>
+          <label>Pagado acumulado ({{ currency }})<input type="text" name="amount" inputmode="decimal" [(ngModel)]="paid" required /></label>
+          <button type="button" class="button subtle" (click)="paid = '0'">Sin pagar</button>
+          <button type="button" class="button subtle" (click)="paid = row.amount">Pago completo</button>
+          <label>Comprobante o reporte de Cuentas por Pagar<input type="text" name="evidence" [(ngModel)]="evidence" required maxlength="200" /></label>
+          <button type="submit" class="button primary" [disabled]="busy() || !date || !paid.trim() || !evidence.trim()">Guardar confirmación</button>
+          <button type="button" class="button subtle" (click)="editing.set(null)" [disabled]="busy()">Cancelar</button>
+        </div>
+      </form>
+    }
+    <div class="finance-table-scroll"><table class="finance-table">
+      <thead><tr><th>Factura / proveedor</th><th>Mes contable</th><th>Facturado</th><th>Pagado</th><th>Por pagar</th><th>Estado del pago</th>
+        @if (canWrite) { <th>Acción</th> }</tr></thead>
+      <tbody>
+        @for (row of close.items; track row.id) {
+          <tr><td><strong>{{ row.folio }}</strong><small>{{ row.supplier }}</small></td><td>{{ row.period.slice(0, 7) }}</td>
+            <td class="number">{{ money(row.amount) }}</td><td class="number">{{ money(row.paid_amount) }}</td><td class="number">{{ money(row.outstanding) }}</td>
+            <td><span class="finance-status" [class.settled]="row.status === 'PAID'">{{ labels[row.status] }}</span>
+              @if (row.as_of) { <small>{{ day(row.as_of) }} · {{ row.evidence }}</small> }</td>
+            @if (canWrite) { <td><button type="button" class="button subtle" (click)="edit(row)" [disabled]="busy()">Confirmar pago</button></td> }
+          </tr>
+        } @empty { <tr><td [attr.colspan]="canWrite ? 7 : 6">Sin facturas para esta selección.</td></tr> }
+      </tbody>
+    </table></div>
+    @if (close.total > pageSize) { <div class="finance-pagination">
+      <button type="button" class="button subtle" [disabled]="!offset || busy()" (click)="page(-1)">Anterior</button>
+      <span>{{ offset + 1 }}–{{ offset + close.items.length }} de {{ close.total }}</span>
+      <button type="button" class="button subtle" [disabled]="offset + close.items.length >= close.total || busy()" (click)="page(1)">Siguiente</button>
+    </div> }
+  }
+</section>

@@ -197,6 +197,7 @@ def audit_event(
     before=None,
     after=None,
     rule_version=RULE,
+    idempotency_key=None,
 ):
     session.add(
         ReconciliationLog(
@@ -213,6 +214,7 @@ def audit_event(
             before_values=financial_json(before or {}),
             after_values=financial_json(after or {}),
             request_id=UUID(request.state.request_id),
+            idempotency_key=idempotency_key,
         )
     )
 

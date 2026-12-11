@@ -1,0 +1,46 @@
+<details><summary>Cargar semana de facturas pagadas</summary>
+  <div class="intake">
+    <p>Elige la semana que Tesorería archivó como pagada. Se revisan sus carpetas MXG o MXT y sus proveedores.</p>
+    <div class="week-files">
+      <label>Carpeta semanal<input type="file" #folder webkitdirectory multiple [disabled]="busy()" (change)="choose(folder, archive)" /></label>
+      <label>Archivo ZIP de la semana<input type="file" #archive accept=".zip" [disabled]="busy()" (change)="choose(archive, folder)" /></label>
+      <label>Fecha efectiva de pago o corte confirmado<input type="date" [(ngModel)]="asOf" (ngModelChange)="plan.set(null)" [disabled]="busy()" /></label>
+    </div>
+    <p class="hint">Si la semana cruza dos meses, selecciona para cada fecha las facturas que ya estaban pagadas ese día.</p>
+    @if (source) { <strong>{{ source }} · {{ company }} · {{ currency }}</strong> }
+    @if (folders.length) {
+      <details><summary>Equivalencias de proveedor</summary><div class="week-files">
+        @for (vendor of folders; track vendor) {
+          <label>{{ vendor }}<select [(ngModel)]="aliases[vendor]" (ngModelChange)="plan.set(null)" [disabled]="busy()">
+            <option value="">Detectar por documento y layout</option>
+            @for (supplier of suppliers; track supplier.id) { <option [value]="supplier.id">{{ supplier.legal_name }}</option> }
+          </select></label>
+        }
+      </div></details>
+    }
+    <button class="button secondary" [disabled]="busy() || !source || !asOf" (click)="preview()">Revisar semana</button>
+    @if (busy()) { <p role="status">Procesando la semana…</p> }
+    @if (error()) { <p role="alert" class="error">{{ error() }}</p> }
+    @if (plan(); as result) {
+      <p>{{ result.rows.length }} facturas identificadas · {{ result.review.length }} archivos por revisar</p>
+      @if (result.review.length) {
+        <details><summary>Archivos por revisar</summary>
+          <ul>@for (issue of result.review.slice(0, 20); track $index) { <li>{{ issue.path }} · {{ issue.reason }}</li> }</ul>
+          <button class="button subtle" (click)="exportReview(result)">Descargar revisión completa</button>
+        </details>
+      }
+      @if (result.rows.length) {
+        <button type="button" class="button subtle" (click)="exportMatches(result)">Descargar facturas identificadas</button>
+        <div class="choices">
+          @for (row of result.rows; track row.id) {
+            <label class="pick" [title]="row.paths.join('\n')">
+              <input type="checkbox" [checked]="row.already || selected().has(row.id)" [disabled]="busy() || row.already" (change)="toggle(row)" />
+              {{ row.folio }} · {{ row.supplier }} · {{ row.amount }} {{ currency }} {{ row.already ? '· Ya pagada' : '' }}
+            </label>
+          }
+        </div>
+        <button class="button primary" [disabled]="busy() || !selected().size" (click)="register(result)">Registrar {{ selected().size }} {{ selected().size === 1 ? 'como pagada' : 'como pagadas' }}</button>
+      }
+    }
+  </div>
+</details>

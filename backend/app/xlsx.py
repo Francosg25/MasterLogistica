@@ -7,7 +7,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from xml.etree import ElementTree as ET
-from zipfile import BadZipFile, ZipFile
+from xml.sax.saxutils import escape, quoteattr
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 MAX_FILE = 10 * 1024 * 1024
 MAX_MASTER_FILE = 128 * 1024 * 1024
@@ -177,3 +178,48 @@ def open_workbook(content: bytes | Path):
             yield Workbook(archive)
         except (KeyError, IndexError, TypeError, ET.ParseError, BadZipFile, RuntimeError):
             raise ValueError("No se pudo leer la estructura del XLSX") from None
+
+
+def simple_workbook(sheet_name, rows):
+    """Write a single small worksheet as literal text, preserving folios and leading zeros."""
+    ns = NS["s"]
+    office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    package = "http://schemas.openxmlformats.org/package/2006/relationships"
+    sheet_rows = []
+    for number, values in enumerate(rows, 1):
+        cells = []
+        for index, value in enumerate(values):
+            address = f"{chr(65 + index)}{number}"
+            if value is not None:
+                cells.append(
+                    f'<c r="{address}" t="inlineStr"><is><t>{escape(str(value))}</t></is></c>'
+                )
+        sheet_rows.append(f'<row r="{number}">{"".join(cells)}</row>')
+    output = io.BytesIO()
+    with ZipFile(output, "w", ZIP_DEFLATED) as book:
+        book.writestr(
+            "[Content_Types].xml",
+            """
+          <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+            <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+            <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+            <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+          </Types>""",
+        )
+        book.writestr(
+            "_rels/.rels",
+            f'<Relationships xmlns="{package}"><Relationship Id="r1" Type="{office}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        )
+        book.writestr(
+            "xl/workbook.xml",
+            f'<workbook xmlns="{ns}" xmlns:r="{office}"><sheets><sheet name={quoteattr(sheet_name)} sheetId="1" r:id="r1"/></sheets></workbook>',
+        )
+        book.writestr(
+            "xl/_rels/workbook.xml.rels",
+            f'<Relationships xmlns="{package}"><Relationship Id="r1" Type="{office}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        )
+        book.writestr(
+            "xl/worksheets/sheet1.xml",
+            f'<worksheet xmlns="{ns}"><sheetData>{"".join(sheet_rows)}</sheetData></worksheet>',
+        )
+    return output.getvalue()

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { strToU8, zipSync } from "fflate";
 import { test, expect, Page } from "@playwright/test";
 import { demoCatalogs } from "../src/app/demo";
 import { demoReport, demoInvoices, demoHistory } from "../src/app/finance-demo";
@@ -491,6 +492,95 @@ test("finance column menus filter both lists and let users recover from an empty
     await expect(filter).toBeVisible();
     await expect(filter).not.toHaveClass(/active-filter/);
   }
+});
+
+test("supplier payments complete the monthly close and can be recorded from the report", async ({ page }) => {
+  await setup(page);
+  let confirmed = false;
+  let recorded = false;
+  await page.route("**/api/v1/finance/payments/**", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname.endsWith("/history")) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith("/invoices/f1")) {
+      expect(req.postDataJSON()).toMatchObject({paid_amount: "25.0001", evidence: "Reporte AP", expected_version: null});
+      confirmed = true;
+      return route.fulfill({json: {changed: true}});
+    }
+    if (url.pathname.endsWith("/close/record")) {
+      expect(req.postDataJSON()).toEqual({fingerprint: "con-pago", revision: 0});
+      recorded = true;
+      return route.fulfill({json: {revision: 1}});
+    }
+    expect(url.searchParams.get("currency")).toBe("USD");
+    const month = url.searchParams.get("month")!;
+    return route.fulfill({json: {
+      month, prior_month: "2026-09-01", currency: "USD", company: "MXG",
+      counts: {PAID: 0, PARTIAL: +confirmed, UNPAID: 0, UNVERIFIED: +!confirmed},
+      billed: "100.0001", verified_paid: confirmed ? "25.0001" : "0", outstanding: confirmed ? "75" : "0",
+      unverified: confirmed ? "0" : "100.0001", prior_provision: "30", provision: "80",
+      confirmed_subtotal: confirmed ? "125" : "50", result: confirmed ? "125" : null,
+      fingerprint: confirmed ? "con-pago" : "sin-confirmar", total: 1,
+      recorded: recorded ? {revision: 1, result: "125", fingerprint: "con-pago", recorded_at: "2026-11-01", recorded_by: "Finanzas"} : null,
+      items: [{id: "f1", folio: "F-0032", supplier: "Proveedor de prueba", period: month, amount: "100.0001",
+        paid_amount: confirmed ? "25.0001" : null, outstanding: confirmed ? "75" : null,
+        status: confirmed ? "PARTIAL" : "UNVERIFIED", as_of: confirmed ? "2026-10-20" : null, evidence: null, row_version: confirmed ? 1 : null}],
+    }});
+  });
+  await section(page, "Provisiones");
+  await page.getByRole("button", { name: "Ver reporte de este mes", exact: true }).click();
+  await page.getByRole("button", { name: "Pagos y cierre", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Pagos y cierre mensual" });
+  await expect(panel.locator("tbody").getByText("Sin confirmar", {exact: true})).toBeVisible();
+  await expect(panel.getByRole("button", {name: "Registrar cierre del mes"})).toHaveCount(0);
+  await panel.getByRole("button", {name: "Confirmar pago", exact: true}).click();
+  await panel.getByLabel("Pagado acumulado (USD)", {exact: true}).fill("25.0001");
+  await panel.getByLabel("Comprobante o reporte de Cuentas por Pagar").fill("Reporte AP");
+  await panel.getByRole("button", {name: "Guardar confirmación"}).click();
+  await expect(panel.getByText("125.00 USD", {exact: true})).toBeVisible();
+  await panel.getByRole("button", {name: "Registrar cierre del mes"}).click();
+  await expect(panel.getByText("Registrado", {exact: true})).toBeVisible();
+});
+
+test("review a paid week ZIP with nested documents and select which invoices to settle", async ({ page }) => {
+  await setup(page);
+  const rows = [
+    {id:"first", folio:"A-101", supplier:"Proveedor", amount:"100.22", paths:["Semana/MXG/Proveedor/A-101.xml"], already:false},
+    {id:"other", folio:"A-102", supplier:"Proveedor", amount:"50.00", paths:["Semana/MXG/Proveedor/A-102.pdf"], already:false},
+  ];
+  await page.route("**/api/v1/finance/payments/**", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname.endsWith("/weeks/preview")) {
+      const body = req.postDataJSON();
+      expect(body.as_of).toBe("2026-10-04");
+      expect(body.files).toHaveLength(2);
+      expect(body.files.find((f: any) => f.path.endsWith("A-102.pdf")).content).toBeUndefined();
+      expect(body.files.some((f: any) => f.path.endsWith("docs.zip/A-101.xml") && f.content)).toBe(true);
+      return route.fulfill({json:{rows, review:[], folders:["Proveedor"], fingerprint:"semana-v1"}});
+    }
+    if (url.pathname.endsWith("/weeks/confirm")) {
+      expect(req.postDataJSON().selected).toEqual(["first"]);
+      return route.fulfill({json:{saved:1,unchanged:0}});
+    }
+    return route.fulfill({json:{
+      month:"2026-10-01",company:"MXG",currency:"USD",prior_month:"2026-09-01",
+      counts:{UNVERIFIED:2,PAID:0,UNPAID:0,PARTIAL:0}, billed:"150.22",verified_paid:"0",outstanding:"0",unverified:"150.22",
+      provision:"0",prior_provision:"0",confirmed_subtotal:"0",result:null,items:[],total:0,fingerprint:"mes",recorded:null,
+    }});
+  });
+  await section(page,"Provisiones");
+  await page.getByRole("button",{name:"Ver reporte de este mes",exact:true}).click();
+  await page.getByRole("button",{name:"Pagos y cierre",exact:true}).click();
+  await page.getByText("Cargar semana de facturas pagadas",{exact:true}).click();
+  const archive = zipSync({"Semana/MXG/Proveedor/docs.zip":zipSync({"A-101.xml":strToU8("<invoice/>")}),
+    "Semana/MXG/Proveedor/A-102.pdf":strToU8("documento de ejemplo")});
+  await page.getByLabel("Archivo ZIP de la semana").setInputFiles({name:"Semana.zip",mimeType:"application/zip",buffer:Buffer.from(archive)});
+  await page.getByLabel("Fecha efectiva de pago o corte confirmado").fill("2026-10-04");
+  await page.getByRole("button",{name:"Revisar semana"}).click();
+  await page.getByRole("checkbox",{name:/A-102/}).uncheck();
+  await page.getByRole("button",{name:"Registrar 1 como pagada"}).click();
+  await expect(page.getByRole("status")).toContainText("1 factura registrada como pagada");
 });
 
 test("carry-forward totals and full report export", async ({ page }) => {

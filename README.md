@@ -23,7 +23,7 @@ La propuesta basada en las tecnologías permitidas indicadas por el usuario es *
 
 La navegación superior conecta Referencias, Métricas, Consolidar, Provisiones, Facturas y Reporte mensual. Inicio es un índice de masters por responsable: permite buscar una hoja y abrir sus registros con un clic. **Ctrl + K** abre la búsqueda de referencias. La ficha reúne la operación, su familia de movimientos y las finanzas. Desde ella puedes crear un movimiento numerado o iniciar una provisión/factura con la referencia capturada.
 
-Los cinco masters conservan sus columnas. La selección contiene únicamente MAG, ALEXA, DENI, ANDREA y NAT. El esquema local actual es **7**; la migración corporativa es **0011_reference_families**. Consulta [arquitectura y alcance](docs/centro-referencias.md).
+Los cinco masters conservan sus columnas. La selección contiene únicamente MAG, ALEXA, DENI, ANDREA y NAT. El esquema local actual es **9** y la migración corporativa es **0013_invoice_payments**. Consulta [arquitectura y alcance](docs/centro-referencias.md).
 
 ## Métricas de logística
 
@@ -465,6 +465,22 @@ Esta mejora utiliza los campos de moneda y evidencia existentes; se activa al ac
 
 ### Permisos e historial
 
+#### Pagos a proveedores y registro del mes
+
+En **Reporte mensual → Pagos y cierre**, selecciona el mes, la empresa y la moneda. El mes corresponde al periodo contable de las facturas registradas. Al importar el consolidado se toma de `MOUTH` y del año de la hoja. El gasto de las facturas importadas usa `USD AMOUNT`. Para una factura capturada manualmente, el importe a liquidar incluye los impuestos registrados.
+
+**Cargar semana de facturas pagadas** lee la carpeta compartida o su ZIP desde el equipo del usuario. Selecciona la carpeta de la semana que contiene **MXG** o **MXT** y las subcarpetas por proveedor. Indica la fecha efectiva de pago o un corte confirmado por Tesorería. Si la semana incluye dos meses, puedes seleccionar grupos distintos de facturas para cada fecha.
+
+La revisión cruza empresa, proveedor y folio. Reconoce el XML de factura, los PDF identificables por nombre y los folios que los layouts de proveedores vinculan a una referencia. Lee los ZIP internos y agrupa documentos del mismo folio. Puedes indicar la equivalencia de una carpeta con un proveedor del catálogo y descargar los archivos pendientes de aclaración. Al confirmar, guarda el importe de la factura en la moneda registrada, la fecha y la ruta de la evidencia. Volver a leer la misma semana indica cuáles ya estaban pagadas. El navegador usa `fflate` para abrir los paquetes. Solo transmite los nombres de los PDF y el contenido de los XML y layouts necesarios.
+
+Una semana por sí sola acredita los pagos identificados en esa entrega. Tras revisar todas las semanas y los pagos parciales de la empresa y moneda, **Confirmar pendientes después de revisar todas las semanas** permite documentar en conjunto cuáles seguían sin pagar al último día del mes.
+
+En **Confirmar pago** indica la fecha, el importe pagado acumulado en la moneda de la factura y el comprobante o reporte de Cuentas por Pagar. Un cero documenta una factura sin pagar. Para cargar muchas facturas usa **Cargar pagos desde Excel → Descargar Excel de facturas**. La plantilla conserva los ceros iniciales de los folios. Completa únicamente las filas con evidencia y vuelve a subirla. El sistema identifica la factura por empresa, proveedor, folio y moneda. Repetir la misma carga conserva los saldos. Una fila incompatible identifica su número y permite corregir el archivo antes de registrar el lote completo.
+
+**Resultado del mes = saldo por pagar de las facturas del mes + provisión al cierre − provisión al cierre del mes anterior.** Por ejemplo, si quedan 75 USD por pagar, la provisión cierra en 80 USD y el mes anterior cerró en 30 USD, el resultado es 125 USD. Una factura de noviembre pagada en diciembre conserva su saldo en el corte de noviembre. En diciembre puedes verla liquidada al elegir **De todos los meses hasta el corte**. Su gasto se considera una sola vez, en su mes contable.
+
+El reporte muestra el subtotal confirmado y el importe de las facturas que aún necesitan evidencia. **Registrar cierre del mes** guarda el resultado, sus componentes, la fecha y el responsable. Una corrección posterior permite registrar una nueva versión y consultar las anteriores en **Historial**. Las filas del consolidado pendientes de importar se incorporan al cálculo al registrarse como facturas. Finanzas y Super Admin pueden confirmar pagos y registrar el cierre. Gerencia puede consultarlo.
+
 - **Finanzas y Super Admin:** consulta financiera de todos los responsables, apertura de periodos, creación y aprobación de provisiones, registro/conciliación/cancelación de facturas.
 - **Gerencia:** consulta financiera e historial; sin cambios financieros.
 - **Operaciones:** consulta de saldos, reporte e historial de sus propias referencias. Los permisos de edición de Masters se conservan.
@@ -473,7 +489,7 @@ El servidor obtiene la identidad del usuario autenticado. Los eventos nuevos gua
 
 ### Actualizar una instalación existente
 
-Esta versión requiere **0011_reference_families**, además de las migraciones anteriores; `0005_invoice_excel` conserva la evidencia original de la importación. No regeneres `.env`.
+Esta versión requiere **0013_invoice_payments** y las migraciones anteriores. Al iniciar el piloto, SQLite actualiza la base al esquema 9 y conserva los datos existentes.
 
 Con Docker, desde la raíz:
 
