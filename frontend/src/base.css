@@ -429,7 +429,7 @@ kbd { display: inline-block; background: white; border: 1px solid #d6dfeb; borde
   border-spacing: 0;
   width: max-content;
   min-width: 100%;
-  font-size: var(--sheet-font-size, 14px);
+  font-size: 14px;
 }
 .spreadsheet th,
 .spreadsheet td {
@@ -1293,8 +1293,6 @@ textarea {
 /* Masters use the available window; only the grid scrolls on desktop. */
 .filters[hidden] { display: none; }
 .filter-toggle { margin-left: auto; }
-.sheet-zoom { flex-direction: row; align-items: center; gap: 6px; margin-left: auto; color: var(--muted); white-space: nowrap; }
-.sheet-zoom select { width: 80px; }
 .practice-label { color: var(--accent); font-size: 12px; font-weight: 500; }
 .sheet-access-reason { padding: 8px 12px; font-size: 12px; line-height: 1.4; color: #5b654f; background: #f7f9f2; border-top: 1px solid var(--border); }
 .demo-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -1318,7 +1316,6 @@ textarea {
 .master-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
 .master-workspace .sheet-actions { padding: 4px 10px; gap: 8px; }
 .master-workspace .sheet-actions .button, .master-toolbar .button { min-height: 32px; padding: 5px 10px; font-size: 12px; }
-.master-workspace .sheet-zoom select { padding: 4px 6px; min-height: 30px; font-size: 12px; }
 .master-workspace .formula-bar { min-height: 32px; background: #fafbfe; }
 .master-workspace .cell-address { padding: 6px; }
 .master-workspace .formula-bar input { min-height: 32px; padding: 4px 8px; background: transparent; }
@@ -1369,7 +1366,6 @@ textarea {
   .master-toolbar-actions { margin-left: 0; }
   .master-toolbar .access-label { flex-basis: 100%; }
   .sheet-scroll { height: 55dvh; max-height: none; }
-  .sheet-zoom { margin-left: 0; }
   .sheet-access-reason { font-size: 11px; }
 }
 
@@ -1499,7 +1495,6 @@ textarea {
   .master-toolbar-actions .button { padding: 6px 9px; }
   .master-workspace .sheet-actions { padding: 8px; }
   .master-workspace .save-actions .button { font-size: 11px; padding: 5px 7px; gap: 5px; }
-  .sheet-actions .sheet-zoom { margin-left: 0; }
   .masters-panel { border-radius: 8px; }
   .finance-page .main-content { padding: 16px 12px; }
   .finance-heading h1 { font-size: 22px; }

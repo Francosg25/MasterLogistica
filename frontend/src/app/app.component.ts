@@ -16,11 +16,10 @@ import { IconComponent, IconName } from "./icon.component";
 import { AnalyticsComponent } from "./analytics.component";
 import { InvoiceSelection } from "./analytics.types";
 import { masterValue, ownerLayout } from "./master-layout";
-import { MasterImportComponent, MasterImportTarget } from "./master-import.component";
 import { MasterBatchUpdateComponent } from "./master-batch-update.component";
 import { MasterPendingRowsComponent } from "./master-pending-rows.component";
 import { MasterWorkbookSheetComponent } from "./master-workbook-sheet.component";
-import { WorkbookResult, WorkbookSheetChoice } from "./master-workbook";
+import { WorkbookSheetChoice } from "./master-workbook";
 import { ApiError, ApiService } from "./api.service";
 import { FinanceWorkspaceComponent } from "./finance-workspace.component";
 import { Section } from "./finance.types";
@@ -59,7 +58,6 @@ import {
     FinanceWorkspaceComponent,
     ReferenceActivityComponent,
     AnalyticsComponent,
-    MasterImportComponent,
     MasterBatchUpdateComponent,
     MasterPendingRowsComponent,
     MasterWorkbookSheetComponent,
@@ -76,7 +74,6 @@ export class AppComponent implements OnInit {
   mobileNav = signal(false);
   @ViewChild("navigationToggle") navigationToggle?: ElementRef<HTMLButtonElement>;
   commandOpen = signal(false);
-  masterImport = signal<MasterImportTarget | null>(null);
   readonly batchMasterUpdate = signal(false);
   @HostListener("window:keydown", ["$event"])
   keyboard(event: KeyboardEvent) {
@@ -86,7 +83,7 @@ export class AppComponent implements OnInit {
       return;
     }
     if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || this.phase() !== "workspace"
-      || this.modal() || this.activity() || this.masterImport() || this.batchMasterUpdate()) return;
+      || this.modal() || this.activity() || this.batchMasterUpdate()) return;
     const key = event.key.toLowerCase();
     if (key === "k") {
       event.preventDefault();
@@ -238,7 +235,6 @@ export class AppComponent implements OnInit {
   readonly showPendingMaster = computed(() => this.masterSheetView() === "pending");
   readonly showExcelMaster = computed(() => !!this.excelSheets().length && this.masterSheetView() === "excel");
   readonly showOperations = computed(() => !this.showExcelMaster() && !this.showPendingMaster());
-  readonly masterWorkbook = computed(() => this.owners().find(owner => owner.id === this.masterOwner())?.source_workbook);
   masterLayout = computed(() => ownerLayout(this.catalog(), this.owners().find(owner => owner.id === this.masterOwner())));
   editorLayout = computed(() => ownerLayout(this.catalog(), this.owners().find(owner => owner.id === (this.selected()?.owner_id || this.masterOwner()))));
   masterReady = computed(
@@ -610,17 +606,6 @@ export class AppComponent implements OnInit {
       ? String(this.summary()!.by_status[status] ?? 0)
       : "—";
   }
-  openMasterImport(fromSource = false): void {
-    if (!this.canCreate() || this.loading() || this.sheet?.saving() || this.masterImport()) return;
-    if (this.sheet?.dirtyCount() || this.sheet?.editing()) {
-      this.notice.set("Guarda o descarta las celdas pendientes antes de importar un Excel.");
-      return;
-    }
-    const id = this.masterOwner();
-    const sourceWorkbook = fromSource ? this.masterWorkbook() ?? undefined : undefined;
-    if (fromSource && !sourceWorkbook) return;
-    this.masterImport.set({ id, name: this.ownerName(id), sourceWorkbook });
-  }
   openBatchMasterUpdate(): void {
     if (this.section() === "home" && this.canRefreshMasters()) this.batchMasterUpdate.set(true);
   }
@@ -635,19 +620,6 @@ export class AppComponent implements OnInit {
     if (this.section() === "masters" && this.masterOwner() === ownerId && this.pendingMasterCount()) {
       this.selectMasterSheet("pending");
     }
-  }
-  async masterImported(result: WorkbookResult): Promise<void> {
-    if (!this.masterImport()?.sourceWorkbook) this.masterImport.set(null);
-    const messages = [];
-    if (result.imported) messages.push(`${result.imported} ${result.imported === 1 ? "registro agregado" : "registros agregados"}`);
-    if (result.updated) messages.push(`${result.updated} ${result.updated === 1 ? "registro actualizado" : "registros actualizados"}`);
-    if (result.pending) messages.push(`${result.pending} ${result.pending === 1 ? "fila por revisar" : "filas por revisar"}`);
-    if (result.excel_rows !== undefined) {
-      messages.push(`${result.excel_rows} filas del Excel procesadas`);
-      this.masterSheetView.set("operations");
-    }
-    this.notice.set(messages.join(" · ") || "El master ya está actualizado.");
-    await this.refresh();
   }
   openCreate(): void {
     if (!this.canCreate()) return;

@@ -1,6 +1,6 @@
 import { expect, test, Page } from "@playwright/test";
 import { demoCatalogs, demoShipments } from "../src/app/demo";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { WorkbookSheet } from "../src/app/master-workbook";
 
@@ -240,23 +240,12 @@ async function mock(
       }
       return row ? json(row) : json({ detail: "Not found" }, 404);
     }
-    if (options.masterImport && ["/masters/import/workbook/preview", "/masters/import/workbook/source-preview"].includes(path)) {
+    if (options.masterImport && path === "/masters/import/workbook/source-preview") {
       const existing = options.reviewOnly ? undefined : rows.find(row => row.id === "shipment-0");
       return json({
-        sheet: "Master anual", sheets: ["Master anual"], header_row: 4,
-        columns: [{ column: "D", source: "Referencia", target: "Reference" }], ignored_columns: ["A · Nota"],
+        sheet: "Master anual", sheets: ["Master anual"],
         counts: { NEW: options.reviewOnly ? 0 : 1, UPDATE: existing ? 1 : 0, UNCHANGED: 0, REVIEW: 1 },
         review_token: "00000000-0000-4000-8000-000000000001",
-        rows: [
-          ...(options.reviewOnly ? [] : [
-            { row: 5, sec: 101, reference: "RM3-0458SI26-M23-MAT", status: "NEW", issues: [], warnings: [], changes: [] },
-          ]),
-          ...(existing ? [{
-            row: 6, sec: 102, reference: existing.reference_raw, status: "UPDATE", issues: [], warnings: [],
-            changes: [{ field: "Destino", before: existing.destination, after: "Manzanillo, Colima" }],
-          }] : []),
-          pendingRow,
-        ],
       });
     }
     if (options.masterImport && path === "/masters/import/workbook/confirm") {
@@ -601,7 +590,6 @@ test("a large master scrolls, searches and edits as one continuous sheet", async
   await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
   expect(requests.find(req => req.method === "PATCH")).toMatchObject({ path: "/shipments/shipment-1699", body: { origin: "Origen de la fila 1700" } });
 
-  await page.getByLabel("Tamaño del master").selectOption("130");
   await expect(cell(page, 1699, "origin")).toBeFocused();
   await page.keyboard.press("Control+End");
   await expect(grid.locator('td[data-row="1730"][tabindex="0"]')).toBeFocused();
@@ -841,7 +829,7 @@ test("sheet stages keyboard edits and saves only changed fields with row version
     .getByLabel("Editar Remitente / Proveedor", { exact: true })
     .press("Tab");
   await expect(cell(page, 0, "origin")).toBeFocused();
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("F2");
   await page.getByLabel("Editar Origen", { exact: true }).fill("Monterrey, MX");
   await page.getByLabel("Editar Origen", { exact: true }).press("Enter");
   await expect(cell(page, 1, "origin")).toBeFocused();
@@ -1091,12 +1079,10 @@ test("rapid arrow navigation scrolls within the grid and keeps the active cell v
   await page.screenshot({ path: "test-results/master-large.png", fullPage: true });
 });
 
-test("zoom and expanded layout retain pending edits and keep keyboard navigation usable", async ({ page }) => {
+test("expanded layout retains pending edits and keeps keyboard navigation usable", async ({ page }) => {
   await mock(page, { collapsed: true });
   await pasteCells(page, 0, "origin", "Edición conservada");
-  await page.getByLabel("Tamaño del master").selectOption("130");
   await expect(cell(page, 0, "origin")).toBeFocused();
-  expect(await cell(page, 0, "origin").evaluate(e => parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThan(18);
   await page.getByRole("button", { name: "Ampliar master", exact: true }).click();
   await expect(cell(page, 0, "origin")).toHaveText("Edición conservada");
   await cell(page, 0, "origin").click();
@@ -1104,47 +1090,44 @@ test("zoom and expanded layout retain pending edits and keep keyboard navigation
   await expect(cell(page, 7, "origin")).toBeFocused();
   await page.keyboard.press("PageUp");
   await expect(cell(page, 0, "origin")).toBeFocused();
-  await page.screenshot({ path: "test-results/master-zoom.png", fullPage: true });
+  await page.screenshot({ path: "test-results/master-expanded-edit.png", fullPage: true });
 });
 
-for (const zoom of [100, 130]) {
-  test(`all five masters move one cell per arrow with visible matching headers at ${zoom}%`, async ({ page }) => {
-    test.setTimeout(90000);
-    await page.setViewportSize({ width: 1280, height: 768 });
-    await mock(page, { role: "SUPER_ADMIN", mixed: true, profiles: true, collapsed: true });
-    const owner = page.getByLabel("Responsable del master", { exact: true });
-    const codes = ["DENI", "MAG", "NAT", "ANDREA", "ALEXA"];
-    for (let master = 0; master < codes.length; master++) {
-      await owner.selectOption(`owner-${master + 1}`);
-      await page.getByLabel("Tamaño del master").selectOption(String(zoom));
-      const fields = masterLayouts[codes[master]].fields;
-      await cell(page, 0, fields[0].key).click();
-      const assertSelection = async (column: number) => {
-        const target = cell(page, 0, fields[column].key);
-        await expect(target).toBeFocused();
-        await expect(page.locator(".cell-address")).toHaveText(fields[column].source_column + "1");
-        await expect.poll(() => target.evaluate(element => {
-          const viewport = element.closest(".sheet-scroll")!;
-          const gutter = viewport.querySelector("tbody .row-number")!.getBoundingClientRect();
-          const box = viewport.getBoundingClientRect();
-          const cell = element.getBoundingClientRect();
-          const header = viewport.querySelector(".column-letters .active-column")!.getBoundingClientRect();
-          return cell.left >= gutter.right - 1 && cell.right <= box.left + viewport.clientWidth + 1 &&
-            Math.abs(header.left - cell.left) < 1 && Math.abs(header.width - cell.width) < 1;
-        })).toBeTruthy();
-      };
-      for (let column = 0; column < fields.length; column++) {
-        await assertSelection(column);
-        if (column + 1 < fields.length) await page.keyboard.press("ArrowRight");
-      }
-      for (let column = fields.length - 2; column >= 0; column--) {
-        await page.keyboard.press("ArrowLeft");
-        await assertSelection(column);
-      }
-      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+test("all five masters move one cell per arrow with visible matching headers", async ({ page }) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 1280, height: 768 });
+  await mock(page, { role: "SUPER_ADMIN", mixed: true, profiles: true, collapsed: true });
+  const owner = page.getByLabel("Responsable del master", { exact: true });
+  const codes = ["DENI", "MAG", "NAT", "ANDREA", "ALEXA"];
+  for (let master = 0; master < codes.length; master++) {
+    await owner.selectOption(`owner-${master + 1}`);
+    const fields = masterLayouts[codes[master]].fields;
+    await cell(page, 0, fields[0].key).click();
+    const assertSelection = async (column: number) => {
+      const target = cell(page, 0, fields[column].key);
+      await expect(target).toBeFocused();
+      await expect(page.locator(".cell-address")).toHaveText(fields[column].source_column + "1");
+      await expect.poll(() => target.evaluate(element => {
+        const viewport = element.closest(".sheet-scroll")!;
+        const gutter = viewport.querySelector("tbody .row-number")!.getBoundingClientRect();
+        const box = viewport.getBoundingClientRect();
+        const cell = element.getBoundingClientRect();
+        const header = viewport.querySelector(".column-letters .active-column")!.getBoundingClientRect();
+        return cell.left >= gutter.right - 1 && cell.right <= box.left + viewport.clientWidth + 1 &&
+          Math.abs(header.left - cell.left) < 1 && Math.abs(header.width - cell.width) < 1;
+      })).toBeTruthy();
+    };
+    for (let column = 0; column < fields.length; column++) {
+      await assertSelection(column);
+      if (column + 1 < fields.length) await page.keyboard.press("ArrowRight");
     }
-  });
-}
+    for (let column = fields.length - 2; column >= 0; column--) {
+      await page.keyboard.press("ArrowLeft");
+      await assertSelection(column);
+    }
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  }
+});
 
 test("reference column D scrolls together with the other data columns", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 768 });
@@ -1190,10 +1173,9 @@ test("master explains server permissions instead of enabling editing from the di
   expect(requests.filter(r => r.method === "PATCH")).toHaveLength(0);
 });
 
-test("wide cells at mobile zoom do not oscillate at the navigation boundary", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+test("wide cells do not oscillate at the navigation boundary on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
   await mock(page, { collapsed: true });
-  await page.getByLabel("Tamaño del master").selectOption("130");
   await cell(page, 0, "status").click();
   await page.keyboard.press("End");
   await expect(cell(page, 0, "comments")).toBeFocused();
@@ -1212,7 +1194,7 @@ test("reference detail is accessible from the keyboard without trapping arrow na
   await page.keyboard.press("ArrowRight");
   await expect(cell(page, 0, "status")).toBeFocused();
   await page.keyboard.press("Home");
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("F2");
   await expect(page.getByLabel("Editar Referencia", { exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+Enter");
@@ -1370,22 +1352,24 @@ test("SEC stays automatic while choice cells support dropdown edits and validate
   await expect(dialog.getByLabel("I/O", { exact: true })).toHaveValue("O");
 });
 
-test("the master selector saves its associated Excel even when every row needs review", async ({ page }) => {
+test("batch updates save workbooks with only review rows and open them from the summary", async ({ page }) => {
   const filename = "MASTER REFERENCE 2025 draft Deni.xlsx";
   const requests = await mock(page, { profiles: true, empty: true, masterImport: true, reviewOnly: true, sourceWorkbook: filename });
-  const selector = page.getByRole("region", { name: "Selección de master" });
-  await selector.getByRole("button", { name: "Actualizar desde Excel", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
-  await expect(dialog.getByRole("status")).toContainText("Agregadas 0 · Actualizadas 0 · Sin cambios 0 · Por revisar 1");
+  await expect(page.getByRole("button", { name: /^(Importar Excel|Actualizar desde Excel)$/ })).toHaveCount(0);
+  await expect(page.getByLabel("Tamaño del master")).toHaveCount(0);
+  await page.getByRole("button", { name: "Herramientas", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^(Importar Excel|Actualizar desde Excel)$/ })).toHaveCount(0);
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Inicio", exact: true }).click();
+  await page.getByRole("button", { name: "Actualizar todos desde Excel", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Actualizar todos desde Excel" });
+  await expect(dialog.getByRole("status")).toHaveText("1 de 1 masters actualizados");
   await expect(dialog).toContainText(filename);
-  await expect(dialog.getByRole("region", { name: "Vista previa de registros" })).toContainText("Empresa: indica MXG o MXT");
-  await expect(dialog.getByLabel("Archivo del master")).toHaveCount(0);
   expect(requests.filter(req => req.path.startsWith("/masters/import/workbook/")).map(req => [req.path, req.body])).toEqual([
     ["/masters/import/workbook/source-preview", { owner_id: "owner-1" }],
     ["/masters/import/workbook/confirm", { review_token: "00000000-0000-4000-8000-000000000001" }],
   ]);
-  await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
-  await page.getByRole("button", { name: "Por revisar 1", exact: true }).click();
+  expect(requests.find(req => req.path.endsWith("/source-preview"))?.query.get("include_rows")).toBe("false");
+  await dialog.getByRole("button", { name: "Ver filas por revisar de Analista de prueba" }).click();
   const saved = page.getByRole("region", { name: "Filas guardadas por revisar" });
   await expect(saved).toContainText(filename);
   await expect(saved).toContainText("Fila 7 · SEC 103");
@@ -1440,40 +1424,21 @@ test("cell fill is saved for a selected range and follows undo and redo", async 
   });
 });
 
-test("a master can append reviewed Excel rows from an empty sheet", async ({ page }) => {
+test("an empty master receives its linked Excel through the batch update", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
-  const requests = await mock(page, { profiles: true, empty: true, masterImport: true, collapsed: true });
+  const requests = await mock(page, { profiles: true, empty: true, masterImport: true, collapsed: true, sourceWorkbook: "Master anual.xlsx" });
   await expect(page.locator(".sheet-total")).toHaveText("0 operaciones");
-  await page.getByRole("button", { name: "Importar Excel", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
-  await expect(dialog).toBeVisible();
-  await dialog.getByLabel("Archivo del master").setInputFiles({
-    name: "Master anual.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    buffer: Buffer.from("Workbook decoding is covered by the API tests."),
-  });
-  await expect(dialog).toContainText("Encabezados en la fila 4");
-  await expect(dialog.getByRole("combobox", { name: "Hoja", exact: true })).toHaveValue("Master anual");
-  await expect(dialog.getByRole("button", { name: "Nuevas 1" })).toBeVisible();
-  const [download] = await Promise.all([
-    page.waitForEvent("download"), dialog.getByRole("button", { name: "Descargar pendientes (CSV)" }).click(),
-  ]);
-  expect(download.suggestedFilename()).toBe("pendientes-master.csv");
-  const report = readFileSync(await download.path(), "utf8");
-  expect(report).toContain('"Master anual.xlsx","Master anual","7","103","SIN EMPRESA","Empresa: indica MXG o MXT"');
-  expect(report).not.toContain("RM3-0458");
-  await dialog.getByRole("button", { name: "Por revisar 1" }).click();
-  const table = dialog.getByRole("region", { name: "Vista previa de registros" });
-  await expect(table).toContainText("Empresa: indica MXG o MXT");
-  await expect(table).not.toContainText("RM3-0458");
-  expect(requests.filter(r => r.path === "/masters/import/workbook/confirm")).toHaveLength(0);
-  await dialog.getByRole("button", { name: "Aplicar a 2 filas", exact: true }).click();
-  await expect(dialog).toBeHidden();
+  const navigation = page.getByRole("navigation", { name: "Secciones" });
+  await navigation.getByRole("button", { name: "Inicio", exact: true }).click();
+  await page.getByRole("button", { name: "Actualizar todos desde Excel", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Actualizar todos desde Excel" });
+  await expect(dialog.getByRole("status")).toHaveText("1 de 1 masters actualizados");
+  await expect(dialog.getByText("Master anual.xlsx", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
+  await navigation.getByRole("button", { name: "Referencias", exact: true }).click();
   await expect(cell(page, 0, "reference_raw")).toContainText("RM3-0458SI26-M23-MAT");
-  await expect(page.locator(".master-notice")).toContainText("1 registro agregado · 1 fila por revisar");
-  const upload = requests.find(r => r.path === "/masters/import/workbook/preview")!;
-  expect(upload.query.get("owner_id")).toBe("owner-1");
-  expect(upload.query.get("filename")).toBe("Master anual.xlsx");
-  expect(requests.find(r => r.path === "/masters/import/workbook/confirm")?.body).toEqual({
+  await expect(page.getByRole("button", { name: "Por revisar 1", exact: true })).toBeVisible();
+  expect(requests.find(req => req.path === "/masters/import/workbook/confirm")?.body).toEqual({
     review_token: "00000000-0000-4000-8000-000000000001",
   });
   await page.locator(".reference-link").first().click();
@@ -1484,114 +1449,6 @@ test("a master can append reviewed Excel rows from an empty sheet", async ({ pag
   await expect(detail.getByText("Master anual.xlsx · Master anual · Fila 5")).toBeVisible();
   const source = detail.getByRole("table", { name: "Datos del Excel" });
   await expect(source.getByRole("row", { name: "A Nota Dato adicional de Excel" })).toBeVisible();
-});
-
-test("Herramientas reviews and applies changes from an updated master file", async ({ page }) => {
-  const requests = await mock(page, { profiles: true, count: 2, masterImport: true, collapsed: true });
-  await expect(cell(page, 0, "reference_raw")).toHaveText("RM1-0001SI26-M01-MAT");
-  await page.getByRole("button", { name: "Herramientas", exact: true }).click();
-  await page.getByRole("button", { name: "Actualizar desde Excel", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
-  await expect(dialog).toBeVisible();
-  await dialog.getByLabel("Archivo del master").setInputFiles({
-    name: "Master anual.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    buffer: Buffer.from("Latest workbook revision"),
-  });
-  await expect(dialog.getByRole("button", { name: "Modificadas 1" })).toHaveAttribute("aria-pressed", "true");
-  await dialog.getByText("Ver cambio", { exact: true }).click();
-  await expect(dialog.getByText("Manzanillo, Colima", { exact: true })).toBeVisible();
-  expect(requests.some(request => request.path === "/masters/import/workbook/confirm")).toBe(false);
-  await dialog.getByRole("button", { name: "Aplicar a 3 filas", exact: true }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.locator(".master-notice")).toContainText("1 registro actualizado");
-  await expect(cell(page, 1, "destination")).toContainText("Manzanillo, Colima");
-  expect(requests.filter(request => request.path === "/masters/import/workbook/preview")).toHaveLength(1);
-});
-
-test("a changed workbook can be selected again after an interrupted upload", async ({ page }, testInfo) => {
-  await mock(page, { profiles: true, count: 2, masterImport: true, collapsed: true });
-  await page.getByRole("button", { name: "Importar Excel", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
-  const file = dialog.getByLabel("Archivo del master");
-  const workbook = testInfo.outputPath("Master anual.xlsx");
-  writeFileSync(workbook, "Synthetic workbook before saving");
-  await file.setInputFiles(workbook);
-  await expect(dialog.getByRole("heading", { name: "Revisión · Master anual" })).toBeVisible();
-
-  appendFileSync(workbook, " saved again");
-  await page.route("**/masters/import/workbook/preview?**", route => route.abort("failed"), { times: 1 });
-  const review = dialog.getByRole("button", { name: "Revisar Excel", exact: true });
-  await review.click();
-  await expect(dialog.getByRole("alert")).toContainText("El Excel seleccionado cambió o dejó de estar disponible.");
-  await expect(review).toBeDisabled();
-  await page.unroute("**/masters/import/workbook/preview?**");
-  await file.setInputFiles(workbook);
-  await expect(dialog.getByRole("heading", { name: "Revisión · Master anual" })).toBeVisible();
-});
-
-test("an upload interruption reports whether the service responds", async ({ page }) => {
-  await mock(page, { profiles: true, masterImport: true, collapsed: true });
-  await page.route("**/api/v1/auth/config", route => route.fulfill({ json: { enabled: false } }), { times: 1 });
-  await page.route("**/masters/import/workbook/preview?**", route => route.abort("failed"), { times: 2 });
-  await page.getByRole("button", { name: "Importar Excel", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
-  await dialog.getByLabel("Archivo del master").setInputFiles({
-    name: "Master anual.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    buffer: Buffer.from("Synthetic workbook"),
-  });
-  await expect(dialog.getByRole("alert")).toContainText("El servicio responde. Se interrumpió el envío del Excel.");
-  await dialog.getByRole("button", { name: "Revisar Excel", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toContainText("El servicio no respondió durante la revisión.");
-});
-
-test("a large workbook resumes from the last acknowledged block", async ({ page }) => {
-  await mock(page, { profiles: true, masterImport: true, collapsed: true });
-  const partSize = 512 * 1024;
-  const size = partSize + 23;
-  const sessions: string[] = [];
-  const offsets: number[] = [];
-  let received = 0;
-  let statusChecks = 0;
-  await page.route("**/api/v1/auth/config", route => route.fulfill({ json: { enabled: false } }));
-  await page.route("**/api/v1/masters/import/workbook/uploads/**", async route => {
-    const request = route.request();
-    const url = new URL(request.url());
-    if (request.method() === "GET") {
-      expect(received).toBe(size);
-      if (++statusChecks === 1) return route.fulfill({ json: { state: "processing" } });
-      return route.fulfill({ json: {
-        state: "ready",
-        preview: { sheets: ["Cargas"], sheet: "Cargas", header_row: 1, rows: [], review_token: null,
-          counts: { NEW: 0, UPDATE: 0, UNCHANGED: 0, REVIEW: 0 } },
-      } });
-    }
-    if (!url.pathname.endsWith("/part")) {
-      sessions.push(url.pathname);
-      expect(request.postDataJSON()).toMatchObject({ owner_id: "owner-1", filename: "Master anual.xlsx", size });
-      return route.fulfill({ json: { received, part_size: partSize } });
-    }
-    const offset = Number(url.searchParams.get("offset"));
-    offsets.push(offset);
-    const bytes = request.postDataBuffer()!.byteLength;
-    expect(bytes).toBe(Math.min(partSize, size - offset));
-    received = Math.max(received, offset + bytes);
-    if (!offset) return route.abort("failed");
-    return route.fulfill({ json: { received, part_size: partSize } });
-  });
-
-  await page.getByRole("button", { name: "Importar Excel", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
-  await dialog.getByLabel("Archivo del master").setInputFiles({
-    name: "Master anual.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    buffer: Buffer.alloc(size),
-  });
-  await expect(dialog.getByRole("alert")).toContainText("para retomarla desde el último bloque recibido");
-  expect(offsets).toEqual([0, 0, 0]);
-  await dialog.getByRole("button", { name: "Revisar Excel", exact: true }).click();
-  await expect(dialog.getByRole("heading", { name: "Revisión · Cargas" })).toBeVisible();
-  expect(sessions).toHaveLength(2);
-  expect(sessions[0]).toBe(sessions[1]);
-  expect(offsets).toEqual([0, 0, 0, partSize]);
 });
 
 test("Excel shortcuts fill, undo, redo, find and select a row or column", async ({ page }) => {
@@ -1727,8 +1584,15 @@ test("sorting requests the entire filtered master", async ({ page }) => {
   await expect(page.locator(".master-order-label")).toContainText("descendente");
 });
 
-test("Space and Tab extend the master without creating empty operations", async ({ page }) => {
+test("Enter moves down without editing and navigation can continue below the last shipment", async ({ page }) => {
   const requests = await mock(page, { profiles: true, collapsed: true, count: 1 });
+  await cell(page, 0, "reference_raw").click();
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 1, "reference_raw")).toBeFocused();
+  await expect(page.locator(".cell-input")).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Datos de la fila nueva" })).toHaveCount(0);
+  await page.keyboard.press("Shift+Enter");
+  await expect(cell(page, 0, "reference_raw")).toBeFocused();
   await cell(page, 0, "master.sec").click();
   await page.keyboard.press("Space");
   await expect(cell(page, 1, "reference_raw")).toBeFocused();
@@ -1755,8 +1619,8 @@ test("Excel paste extends the grid, validates the batch and saves in sheet order
   await page.keyboard.press("Control+s");
   await expect(page.getByRole("alert")).toContainText("Fila 2 · Completa Empresa");
   expect(requests.filter(r => r.path === "/shipments")).toHaveLength(0);
-  await expect(page.locator(".new-row-fields select").nth(1)).toHaveValue("M01");
-  await cell(page, 1, "company_code").click();
+  await expect(cell(page, 1, "company_code")).toBeFocused();
+  await expect(cell(page, 1, "business_unit")).toHaveText("M01");
   for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowDown");
   await page.locator(".active-cell").evaluate(el => {
     const clipboardData = new DataTransfer();
@@ -1826,7 +1690,7 @@ test("uncertain inline creation cannot be retried blindly", async ({page}) => {
   let posts = 0;
   await page.route("**/api/v1/shipments?append_to_sheet=true", route => { posts++; return route.abort(); });
   await pasteCells(page, 0, "reference_raw", "RM3-0050SI26-M01");
-  await page.locator(".new-row-fields").getByLabel("Empresa").selectOption("MXG");
+  await pasteCells(page, 0, "company_code", "MXG");
   const save = page.getByRole("button", {name:/Guardar cambios/});
   await save.click();
   await expect(page.getByRole("alert")).toContainText("Guardado sin confirmar");
@@ -1878,7 +1742,8 @@ test("column fit, today shortcut and draft clearing work without saving", async 
   await cell(page, 8, "ship_date").click();
   await page.keyboard.press("Control+;");
   await expect(cell(page, 8, "ship_date")).toHaveText(/\d\d\/\d\d\/20\d\d/);
-  await page.getByRole("button", {name:"Vaciar fila"}).click();
+  await page.keyboard.press("Shift+Space");
+  await page.keyboard.press("Delete");
   await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
   expect(requests.filter(r => r.path === "/shipments")).toHaveLength(0);
 });

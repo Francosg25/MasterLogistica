@@ -96,12 +96,6 @@
                   }
                 </select></label
               >
-              @if (canCreate() && masterWorkbook(); as workbook) {
-                <button class="button secondary master-workbook-refresh" type="button" (click)="openMasterImport(true)"
-                  [disabled]="loading() || sheet?.saving()" [title]="'Actualizar desde ' + workbook">
-                  <app-icon name="refresh" /> Actualizar desde Excel
-                </button>
-              }
               @if (masterReady()) {
                 <span class="access-label">{{
                   showExcelMaster() ? "Hoja de Excel" : practice() ? "Práctica editable" : canWrite() ? "Edición habilitada" : "Solo lectura"
@@ -134,9 +128,6 @@
                 [attr.aria-expanded]="filtersVisible()" aria-controls="master-filters">Filtros generales</button>
             }
             <button class="button secondary" (click)="focusedSheet.set(!focusedSheet())"><app-icon name="expand" />{{ focusedSheet() ? 'Salir de vista ampliada' : 'Ampliar master' }}</button>
-            @if (canCreate()) {
-              <button class="button secondary" type="button" (click)="openMasterImport()" [disabled]="loading() || sheet?.saving()"><app-icon name="upload" /> Importar Excel</button>
-            }
             @if (canWrite()) {
               <button
                 class="button primary"
@@ -299,7 +290,6 @@
                 [readOnly]="!canEditSheet()"
                 [readOnlyReason]="readOnlyReason()"
                 [practice]="practice()"
-                [allowImport]="canCreate()"
                 [createOwner]="canCreate() ? masterOwner() : ''"
                 (created)="appendSheetRows($event)"
                 [suppliers]="suppliers()"
@@ -307,7 +297,6 @@
                 [masterName]="ownerName(masterOwner())"
                 (opened)="open($event)"
                 (activity)="activity.set($event)"
-                (importRequested)="openMasterImport()"
                 (updated)="updateSheetRow($event)"
                 (sorted)="sortMaster($event)"
                 (columnFiltered)="setMasterColumnFilter($event)"
@@ -413,14 +402,6 @@
 }
 
 @if (commandOpen()) {<command-search [demo]="demo()" (selected)="openReference($event)" (closed)="commandOpen.set(false)" />}
-
-@if (masterImport(); as target) {
-  @defer (on immediate) {
-    <master-import [target]="target" (closed)="masterImport.set(null)" (imported)="masterImported($event)" />
-  } @error {
-    <div class="error" role="alert">No se pudo abrir la importación. <button class="button secondary" (click)="masterImport.set(null)">Cerrar</button></div>
-  }
-}
 
 @if (batchMasterUpdate()) {
   @defer (on immediate) {

@@ -71,7 +71,7 @@ Para un piloto editable en una base separada, usa `INICIAR_LOCAL.cmd --database 
 
 Extrae el paquete dentro de la raíz del repositorio y abre `PilotoMasterLogisticaReal\INICIAR_PILOTO_REAL.bat`. El lanzador inicia la prueba directamente con `piloto_real.db` y prepara la copia inicial incluida en el ZIP la primera vez. Para detenerlo, presiona Ctrl+C en la ventana del lanzador.
 
-- En la web, usa **Referencias → Herramientas → Actualizar desde Excel** para revisar y aplicar cambios al master seleccionado. En una hoja vacía, usa **Importar Excel** en la barra superior.
+- En la web, usa **Inicio → Masters → Actualizar todos desde Excel** para cargar o actualizar los archivos asociados.
 - **Datos del Excel**, en el detalle de una operación importada, muestra el archivo, la hoja, la fila y las columnas originales. Para las celdas con fórmula se muestra el valor guardado en Excel cuando está disponible.
 - `BORRAR_DATOS_PILOTO_REAL.bat` solicita que escribas `BORRAR PILOTO`. El borrado definitivo vacía la base de trabajo del piloto y reinicia los consecutivos. Después puedes abrir los cinco masters vacíos y cargarlos desde Excel.
 
@@ -362,24 +362,24 @@ El esquema local 6 y `0010_automatic_sec` completan SEC vacíos en registros ant
 
 En **Referencias → Vista de operaciones**, elige **＋ Nueva fila**, pulsa **Ctrl y más** o presiona **Espacio** en la última fila con datos. La selección queda en Referencia. Si ya estás escribiendo, Espacio inserta un espacio en el texto. También puedes seguir bajando con las flechas, confirmar una edición con Enter o usar Tab desde la última columna. Al desplazarte y pegar desde Excel aparecen más filas, incluso en un master vacío.
 
-1. Pega un bloque o captura las celdas. El pegado respeta las columnas del master y omite SEC. El límite por pegado es de 1 MB y puedes preparar hasta 10,000 filas nuevas antes de guardar. Para libros grandes usa **Importar Excel**.
-2. Al seleccionar una fila nueva aparece una barra inferior con Empresa, BU, Operación, Proceso y Año de referencia. Revisa los datos sugeridos a partir de la nomenclatura. El año también puede venir de Year o SHIP DATE. Si dejas la referencia en blanco, el servidor la genera al guardar. Elige la empresa correspondiente a cada embarque.
-3. Pulsa **Ctrl+S**. Si falta algún campo obligatorio, la hoja te lleva a la primera fila incompleta. Al guardar, el servidor asigna SEC. Solo se cuentan operaciones guardadas. Las filas vacías no se envían ni se exportan. **Vaciar fila** limpia un borrador y se puede deshacer.
+1. Pega un bloque o captura las celdas. El pegado respeta las columnas del master y omite SEC. El límite por pegado es de 1 MB y puedes preparar hasta 10,000 filas nuevas antes de guardar. Para actualizar libros completos usa **Actualizar todos desde Excel** en Inicio.
+2. Completa **Empresa**, **BU** y **Operación** en las columnas de la hoja. Una referencia compatible completa los datos que se pueden leer de su nomenclatura. Para generar una referencia, deja su celda vacía. El proceso predeterminado es RM y el año se toma de Year, SHIP DATE o el año en curso, en ese orden.
+3. Pulsa **Ctrl+S**. Si falta un campo obligatorio, la selección va a esa celda. Al guardar, el servidor asigna SEC y el conteo incluye la operación. Para vaciar una fila pendiente, selecciona su número y pulsa Supr.
 4. Si el servidor rechaza una fila, corrígela y vuelve a guardar. Las altas ya confirmadas se conservan. Si se pierde la conexión durante un alta, exporta tus cambios y verifica en el master si se registró antes de volver a capturarla.
 
 La captura requiere permiso para crear en el master elegido. **Hoja de Excel** conserva el archivo importado en modo de consulta. Los cambios se guardan en la aplicación y el archivo original se conserva intacto.
 
 ### Atajos de hoja
 
-- Edita el valor desde la barra superior. Enter confirma y Escape cancela. En una columna de fecha, **Ctrl y punto y coma** inserta la fecha de hoy.
+- Edita el valor desde la barra superior. Enter confirma y baja una fila. Escape cancela. En una columna de fecha, **Ctrl y punto y coma** inserta la fecha de hoy.
 - Arrastra el cuadro azul de la esquina inferior derecha hacia abajo para copiar un valor. Selecciona dos enteros, como 10 y 12, y arrastra para continuar con 14, 16 y 18. Referencia y SEC quedan fuera del relleno por arrastre.
 - Para repetir un mismo dato, selecciona el rango y pega una sola celda. Haz doble clic en el borde derecho del encabezado para ajustar el ancho al contenido.
 - **Ctrl+Fin** va al último renglón con datos. La selección de toda la hoja y de columnas completas excluye las filas vacías del final.
 
-- La vista normal reúne navegación, selección del responsable y acciones en una cabecera compacta. La hoja se desplaza de principio a fin y el navegador dibuja solo las filas cercanas a la vista. Los filtros empiezan plegados y se abren con **Mostrar filtros**. **Tamaño** cambia texto, altura de filas y ancho de columnas a 100/115/130 % y conserva esa preferencia. **Ampliar master** aprovecha todavía más la ventana sin descartar cambios.
-- Selecciona una celda editable y escribe para reemplazar su contenido, incluidos fechas, estados y proveedores. Una flecha confirma lo escrito y cambia de celda. Doble clic, Enter, F2 o **Editar celda** abre el valor actual para editarlo con el cursor. Tipo de operación, empresa, moneda e I/O se eligen de listas: cuando su editor está abierto, las flechas recorren sus opciones. Estado, transportista y naviera admiten texto manual; sus listas son sugerencias. Tab y Enter confirman la edición y avanzan; Escape cancela la edición actual.
+- La vista normal reúne navegación, selección del responsable y acciones en una cabecera compacta. El navegador dibuja las filas cercanas a la vista y **Ampliar master** aprovecha más espacio de la ventana.
+- Selecciona una celda editable y escribe para reemplazar su contenido. Una flecha confirma lo escrito y cambia de celda. Usa doble clic, **F2** o **Editar celda** para abrir el valor actual. **Enter** baja una fila y **Mayús+Enter** sube una fila. Ambos confirman la edición en curso. Tab avanza de columna y Escape cancela la edición. Las celdas de operación, empresa, moneda e I/O ofrecen opciones de catálogo.
 - Mantener una flecha mueve la selección y desplaza únicamente el interior de la hoja. La celda activa permanece visible junto a su encabezado. **Ctrl+flecha** va al extremo del bloque de datos o salta un hueco hasta el siguiente dato. Si no hay más datos en esa dirección, va al borde. **Ctrl+Mayús+flecha** amplía o reduce el rango con el mismo salto y conserva la celda de inicio. Inicio/Fin van al extremo de la fila y Ctrl+Inicio/Ctrl+Fin a los extremos de la hoja. RePág/AvPág desplazan la selección una pantalla.
-- Las columnas del master permiten editar y pegar valores, incluidas **Referencia**, **BU**, **Tipo de operación** y **Empresa**; SEC es automático. Enter abre el editor de la celda; Ctrl+Enter o el botón ↗ de la referencia abre el detalle del embarque, donde también se puede modificar su identificación.
+- Las columnas **Referencia**, **BU**, **Tipo de operación** y **Empresa** admiten edición y pegado. SEC es automático. Ctrl+Enter o el botón ↗ abre el detalle del embarque, donde también se puede modificar su identificación.
 - Mayús+flecha amplía el rango una celda y Mayús+clic selecciona hasta la celda elegida. Ctrl+C copia el rango; Ctrl+V pega desde Excel. Las fechas aceptan `dd/mm/aaaa`, `d-m-aaaa` o `aaaa-mm-dd`. Los valores de estado y proveedores se pueden pegar aunque no existan en una lista. Tipo de operación, empresa, moneda e I/O validan las opciones del catálogo; LAND IMPO, por ejemplo, se reconoce como LI. Las BU corresponden al catálogo de nomenclatura de ocho códigos. Los errores de fecha o de tamaño de rango conservan el pegado sin aplicarlo parcialmente.
 - **Guardar cambios** o Ctrl+S envía los cambios pendientes. **Deshacer** o Ctrl+Z revierte ediciones aún no guardadas. **Descartar** elimina los cambios pendientes tras confirmar. Salir, actualizar, cambiar de master, filtrar u ordenar solicita confirmar si hay ediciones pendientes.
 - Cada fila se guarda con control de versión. Si una fila falla, se conservan sus cambios y los de las filas aún no enviadas. Los conflictos y los guardados sin confirmación requieren **Recargar fila** antes de volver a editar esa fila. El conjunto de filas no es una transacción única.
@@ -401,12 +401,11 @@ Los registros modificados permanecen visibles hasta actualizar o volver a aplica
 
 Los tipos de operación y estados se guardan aunque no pertenezcan a una lista; también se conservan los nombres de transportista y naviera escritos a mano. Elegir después un proveedor conocido restablece su vínculo de catálogo.
 
-## Actualizar un master desde Excel
+## Actualizar los masters desde Excel
 
-1. Selecciona el master de destino en **Referencias**. Abre **Herramientas → Actualizar desde Excel** en la hoja, o usa **Importar Excel** en la barra superior.
-2. Sube la versión reciente del `.xlsx` (hasta **128 MB**). La revisión usa **Master template** si está disponible. Si el libro tiene varias hojas compatibles sin una plantilla principal, elige la hoja y pulsa **Revisar Excel**.
-3. Revisa **Modificadas**, **Nuevas** y **Sin cambios**. En cada modificada puedes comparar el valor anterior con el nuevo. El archivo, la hoja, la referencia y el SEC originales permiten volver a identificar cada fila, incluso cuando hay referencias repetidas.
-4. Pulsa **Aplicar** para guardar todas las filas con datos en **Vista de operaciones**, con el orden y SEC del Excel. Cada fila conserva sus valores visibles, incluidas las celdas vacías, las referencias repetidas y los errores de fórmula. Cada operación existente conserva su identidad, documentos y vínculos financieros. Si una fila coincide con varias operaciones y el archivo no permite identificarla, se incorpora como un registro independiente.
+En **Inicio → Masters**, pulsa **Actualizar todos desde Excel** para aplicar la versión guardada de cada archivo asociado. El resumen muestra las filas agregadas, actualizadas, sin cambios y por revisar. Si un archivo falla, reinténtalo desde el resumen. Si el libro tiene varias hojas compatibles, elige cuál aplicar.
+
+Las filas con datos aparecen en **Vista de operaciones**, con el orden y SEC del Excel. El archivo, la hoja, la referencia y el SEC de origen permiten identificar cada fila, incluso cuando hay referencias repetidas. Cada fila conserva los valores visibles y cada operación existente mantiene su identidad y vínculos. Si una fila coincide con varias operaciones y el archivo no permite identificarla, se incorpora como un registro independiente.
 
 **Hoja de Excel** abre la copia guardada con todas las columnas originales y respeta las filas ocultas del archivo. Usa **Mostrar filas ocultas** para consultar la hoja completa. En **Vista de operaciones** puedes editar los embarques. Las ediciones web se conservan mientras la celda correspondiente del Excel siga igual. Volver a actualizar un master sincronizado con la versión anterior incorpora las filas que estaban por revisar.
 
@@ -425,10 +424,6 @@ Crea `masters-excel.json` junto a `INICIAR_LOCAL.cmd`. Usa una ruta absoluta por
 ```
 
 Puedes agregar `MAG`, `NAT`, `ANDREA` y `ALEXA` con sus archivos. Si la API se ejecuta como servicio de Windows, usa la ruta UNC con el servidor y el recurso compartido, por ejemplo `//SERVIDOR/RECURSO/Carpeta/archivo.xlsx`. La cuenta que ejecuta la API necesita acceso de lectura. Una instalación que administra su configuración por variables de entorno puede usar `MASTER_EXCEL_SOURCES` con el mismo JSON.
-
-En **Referencias**, selecciona un master con archivo asignado y pulsa **Actualizar desde Excel** junto al selector. Si el libro tiene varias hojas compatibles sin una plantilla principal, elige la hoja para continuar.
-
-En **Inicio → Masters**, pulsa **Actualizar todos desde Excel** para aplicar la última versión guardada de cada archivo asociado. El resumen muestra las filas agregadas, actualizadas y sin cambios, así como las filas de plantilla que se omitieron. Si un archivo falla, puedes reintentarlo desde el resumen. Si tiene varias hojas compatibles, elige cuál aplicar.
 
 ## Provisiones, facturas e historial
 

@@ -344,8 +344,6 @@ dialog::backdrop, .activity-dialog::backdrop, .command-dialog::backdrop { backgr
 .workspace.master-workspace .sheet-actions .button, .workspace.master-workspace .master-toolbar-actions .button { min-height: 29px; padding: 5px 10px; font-size: 12px; border-radius: 9999px; }
 .workspace.master-workspace .sheet-actions .save-state { color: var(--subtle); font-size: 12px; }
 .workspace.master-workspace .sheet-actions .save-state.pending { color: var(--muted); }
-.workspace.master-workspace .sheet-zoom { color: var(--subtle); font-size: 12px; }
-.workspace.master-workspace .sheet-zoom select { min-height: 27px; padding: 3px 6px; border-radius: 8px; font-size: 12px; }
 .workspace.master-workspace .formula-bar { background: #fafafa; border-color: var(--border); min-height: 29px; height: 29px; }
 .workspace.master-workspace .formula-bar input { background: #fff; min-height: 27px; border: 0; border-radius: 0; color: var(--text); }
 .workspace.master-workspace .formula-label { color: var(--subtle); font-size: 12px; }

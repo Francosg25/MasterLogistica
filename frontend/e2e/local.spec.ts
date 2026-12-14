@@ -660,12 +660,13 @@ test("inline rows persist with real SEC, inferred fields and generated reference
     const ref = `FG${i + 1}-0067LE26-M19-MAT`;
     await expect(page.locator('td.active-cell[data-field="reference_raw"]')).toBeFocused();
     await page.keyboard.type(ref);
-    await page.keyboard.press("Tab");
-    const fields = page.locator(".new-row-fields");
-    await expect(fields.getByLabel("BU")).toHaveValue("M19");
-    await expect(fields.getByLabel("Operación")).toHaveValue("LE");
-    await expect(fields.getByLabel("Año de referencia")).toHaveValue("2026");
-    await fields.getByLabel("Empresa").selectOption("MXT");
+    await page.keyboard.press("Enter");
+    const draft = page.locator(".new-sheet-row.row-pending");
+    await expect(draft.locator('[data-field="business_unit"]')).toHaveText("M19");
+    await expect(draft.locator('[data-field="operation_code"]')).toContainText("Exportación");
+    await draft.locator('[data-field="company_code"]').dblclick();
+    await page.locator(".cell-input").selectOption("MXT");
+    await page.keyboard.press("Enter");
     if (name === "DENI") await page.screenshot({path:"test-results/local/inline-deni.png"});
     await page.getByRole("button", {name:/Guardar cambios/}).click();
     await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
@@ -674,17 +675,22 @@ test("inline rows persist with real SEC, inferred fields and generated reference
     await expect(row.locator('[data-field="company_code"]')).toHaveText("MXT");
   }
   await page.getByRole("button", {name: /Nueva fila/}).click();
-  const fields = page.locator(".new-row-fields");
-  await fields.getByLabel("Empresa").selectOption("MXG");
-  await fields.getByLabel("BU").selectOption("M01");
-  await fields.getByLabel("Proceso").selectOption("RM");
-  await fields.getByLabel("Operación").selectOption("SI");
-  await fields.getByLabel("Año de referencia").fill("2026");
+  const selectedCell = page.locator('td.active-cell[data-field="reference_raw"]');
+  await expect(selectedCell).toBeFocused();
+  const index = await selectedCell.getAttribute("data-row");
+  for (const [field, value] of [["company_code", "MXG"], ["business_unit", "M01"], ["operation_code", "SI"]]) {
+    await page.locator(`td[data-row="${index}"][data-field="${field}"]`).dblclick();
+    await page.locator(".cell-input").selectOption(value);
+    await page.keyboard.press("Enter");
+  }
+  await page.locator(`td[data-row="${index}"][data-field="ship_date"]`).dblclick();
+  await page.locator(".cell-input").fill("15/11/2025");
+  await page.keyboard.press("Enter");
   await page.getByRole("button", {name:/Guardar cambios/}).click();
   await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
   await page.reload();
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
   await owner.selectOption({label: "NAT"});
   await expect(page.locator("tbody")).toContainText("FG5-0067LE26-M19-MAT");
-  await expect(page.locator('tbody tr:not(.new-sheet-row) td[data-field="reference_raw"]').last()).toHaveText(/RM5-\d+SI26-M01/);
+  await expect(page.locator('tbody tr:not(.new-sheet-row) td[data-field="reference_raw"]').last()).toHaveText(/RM5-\d+SI25-M01/);
 });

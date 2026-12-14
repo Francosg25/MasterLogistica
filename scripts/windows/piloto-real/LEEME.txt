@@ -1,6 +1,6 @@
 PILOTO MASTERLOGISTICA REAL
 
-Actualiza la rama feature/master-hoja-continua de MasterLogistica. Extrae
+Actualiza el repositorio de MasterLogistica. Extrae
 PilotoMasterLogisticaReal dentro de la carpeta del repositorio, al lado
 de backend y frontend. Si ya tienes esa carpeta, extrae encima. El ZIP
 no contiene piloto_real.db, que guarda el trabajo que ya hiciste.
@@ -9,10 +9,8 @@ Abre INICIAR_PILOTO_REAL.bat para iniciar la prueba. La primera vez
 prepara la copia inicial incluida. Conserva abierta la ventana del
 lanzador y presiona Ctrl+C en esa ventana cuando quieras detenerlo.
 
-Para actualizar un master, seleccionalo en Referencias. En la hoja,
-abre Herramientas y elige Actualizar desde Excel. Si la hoja esta
-vacia, usa Importar Excel en la barra superior. Revisa los cambios
-antes de aplicarlos.
+Para cargar o actualizar los masters asociados, abre Inicio, entra a
+Masters y elige Actualizar todos desde Excel.
 
 Para vaciar la base de trabajo del piloto, usa
 BORRAR_DATOS_PILOTO_REAL.bat y escribe BORRAR PILOTO. El borrado es

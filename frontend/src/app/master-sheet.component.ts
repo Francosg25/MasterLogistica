@@ -17,7 +17,7 @@ import {
 } from "@angular/core";
 import { ApiError, ApiService } from "./api.service";
 import { missingFields, NewRow, newRowDefaults, RowPatch } from "./master-new-row";
-import { PROCESSES, Shipment, STATUS, Supplier, OPERATIONS, masterOperationValue, masterStatusValue, supplierValues } from "./types";
+import { Shipment, STATUS, Supplier, OPERATIONS, masterOperationValue, masterStatusValue, supplierValues } from "./types";
 import { MasterPracticeService } from "./master-practice.service";
 import { IconComponent } from "./icon.component";
 import { ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
@@ -89,18 +89,15 @@ export class MasterSheetComponent implements OnDestroy {
   readOnly = input(true);
   readOnlyReason = input("Tu perfil permite consultar esta hoja. La edición requiere permisos de Operaciones o Administración.");
   practice = input(false);
-  allowImport = input(false);
   suppliers = input<Supplier[]>([]);
   businessUnits = input<string[]>([]);
   masterName = input("");
   opened = output<Shipment>();
   activity = output<Shipment>();
-  importRequested = output<void>();
   updated = output<Shipment>();
   created = output<Shipment[]>();
   createOwner = input("");
   readonly canAppend = computed(() => !!this.createOwner() && !this.readOnly() && !this.workbookView() && !this.practice());
-  readonly processes = Object.entries(PROCESSES);
   private nextSlot = 0;
   private slots = signal<NewRow[]>(this.makeSlots(SPARE_ROWS));
   private makeSlots(count: number): NewRow[] {
@@ -135,14 +132,7 @@ export class MasterSheetComponent implements OnDestroy {
     return this.savedRows().length + count;
   });
   readonly currentRow = computed(() => this.rows()[this.active().row]);
-  readonly newRow = computed(() => {
-    const row = this.currentRow();
-    if (!row || !("pending" in row)) return null;
-    const patch = this.drafts()[row.id] ?? {};
-    const values = { ...newRowDefaults(patch, this.businessUnits()), ...patch };
-    return { id: row.id, values, missing: missingFields(values), blocked: this.blocked().has(row.id) };
-  });
-  isNew(row: SheetRow): row is NewRow { return "pending" in row; }
+  isNew(row: SheetRow | undefined): row is NewRow { return !!row && "pending" in row; }
   private ensureSpace(index: number): boolean {
     if (!this.canAppend() || this.saving()) return index < this.rows().length;
     const count = index - this.savedRows().length + 1;
@@ -162,18 +152,6 @@ export class MasterSheetComponent implements OnDestroy {
     const row = this.usedLength();
     if (!this.ensureSpace(row)) return;
     this.pick(row, Math.max(0, this.columns().findIndex(c => c.key === "reference_raw")));
-  }
-  setNewField(key: string, value: string): void {
-    const row = this.newRow();
-    if (!row || row.blocked || this.saving() || !this.commit()) return;
-    this.stageChanges([{ id: row.id, key, original: null, value: value || null }]);
-  }
-  clearNewRow(): void {
-    const row = this.newRow();
-    if (!row || row.blocked || this.saving() || !this.commit()) return;
-    this.stageChanges(Object.keys(this.drafts()[row.id] ?? {}).map(key =>
-      ({id: row.id, key, original: null, value: null})));
-    this.focus();
   }
   readonly active = linkedSignal<SheetRow[], Position>({
     source: this.rows,
@@ -204,8 +182,12 @@ export class MasterSheetComponent implements OnDestroy {
     this.editing.set({ row, col });
   }
   barKey(event: KeyboardEvent): void {
+    if (event.isComposing) return;
     if (this.editingBar() && this.editing()) this.editorKey(event);
-    else if (event.key === "Enter" || event.key === "Escape") {
+    else if (event.key === "Enter") {
+      event.preventDefault();
+      this.move(event.shiftKey ? -1 : 1, 0);
+    } else if (event.key === "Escape") {
       event.preventDefault();
       this.focus();
     }
@@ -275,16 +257,14 @@ export class MasterSheetComponent implements OnDestroy {
   private rangeDrag?: RangeDrag;
   private dragFrame = 0;
   private ignoreDragClick = false;
-  zoom = signal(this.loadZoom());
-  readonly zoomLevels = [100, 115, 130];
-  readonly rowHeight = computed(() => 40 * this.zoom() / 100);
-  private readonly firstVisibleRow = computed(() => Math.floor(this.scrollTop() / this.rowHeight()));
+  readonly rowHeight = 40;
+  private readonly firstVisibleRow = computed(() => Math.floor(this.scrollTop() / this.rowHeight));
   private readonly activeRow = computed(() => this.active().row);
   readonly renderedRows = computed(() => {
     const rows = this.rows();
     const first = this.firstVisibleRow();
     const start = Math.max(0, first - ROW_OVERSCAN);
-    const end = Math.min(rows.length, first + Math.ceil(this.viewportHeight() / this.rowHeight()) + ROW_OVERSCAN + 1);
+    const end = Math.min(rows.length, first + Math.ceil(this.viewportHeight() / this.rowHeight) + ROW_OVERSCAN + 1);
     const indexes: number[] = [];
     const active = this.activeRow();
     // Keep the focused row mounted while scrolling so editing and keystrokes still go to the selected cell.
@@ -312,7 +292,7 @@ export class MasterSheetComponent implements OnDestroy {
         this.viewportHeight.set(viewport.clientHeight);
         // Fill unused screen space on short sheets. On long sheets a scroll
         // to the bottom should still reveal the last saved shipment.
-        const missing = Math.ceil(viewport.clientHeight / this.rowHeight()) - this.rows().length;
+        const missing = Math.ceil(viewport.clientHeight / this.rowHeight) - this.rows().length;
         if (this.canAppend() && missing > 0) this.slots.update(rows => [...rows, ...this.makeSlots(missing)]);
       };
       measure();
@@ -337,33 +317,19 @@ export class MasterSheetComponent implements OnDestroy {
       focused.focus({ preventScroll: true });
     }
   }
-  private loadZoom(): number {
-    try {
-      const value = Number(localStorage.getItem("masterlogistica.sheet-zoom"));
-      return [100, 115, 130].includes(value) ? value : 100;
-    } catch { return 100; }
-  }
-  setZoom(value: string): void {
-    const zoom = Number(value);
-    if (!this.zoomLevels.includes(zoom)) return;
-    this.zoom.set(zoom);
-    try { localStorage.setItem("masterlogistica.sheet-zoom", value); } catch { /* Preference is optional. */ }
-    this.focus();
-  }
   tableWidth = computed(() => 44 + this.columns().reduce((sum, column) => sum + this.columnWidth(column), 0));
   columnWidth(column: Column) {
-    return (this.columnWidths()[column.key] ?? column.width) * this.zoom() / 100;
+    return this.columnWidths()[column.key] ?? column.width;
   }
   resizeColumn(key: string, width: number) {
-    this.columnResized.emit({ key, width: width * 100 / this.zoom() });
+    this.columnResized.emit({ key, width });
   }
   fitColumn(column: Column): void {
     const context = document.createElement("canvas").getContext("2d");
     if (!context) return;
     const style = getComputedStyle(this.viewport().nativeElement.querySelector("table")!);
     context.font = style.fontSize + " " + style.fontFamily;
-    const scale = this.zoom() / 100;
-    const cap = 640 * scale;
+    const cap = 640;
     let width = context.measureText(column.label).width + 70;
     const padding = column.key === "reference_raw" ? 54 : 30;
     for (const row of this.rows()) {
@@ -1086,7 +1052,7 @@ export class MasterSheetComponent implements OnDestroy {
       event.preventDefault();
       const viewport = this.viewport().nativeElement;
       const headerHeight = viewport.querySelector("thead")!.offsetHeight;
-      const step = Math.max(1, Math.floor((viewport.clientHeight - headerHeight) / this.rowHeight()) - 1);
+      const step = Math.max(1, Math.floor((viewport.clientHeight - headerHeight) / this.rowHeight) - 1);
       const remaining = this.usedLength() - 1 - this.active().row;
       this.move(event.key === "PageUp" ? -step : remaining > 0 ? Math.min(remaining, step) : step, 0, event.shiftKey);
       return;
@@ -1102,12 +1068,12 @@ export class MasterSheetComponent implements OnDestroy {
       this.move(0, event.shiftKey ? -1 : 1, false, true);
       return;
     }
-    if (event.key === "Enter" && this.activeColumn().kind === "sequence" && this.canAppend()) {
+    if (event.key === "Enter") {
       event.preventDefault();
       this.move(event.shiftKey ? -1 : 1, 0);
       return;
     }
-    if (["Enter", "F2"].includes(event.key)) {
+    if (event.key === "F2") {
       event.preventDefault();
       this.begin(this.active().row, this.active().col);
       return;
@@ -1343,7 +1309,7 @@ export class MasterSheetComponent implements OnDestroy {
   private clear(): void {
     this.drafts.set({});
     this.blocked.update(ids => new Set([...ids].filter(id => !id.startsWith("new-"))));
-    this.slots.set(this.makeSlots(Math.max(SPARE_ROWS, Math.ceil(this.viewportHeight() / this.rowHeight()) - this.savedRows().length)));
+    this.slots.set(this.makeSlots(Math.max(SPARE_ROWS, Math.ceil(this.viewportHeight() / this.rowHeight) - this.savedRows().length)));
     this.history = [];
     this.forward = [];
     this.editing.set(null);
@@ -1391,10 +1357,11 @@ export class MasterSheetComponent implements OnDestroy {
       if (missing.length || this.blocked().has(slot.id)) {
         const index = this.rows().indexOf(slot);
         const key = missing[0]?.[0] ?? "reference_raw";
-        this.pick(index, Math.max(0, this.columns().findIndex(c => c.key === key)));
+        const column = key === "reference_year" ? "master.year" : key;
+        this.pick(index, Math.max(0, this.columns().findIndex(c => c.key === column)));
         this.error.set(this.blocked().has(slot.id)
           ? "Guardado sin confirmar. Exporta tus cambios y actualiza el master para verificar el registro antes de repetirlo."
-          : `Fila ${index + 1} · Completa ${missing.map(([, label]) => label).join(", ")} en la barra de la fila nueva.`);
+          : `Fila ${index + 1} · Completa ${missing.map(([, label]) => label).join(", ")} en la hoja.`);
         return;
       }
       creation.set(slot.id, values);
