@@ -57,11 +57,20 @@
           <button type="button" (click)="fill('right')">Rellenar hacia la derecha <kbd>Ctrl+R</kbd></button>
         }
         <dl>
+          @if (canAppend()) {
+            <div><dt>Fila nueva</dt><dd>Ctrl + más</dd></div>
+            <div><dt>Última fila</dt><dd>Espacio para continuar</dd></div>
+          }
           <div><dt>Fila / columna</dt><dd>Mayús+Espacio / Ctrl+Espacio</dd></div>
           <div><dt>Saltar entre datos</dt><dd>Ctrl+flecha</dd></div>
           <div><dt>Inicio / fin de la hoja</dt><dd>Ctrl+Inicio / Ctrl+Fin</dd></div>
           <div><dt>Ampliar rango una celda</dt><dd>Mayús+flecha</dd></div>
           <div><dt>Ampliar rango por bloques</dt><dd>Ctrl+Mayús+flecha</dd></div>
+          @if (!readOnly()) {
+            <div><dt>Fecha de hoy</dt><dd>Ctrl + punto y coma</dd></div>
+            <div><dt>Extender serie</dt><dd>Arrastra dos enteros</dd></div>
+          }
+          <div><dt>Ajustar al contenido</dt><dd>Doble clic en el borde</dd></div>
           <div><dt>Copiar / pegar</dt><dd>Ctrl+C / Ctrl+V</dd></div>
           <div><dt>Editar / guardar</dt><dd>F2 / Ctrl+S</dd></div>
           <div><dt>Deshacer / rehacer</dt><dd>Ctrl+Z / Ctrl+Y</dd></div>
@@ -73,7 +82,7 @@
     }
   </div>
   @if (!workbookView()) {
-    <button class="button secondary" (click)="showActivity(rows()[active().row])" [disabled]="saving() || !rows()[active().row]"><app-icon name="history" />Movimientos de referencia</button>
+    <button class="button secondary" (click)="showActivity(rows()[active().row])" [disabled]="saving() || !currentRow() || !!newRow()"><app-icon name="history" />Movimientos de referencia</button>
   }
   <button class="button subtle" (click)="exportSheet()" [disabled]="saving()">
     <app-icon name="download" />Exportar hoja CSV
@@ -120,7 +129,11 @@
     }
   </div>
   <span class="formula-label">{{ activeColumn().label }}</span>
-  <input aria-label="Contenido de celda" readonly [value]="activeValue()" [placeholder]="editable(active().row, active().col) ? 'Selecciona la celda y escribe para editar' : ''" />
+  <input class="sheet-content" aria-label="Contenido de celda"
+    [readOnly]="!editable(active().row, active().col) || (!!editing() && !editingBar())"
+    [value]="editing() ? editValue : activeValue()"
+    (input)="editBar($any($event.target).value)" (keydown)="barKey($event)" (blur)="editingBar() && commit()"
+    [placeholder]="editable(active().row, active().col) ? 'Escribe aquí o en la celda' : ''" />
   @if (!goToError() && !goToOpen()) {
     @if (selectionStats(); as stats) {
       <span class="sheet-selection-stats" title="Tamaño y cálculo del rango seleccionado; incluye los cambios sin guardar">
@@ -129,6 +142,8 @@
         @if (stats.average !== null) {
           <span>Suma <strong>{{ selectionNumber.format(stats.sum) }}</strong></span>
           <span>Promedio <strong>{{ selectionNumber.format(stats.average) }}</strong></span>
+          <span>Mín. <strong>{{ selectionNumber.format(stats.min) }}</strong></span>
+          <span>Máx. <strong>{{ selectionNumber.format(stats.max) }}</strong></span>
         }
       </span>
     }
@@ -142,7 +157,7 @@
     <span class="locked-label">Solo lectura</span>
   } @else {
     <button class="button subtle sheet-color-trigger" type="button" popovertarget="sheet-color-palette"
-      [disabled]="saving() || !rows().length" aria-label="Color de relleno" title="Color de relleno"><app-icon name="paint" /></button>
+      [disabled]="saving() || !rows().length || !!newRow()" aria-label="Color de relleno" title="Color de relleno"><app-icon name="paint" /></button>
     <div #palette class="sheet-color-palette" id="sheet-color-palette" popover role="group" aria-label="Color de relleno">
       <div class="sheet-color-swatches">
         @for (entry of colorPalette; track entry.color) {
@@ -214,6 +229,7 @@
                 (applied)="applyColumnFilter(column.key, $event)" />
             }
             <column-resize-handle [label]="column.label" [minimum]="56 * zoom() / 100"
+              (dblclick)="$event.stopPropagation(); fitColumn(column)"
               (resized)="resizeColumn(column.key, $event.width)" />
           </th>
         }
@@ -230,6 +246,8 @@
         }
         <tr
           [attr.aria-rowindex]="r + 2"
+          [class.new-sheet-row]="isNew(row)"
+          [class.first-new-row]="r === savedRows().length"
           [class.row-pending]="drafts()[row.id]"
           [class.row-failed]="issues()[row.id] || issue"
         >
@@ -265,7 +283,7 @@
               (keydown)="key($event)"
               [title]="display(row, column) + (workbookView() ? '' : column.kind === 'sequence' ? ' · Consecutivo automático' : editable(r, c) ? ' · Haz clic y escribe para editar' : ' · Solo lectura')"
             >
-              @if (isEditing(r, c)) {
+              @if (isEditing(r, c) && !editingBar()) {
                 @if (column.kind === "unit" || column.kind === "choice" || column.kind === "operation") {
                   <select
                     class="cell-input"
@@ -296,7 +314,11 @@
                     (blur)="commit()"
                   />
                 }
-              } @else if (column.key === 'reference_raw') {
+              } @else if (isNew(row) && !value(row, column)) {
+                @if (column.key === 'reference_raw' && (r === usedLength() || active().row === r)) {
+                  <span class="new-row-hint">{{ drafts()[row.id] ? 'Referencia automática' : 'Escribe o pega aquí' }}</span>
+                }
+              } @else if (column.key === 'reference_raw' && !isNew(row)) {
                 <span class="cell-text">{{ display(row, column) || (isExcelValue(row, column) ? '' : 'Sin referencia') }}</span>
                 <button
                   class="reference-link"
@@ -316,6 +338,9 @@
               } @else {
                 <span class="cell-text">{{ display(row, column) }}</span>
               }
+              @if (fillHandle()?.row === r && fillHandle()?.col === c) {
+                <span class="sheet-fill-handle" aria-hidden="true" title="Arrastra hacia abajo para copiar o continuar dos números"></span>
+              }
             </td>
           }
         </tr>
@@ -328,7 +353,46 @@
     </tbody>
   </table>
 </div>
-<p class="sr-only" id="master-edit-help">Escribe en una celda seleccionada y pulsa una flecha para confirmar y moverte. Usa F2 o doble clic para editar el valor actual con el cursor. Enter confirma y baja una fila, Tab avanza de columna y Escape cancela. Arrastra para seleccionar un rango. Ctrl+flecha salta entre datos, Mayús+flecha amplía la selección una celda y Ctrl+Mayús+flecha la amplía por bloques. Ctrl+G va a una celda y Ctrl+F busca en toda la hoja. Ctrl+S guarda y Ctrl+Enter abre el detalle del embarque.</p>
+@if (newRow(); as draft) {
+  <fieldset class="new-row-fields" [disabled]="saving() || draft.blocked" aria-label="Datos de la fila nueva"
+    (keydown.control.s)="$event.preventDefault(); save()">
+    <strong>Fila nueva {{ active().row + 1 }}</strong>
+    <label>Empresa
+      <select [value]="draft.values['company_code'] || ''" (change)="setNewField('company_code', $any($event.target).value)">
+        <option value="">Elegir</option><option>MXG</option><option>MXT</option>
+      </select>
+    </label>
+    <label>BU
+      <select [value]="draft.values['business_unit'] || ''" (change)="setNewField('business_unit', $any($event.target).value)">
+        <option value="">Elegir</option>
+        @for (unit of businessUnits(); track unit) { <option [value]="unit">{{ unit }}</option> }
+      </select>
+    </label>
+    <label>Operación
+      <select [value]="draft.values['operation_code'] || ''" (change)="setNewField('operation_code', $any($event.target).value)">
+        <option value="">Elegir</option>
+        @for (code of operationCodes; track code) { <option [value]="code">{{ code }} · {{ operations[code] }}</option> }
+      </select>
+    </label>
+    <label>Proceso
+      <select [value]="draft.values['process_code'] || ''" (change)="setNewField('process_code', $any($event.target).value)">
+        <option value="">Elegir</option>
+        @for (process of processes; track process[0]) { <option [value]="process[0]">{{ process[0] }} · {{ process[1] }}</option> }
+      </select>
+    </label>
+    <label>Año de referencia
+      <input inputmode="numeric" maxlength="4" placeholder="AAAA" [value]="draft.values['reference_year'] || ''"
+        (input)="setNewField('reference_year', $any($event.target).value)" />
+    </label>
+    @if (drafts()[draft.id]) {
+      <button class="button subtle" type="button" (click)="clearNewRow()">Vaciar fila</button>
+    }
+    @if (!draft.missing.length) {
+      <span class="row-ready">{{ draft.values['reference_raw'] ? 'Lista para guardar' : 'Se generará la referencia al guardar' }}</span>
+    }
+  </fieldset>
+}
+<p class="sr-only" id="master-edit-help">Escribe en una celda seleccionada y pulsa una flecha para confirmar y moverte. Usa F2 o doble clic para editar el valor actual con el cursor. Enter confirma y baja una fila, Tab avanza de columna y Escape cancela. Arrastra para seleccionar un rango. Ctrl+flecha salta entre datos, Mayús+flecha amplía la selección una celda y Ctrl+Mayús+flecha la amplía por bloques. Ctrl+G va a una celda y Ctrl+F busca en toda la hoja. Ctrl+S guarda y Ctrl+Enter abre el detalle del embarque. Usa Espacio en la última fila para continuar o Ctrl y más para ir a la siguiente fila vacía.</p>
 <datalist id="master-status-options">
   @for (code of statusCodes(); track code) { <option [value]="status[code] || code">{{ code }}</option> }
 </datalist>

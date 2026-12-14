@@ -95,7 +95,7 @@ test("local responsible masters keep mixed operations separate and save exact pr
     reference = await dialog.locator("#editor-title").innerText();
     await dialog.getByRole("button", { name: "Cerrar detalle" }).click();
   }
-  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(2);
   await expect(page.locator("tbody")).toContainText("Aéreo · Importación");
   await expect(page.locator("tbody")).toContainText("Marítimo · Importación");
   await page.screenshot({ path: "test-results/local/masters-by-owner.png", fullPage: true });
@@ -273,7 +273,9 @@ test("each real master uses its Excel columns and its own create and edit form",
     await expect(dialog.getByLabel("Day", { exact: true })).toHaveValue("26");
     await expect(dialog.getByLabel("Owner", { exact: true })).toHaveValue(`Nombre manual ${code}`);
     await dialog.getByRole("button", { name: "Cerrar detalle", exact: true }).click();
-    await expect(page.locator(".spreadsheet thead tr").last().locator("th")).toHaveText(["#", ...layout.fields.map(item => item.label)]);
+    const headers = page.locator(".spreadsheet thead tr").last();
+    await expect(headers.locator(".row-number")).toHaveText("#");
+    await expect(headers.locator(".sort-label")).toHaveText(layout.fields.map(item => item.label));
     await expect(page.locator(".column-letters th")).toHaveText(["", ...layout.fields.map(item => item.source_column!)]);
     const target = page.locator(`td[data-row="0"][data-field="${example.field}"]`);
     await expect(target).toHaveText(example.value);
@@ -591,7 +593,7 @@ test("Excel upload finds a registered column G reference even when October is se
   await expect(page.locator(".finance-table")).toContainText("COLUMN-G-TEST");
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Provisiones", exact: true }).click();
   await page.getByRole("button", { name: "Nueva provisión", exact: true }).click();
-  await expect(page.locator('select[formControlName="supplier_id"] option').filter({ hasText: "Example Test Carrier" })).toHaveCount(1);
+  await expect(page.getByRole("combobox", { name: "Proveedor", exact: true }).locator("option").filter({ hasText: "Example Test Carrier" })).toHaveCount(1);
 });
 
 test("reference family creates a numbered movement and captures its provision and invoice without retyping the reference", async ({ page }) => {
@@ -646,4 +648,43 @@ test("reference family creates a numbered movement and captures its provision an
   expect(Number(balance.closing_amount)).toBe(0);
   const family=await (await page.request.get(`/api/v1/shipments/${root.id}/family`)).json();
   expect(family.members).toHaveLength(2);
+});
+
+test("inline rows persist with real SEC, inferred fields and generated references in all five masters", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
+  const owner = page.getByLabel("Responsable del master", {exact: true});
+  for (const [i, name] of ["MAG", "ALEXA", "DENI", "ANDREA", "NAT"].entries()) {
+    await owner.selectOption({label: name});
+    await page.getByRole("button", {name: /Nueva fila/}).click();
+    const ref = `FG${i + 1}-0067LE26-M19-MAT`;
+    await expect(page.locator('td.active-cell[data-field="reference_raw"]')).toBeFocused();
+    await page.keyboard.type(ref);
+    await page.keyboard.press("Tab");
+    const fields = page.locator(".new-row-fields");
+    await expect(fields.getByLabel("BU")).toHaveValue("M19");
+    await expect(fields.getByLabel("Operación")).toHaveValue("LE");
+    await expect(fields.getByLabel("Año de referencia")).toHaveValue("2026");
+    await fields.getByLabel("Empresa").selectOption("MXT");
+    if (name === "DENI") await page.screenshot({path:"test-results/local/inline-deni.png"});
+    await page.getByRole("button", {name:/Guardar cambios/}).click();
+    await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+    const row = page.locator("tbody tr").filter({hasText:ref});
+    await expect(row.locator('[data-field="master.sec"]')).toHaveText(/^\d+$/);
+    await expect(row.locator('[data-field="company_code"]')).toHaveText("MXT");
+  }
+  await page.getByRole("button", {name: /Nueva fila/}).click();
+  const fields = page.locator(".new-row-fields");
+  await fields.getByLabel("Empresa").selectOption("MXG");
+  await fields.getByLabel("BU").selectOption("M01");
+  await fields.getByLabel("Proceso").selectOption("RM");
+  await fields.getByLabel("Operación").selectOption("SI");
+  await fields.getByLabel("Año de referencia").fill("2026");
+  await page.getByRole("button", {name:/Guardar cambios/}).click();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.reload();
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
+  await owner.selectOption({label: "NAT"});
+  await expect(page.locator("tbody")).toContainText("FG5-0067LE26-M19-MAT");
+  await expect(page.locator('tbody tr:not(.new-sheet-row) td[data-field="reference_raw"]').last()).toHaveText(/RM5-\d+SI26-M01/);
 });

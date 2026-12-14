@@ -283,18 +283,12 @@
               } @loading (after 150ms) {
                 <p class="table-loading" role="status">Cargando filas por revisar…</p>
               }
-            } @else if (!error() && !rows().length) {
+            } @else if (!error() && !rows().length && !canCreate()) {
               <div class="empty-state">
                 <h2>No hay embarques para mostrar</h2>
-                <p>
-                  {{
-                    canCreate()
-                      ? "Agrega un embarque o cambia los filtros."
-                      : "Prueba con otros filtros."
-                  }}
-                </p>
+                <p>Prueba con otros filtros.</p>
               </div>
-            } @else if (rows().length) {
+            } @else if (!error() && (rows().length || canCreate())) {
               <master-sheet
                 [layout]="masterLayout()"
                 [rows]="rows()"
@@ -306,6 +300,8 @@
                 [readOnlyReason]="readOnlyReason()"
                 [practice]="practice()"
                 [allowImport]="canCreate()"
+                [createOwner]="canCreate() ? masterOwner() : ''"
+                (created)="appendSheetRows($event)"
                 [suppliers]="suppliers()"
                 [businessUnits]="unitCodes()"
                 [masterName]="ownerName(masterOwner())"
@@ -342,6 +338,10 @@
                 <span class="sheet-tab"><app-icon name="grid" /> {{ ownerName(masterOwner()) }} · Vista de operaciones</span>
               }
               @if (!loading() && !error() && showOperations()) {
+                @if (sheet?.canAppend()) {
+                  <button type="button" class="button subtle add-sheet-row" [disabled]="sheet?.saving()"
+                    title="Ir a la siguiente fila vacía · Ctrl + más" (click)="sheet?.appendRow()">＋ Nueva fila</button>
+                }
                 <span class="sheet-total" aria-live="polite">
                   {{ hasMasterColumnFilters() ? visibleMasterCount() + ' de ' + rows().length : rows().length }}
                   {{ rows().length === 1 ? 'operación' : 'operaciones' }}

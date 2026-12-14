@@ -344,3 +344,30 @@ def test_interrupted_version_three_upgrade_rolls_back_without_partial_schema(tmp
         assert connection.execute("SELECT id FROM shipments").fetchone()[0] == row["id"].replace(
             "-", ""
         )
+
+
+def test_inline_rows_follow_the_workbook_in_entry_order_after_reopening(local_master):
+    settings, app, client = local_master
+    existing = create(client, origin="A")
+    imported = create(client, origin="B")
+    with app.state.session_factory() as session:
+        shipment = session.get(Shipment, UUID(imported["id"]))
+        shipment.source_metadata = {
+            "master_import": {"excel_format": 1, "filename": "file.xlsx", "sheet": "Data", "row": 2}
+        }
+        session.commit()
+
+    for origin in ("D", "C"):
+        result = client.post(
+            "/api/v1/shipments",
+            params={"append_to_sheet": True},
+            json={**BASE, "origin": origin},
+        )
+        assert result.status_code == 201, result.text
+    params = {"owner_id": existing["owner_id"], "sheet": True}
+    with local_client(create_app(settings)) as reopened:
+        url = "/api/v1/masters/shipments"
+        default = reopened.get(url, params=params).json()["items"]
+        assert [row["origin"] for row in default] == ["A", "B", "D", "C"]
+        ordered = reopened.get(url, params={**params, "sort_by": "origin"}).json()["items"]
+        assert [row["origin"] for row in ordered] == ["A", "B", "C", "D"]

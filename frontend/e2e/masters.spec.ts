@@ -67,7 +67,7 @@ test("home navigation and expanded master preserve the sheet", async ({ page }) 
   await expect(page.getByRole("navigation", { name: "Secciones" })).toBeHidden();
   const expanded = await page.getByRole("region", { name: "Hoja del master" }).boundingBox();
   expect(expanded!.y).toBeLessThan(normal!.y);
-  await expect(page.locator("tbody tr")).toHaveCount(8);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   await page.screenshot({ path: "test-results/master-expanded.png", fullPage: true });
   await page.getByRole("button", { name: "Salir de vista ampliada" }).click();
   await expect(page.getByRole("navigation", { name: "Secciones" })).toBeVisible();
@@ -213,7 +213,7 @@ async function mock(
       const row = {
         ...demoShipments[0],
         ...body,
-        id: "created-1",
+        id: `created-${rows.length + 1}`,
         row_version: 1,
         owner_id: options.profiles ? body.owner_id : "owner-1",
         reference_raw: options.profiles && body.reference_raw ? body.reference_raw : `RM1-0009${body.operation_code}26-M01-MAT`,
@@ -382,22 +382,22 @@ test("the Excel worksheet preserves original sheet order, hidden rows and duplic
 
 test("filters and reset retain the selected master", async ({ page }) => {
   await mock(page);
-  await expect(page.locator("tbody tr")).toHaveCount(8);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   await page.getByLabel("Estado", { exact: true }).selectOption("CUSTOMS");
   await page.getByRole("button", { name: "Aplicar", exact: true }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(2);
   await page
     .getByRole("button", { name: "Limpiar filtros", exact: true })
     .click();
-  await expect(page.locator("tbody tr")).toHaveCount(8);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   await expect(page.getByLabel("Responsable del master", { exact: true })).toHaveValue("owner-1");
   await page.getByLabel("Estado", { exact: true }).selectOption("IN_TRANSIT");
   await page.getByRole("button", { name: "Aplicar", exact: true }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(2);
   await page
     .getByRole("button", { name: "Limpiar filtros", exact: true })
     .click();
-  await expect(page.locator("tbody tr")).toHaveCount(8);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
 });
 
 test("reference search and column filters reach every row of the selected master", async ({ page }) => {
@@ -406,11 +406,11 @@ test("reference search and column filters reach every row of the selected master
   const search = page.getByRole("searchbox", { name: "Buscar referencia en el master" });
   await search.fill(" 1700si26 ");
   await search.press("Enter");
-  await expect(grid).toHaveAttribute("aria-rowcount", "2");
+  await expect(page.locator(".sheet-total")).toHaveText("1 operación");
   await expect(cell(page, 0, "reference_raw")).toContainText("RM1-1700SI26-M01-MAT");
   expect(requests.filter(req => req.path === "/masters/shipments").at(-1)?.query.get("q")).toBe("1700si26");
   await page.getByRole("button", { name: "Borrar búsqueda de referencia" }).click();
-  await expect(grid).toHaveAttribute("aria-rowcount", "1732");
+  await expect(grid).toHaveAttribute("aria-rowcount", "1735");
 
   await pasteCells(page, 0, "origin", "Editada antes de filtrar");
   await grid.getByRole("button", { name: "Filtrar Reference", exact: true }).click();
@@ -439,7 +439,7 @@ test("reference search and column filters reach every row of the selected master
   await page.keyboard.press("Control+Shift+L");
   await expect(page.getByRole("button", { name: "Filtros de columna", exact: true })).toHaveAttribute("aria-pressed", "false");
   await expect(grid.getByRole("button", { name: "Filtrar Reference", exact: true })).toHaveCount(0);
-  await expect(grid).toHaveAttribute("aria-rowcount", "1732");
+  await expect(page.locator(".sheet-total")).toHaveText("1731 operaciones");
   await expect(cell(page, 0, "origin")).toHaveText("Editada antes de filtrar");
 });
 test("each responsible master contains its operations without mixing owners", async ({ page }) => {
@@ -449,27 +449,27 @@ test("each responsible master contains its operations without mixing owners", as
   await expect(selector.locator("option")).toHaveCount(6);
   await selector.selectOption("owner-1");
   await expect(page.getByRole("button", { name: "Abrir master", exact: true })).toHaveCount(0);
-  await expect(page.locator("tbody tr")).toHaveCount(8);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   await expect(page.locator("tbody")).toContainText("RM1-0001SI26");
   await expect(page.locator("tbody")).toContainText("RM1-0002AI26");
   await expect(page.locator("tbody")).not.toContainText("RM5-");
   await selector.selectOption("owner-5");
-  await expect(page.locator("tbody tr")).toHaveCount(8);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   await expect(page.locator("tbody")).toContainText("RM5-0002AI26");
   await expect(page.locator("tbody")).not.toContainText("RM1-");
   await selector.selectOption("");
   await expect(page.getByRole("heading", { name: "Selecciona un master para comenzar" })).toBeVisible();
-  await expect(page.locator("tbody tr")).toHaveCount(0);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(0);
 });
 test("operator can select only their own master", async ({ page }) => {
   const requests = await mock(page, { mixed: true, noMaster: true });
-  await expect(page.locator("tbody tr")).toHaveCount(8);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   expect(requests.filter(req => req.path === "/masters/shipments").every(req => req.query.get("owner_id") === "owner-1")).toBeTruthy();
   const selector = page.getByLabel("Responsable del master", { exact: true });
   await expect(selector.locator("option")).toHaveCount(2);
   await expect(page.getByLabel("Responsable del master", { exact: true })).toHaveValue("owner-1");
   await selector.selectOption("owner-1");
-  await expect(page.locator("tbody tr")).toHaveCount(8);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   await expect(page.locator("tbody")).not.toContainText("RM2-");
 });
 test("creates in the selected master with manual company and an allowed BU, then attaches a pedimento", async ({
@@ -569,14 +569,14 @@ for (const role of ["MANAGER", "FINANCE"]) {
 test("administrator can edit the consolidated master", async ({ page }) => {
   await mock(page, { role: "SUPER_ADMIN", mixed: true });
   await expect(page.getByRole("button", { name: "Nuevo embarque" })).toBeEnabled();
-  await expect(page.locator("tbody tr")).toHaveCount(8);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   await page.locator(".reference-link").last().click();
   await expect(page.getByRole("dialog").getByLabel("Comentarios")).toBeEnabled();
 });
 test("a large master scrolls, searches and edits as one continuous sheet", async ({ page }) => {
   const requests = await mock(page, { count: 1731, profiles: true, collapsed: true });
   const grid = page.getByRole("grid", { name: "Embarques del master" });
-  await expect(grid).toHaveAttribute("aria-rowcount", "1732");
+  await expect(grid).toHaveAttribute("aria-rowcount", "1735");
   await expect(page.locator(".table-footer")).toContainText("1731 operaciones");
   await expect(page.locator(".table-footer .pagination")).toHaveCount(0);
   expect(await grid.locator("tbody tr[aria-rowindex]").count()).toBeLessThan(60);
@@ -619,7 +619,7 @@ test("database errors do not masquerade as empty success", async ({ page }) => {
 });
 test("empty state and date range validation", async ({ page }) => {
   await mock(page, { empty: true });
-  await expect(page.getByText("No hay embarques para mostrar")).toBeVisible();
+  await expect(page.locator(".sheet-total")).toHaveText("0 operaciones");
   await page.locator("summary").click();
   await page.getByLabel("Embarque desde").fill("2026-10-20");
   await page.getByLabel("Embarque hasta").fill("2026-10-01");
@@ -632,7 +632,7 @@ test("desktop and mobile render without script errors or page overflow", async (
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await mock(page);
-  await expect(page.locator("tbody tr")).toHaveCount(8);
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   await expect(page.locator("tbody tr").first()).toContainText("01/10/2026");
   await page.screenshot({
     path: "test-results/masters-desktop.png",
@@ -901,7 +901,7 @@ test("invalid dates, catalog values and oversized pastes do not partially stage 
   await pasteCells(page, 0, "status", "Entregado\tM99");
   await expect(page.getByRole("alert")).toContainText("BU");
   await expect(cell(page, 0, "status")).toContainText("En tránsito");
-  await pasteCells(page, 7, "sender", "A\nB");
+  await pasteCells(page, 7, "comments", "A\tB");
   await expect(page.getByRole("alert")).toContainText("excede");
   await expect(page.locator(".save-state")).toContainText(
     "Sin cambios pendientes",
@@ -1400,7 +1400,7 @@ test("the master selector saves its associated Excel even when every row needs r
   await query.fill("MXT");
   await expect(saved).toContainText("SIN EMPRESA");
   await page.getByRole("button", { name: /Vista de operaciones/ }).click();
-  await expect(page.getByRole("heading", { name: "No hay embarques para mostrar" })).toBeVisible();
+  await expect(page.locator(".sheet-total")).toHaveText("0 operaciones");
 });
 
 test("cell fill is saved for a selected range and follows undo and redo", async ({ page }) => {
@@ -1443,7 +1443,7 @@ test("cell fill is saved for a selected range and follows undo and redo", async 
 test("a master can append reviewed Excel rows from an empty sheet", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   const requests = await mock(page, { profiles: true, empty: true, masterImport: true, collapsed: true });
-  await expect(page.getByRole("heading", { name: "No hay embarques para mostrar" })).toBeVisible();
+  await expect(page.locator(".sheet-total")).toHaveText("0 operaciones");
   await page.getByRole("button", { name: "Importar Excel", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Actualizar master desde Excel" });
   await expect(dialog).toBeVisible();
@@ -1725,4 +1725,160 @@ test("sorting requests the entire filtered master", async ({ page }) => {
   expect(url.searchParams.get("owner_id")).toBe("owner-1");
   expect(url.searchParams.get("sheet")).toBe("true");
   await expect(page.locator(".master-order-label")).toContainText("descendente");
+});
+
+test("Space and Tab extend the master without creating empty operations", async ({ page }) => {
+  const requests = await mock(page, { profiles: true, collapsed: true, count: 1 });
+  await cell(page, 0, "master.sec").click();
+  await page.keyboard.press("Space");
+  await expect(cell(page, 1, "reference_raw")).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Tab");
+  await expect(cell(page, 2, "master.sec")).toBeFocused();
+  for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowDown");
+  await expect(cell(page, 7, "master.sec")).toBeFocused();
+  await expect(page.locator(".sheet-total")).toHaveText("1 operación");
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+End");
+  await expect(page.locator('td[data-row="0"].active-cell')).toBeFocused();
+  expect(requests.filter(r => r.path === "/shipments")).toHaveLength(0);
+});
+
+test("Excel paste extends the grid, validates the batch and saves in sheet order", async ({ page }) => {
+  const requests = await mock(page, { profiles: true, collapsed: true, count: 1 });
+  const refs = Array.from({length: 5}, (_, i) => `RM3-000${i+1}SI26-M01-MAT`);
+  await pasteCells(page, 1, "reference_raw", refs.join("\r\n"));
+  await expect(cell(page, 5, "reference_raw")).toHaveText(refs[4]);
+  await page.keyboard.press("Control+z");
+  await expect(page.locator(".save-state")).toContainText("Sin cambios");
+  await page.keyboard.press("Control+y");
+  await page.keyboard.press("Control+s");
+  await expect(page.getByRole("alert")).toContainText("Fila 2 · Completa Empresa");
+  expect(requests.filter(r => r.path === "/shipments")).toHaveLength(0);
+  await expect(page.locator(".new-row-fields select").nth(1)).toHaveValue("M01");
+  await cell(page, 1, "company_code").click();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowDown");
+  await page.locator(".active-cell").evaluate(el => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "MXG");
+    el.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles: true, cancelable: true}));
+  });
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".sheet-total")).toHaveText("6 operaciones");
+  const bodies = requests.filter(r => r.path === "/shipments").map(r => r.body);
+  expect(bodies).toEqual(refs.map(reference_raw => ({
+    reference_raw, owner_id: "owner-1", process_code: "RM", operation_code: "SI",
+    company_code: "MXG", business_unit: "M01", reference_year: 2026, department_code: "MAT",
+  })));
+  await expect(cell(page, 5, "reference_raw")).toContainText(refs[4]);
+  await page.keyboard.press("Control+s");
+  expect(requests.filter(r => r.path === "/shipments")).toHaveLength(5);
+});
+
+test("content bar edits, validates, cancels and submits the active cell", async ({ page }) => {
+  const requests = await mock(page, { collapsed: true });
+  await cell(page, 0, "origin").click();
+  const bar = page.getByLabel("Contenido de celda");
+  const previous = await bar.inputValue();
+  await bar.fill("Temporal");
+  await bar.press("Escape");
+  await expect(bar).toHaveValue(previous);
+  await bar.fill("Puerto de Veracruz");
+  await bar.press("Enter");
+  await expect(cell(page, 1, "origin")).toBeFocused();
+  await expect(cell(page, 0, "origin")).toHaveText("Puerto de Veracruz");
+  await cell(page, 0, "ship_date").click();
+  await bar.fill("32/02/2026");
+  await bar.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("Fecha de embarque");
+  await bar.fill("02/12/2026");
+  await bar.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  expect(requests.find(r => r.method === "PATCH")?.body).toEqual({ expected_version: 1, origin: "Puerto de Veracruz", ship_date: "2026-12-02" });
+});
+
+test("fill handle continues two integers and copies text as a single undoable edit", async ({page}) => {
+  await mock(page, {profiles: true, count: 5, collapsed: true});
+  const dragTo = async (row: number, key: string) => {
+    const handle = (await page.locator(".sheet-fill-handle").boundingBox())!;
+    const target = (await cell(page, row, key).boundingBox())!;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, {steps: 6});
+    await page.mouse.up();
+  };
+  await pasteCells(page, 0, "master.week", "10\n12");
+  await dragTo(4, "master.week");
+  await expect(cell(page, 4, "master.week")).toHaveText("18");
+  await expect(page.locator(".sheet-selection-stats")).toHaveText(/Mín. 10.*Máx. 18/);
+  await page.keyboard.press("Control+z");
+  await expect(cell(page, 4, "master.week")).not.toHaveText("18");
+  await pasteCells(page, 0, "master.owner", "Ejemplo");
+  await dragTo(2, "master.owner");
+  await expect(cell(page, 2, "master.owner")).toHaveText("Ejemplo");
+  await cell(page, 0, "reference_raw").click();
+  await expect(page.locator(".sheet-fill-handle")).toHaveCount(0);
+});
+
+test("uncertain inline creation cannot be retried blindly", async ({page}) => {
+  await mock(page, { profiles: true, collapsed: true, empty: true });
+  let posts = 0;
+  await page.route("**/api/v1/shipments?append_to_sheet=true", route => { posts++; return route.abort(); });
+  await pasteCells(page, 0, "reference_raw", "RM3-0050SI26-M01");
+  await page.locator(".new-row-fields").getByLabel("Empresa").selectOption("MXG");
+  const save = page.getByRole("button", {name:/Guardar cambios/});
+  await save.click();
+  await expect(page.getByRole("alert")).toContainText("Guardado sin confirmar");
+  await save.click();
+  await expect(cell(page, 0, "reference_raw")).toHaveText("RM3-0050SI26-M01");
+  expect(posts).toBe(1);
+});
+
+test("pasting beyond spare rows creates space, preserves SEC and omits blanks from CSV", async ({page}) => {
+  await mock(page, { profiles: true, collapsed: true, empty: true });
+  await pasteCells(page, 0, "master.sec", Array.from({length: 35}, (_, i) => `99\tAna\tREF-${i}`).join("\n"));
+  await expect(cell(page, 34, "reference_raw")).toHaveText("REF-34");
+  await expect(cell(page, 34, "master.sec")).toHaveText("");
+  await expect(page.locator(".sheet-total")).toHaveText("0 operaciones");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", {name:"Exportar hoja CSV"}).click()]);
+  expect(readFileSync(await download.path(), "utf8").split("\r\n")).toHaveLength(36);
+});
+
+test("inline partial saves retain rejected rows and only retry unsaved shipments", async ({page}) => {
+  const requests = await mock(page, {profiles: true, empty: true, collapsed: true});
+  await pasteCells(page, 0, "reference_raw", "RM3-0002SI26-M19\nRM3-0003SI26-M19");
+  await pasteCells(page, 0, "company_code", "MXT\nMXG");
+  let failed = false;
+  await page.route("**/api/v1/shipments?append_to_sheet=true", route => {
+    if (!failed && route.request().postDataJSON().reference_raw === "RM3-0003SI26-M19") {
+      failed = true;
+      return route.fulfill({status: 422, json: {detail: "La referencia ya pertenece a otro embarque"}});
+    }
+    return route.fallback();
+  });
+  await page.keyboard.press("Control+s");
+  await expect(page.getByRole("alert")).toContainText("Fila 2 · La referencia ya pertenece");
+  await expect(page.locator(".sheet-total")).toHaveText("1 operación");
+  await expect(cell(page, 1, "reference_raw")).toBeFocused();
+  await pasteCells(page, 1, "reference_raw", "RM3-0004SI26-M19");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".sheet-total")).toHaveText("2 operaciones");
+  expect(requests.filter(r => r.path === "/shipments").map(r => r.body?.["reference_raw"])).toEqual(["RM3-0002SI26-M19","RM3-0004SI26-M19"]);
+});
+
+test("column fit, today shortcut and draft clearing work without saving", async ({page}) => {
+  const requests = await mock(page, {profiles: true, collapsed: true});
+  const width = (await cell(page, 0, "master.owner").boundingBox())!.width;
+  await page.getByRole("button", {name: "Ajustar ancho de Owner", exact: true}).dblclick();
+  await expect.poll(async () => (await cell(page, 0, "master.owner").boundingBox())!.width).not.toBe(width);
+  await cell(page, 0, "reference_raw").click();
+  await page.keyboard.press("Control+=");
+  await expect(cell(page, 8, "reference_raw")).toBeFocused();
+  await cell(page, 8, "ship_date").click();
+  await page.keyboard.press("Control+;");
+  await expect(cell(page, 8, "ship_date")).toHaveText(/\d\d\/\d\d\/20\d\d/);
+  await page.getByRole("button", {name:"Vaciar fila"}).click();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  expect(requests.filter(r => r.path === "/shipments")).toHaveLength(0);
 });

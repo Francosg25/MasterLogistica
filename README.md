@@ -358,6 +358,24 @@ El esquema local 6 y `0010_automatic_sec` completan SEC vacíos en registros ant
 
 ## Edición del master
 
+### Captura en filas nuevas
+
+En **Referencias → Vista de operaciones**, elige **＋ Nueva fila**, pulsa **Ctrl y más** o presiona **Espacio** en la última fila con datos. La selección queda en Referencia. Si ya estás escribiendo, Espacio inserta un espacio en el texto. También puedes seguir bajando con las flechas, confirmar una edición con Enter o usar Tab desde la última columna. Al desplazarte y pegar desde Excel aparecen más filas, incluso en un master vacío.
+
+1. Pega un bloque o captura las celdas. El pegado respeta las columnas del master y omite SEC. El límite por pegado es de 1 MB y puedes preparar hasta 10,000 filas nuevas antes de guardar. Para libros grandes usa **Importar Excel**.
+2. Al seleccionar una fila nueva aparece una barra inferior con Empresa, BU, Operación, Proceso y Año de referencia. Revisa los datos sugeridos a partir de la nomenclatura. El año también puede venir de Year o SHIP DATE. Si dejas la referencia en blanco, el servidor la genera al guardar. Elige la empresa correspondiente a cada embarque.
+3. Pulsa **Ctrl+S**. Si falta algún campo obligatorio, la hoja te lleva a la primera fila incompleta. Al guardar, el servidor asigna SEC. Solo se cuentan operaciones guardadas. Las filas vacías no se envían ni se exportan. **Vaciar fila** limpia un borrador y se puede deshacer.
+4. Si el servidor rechaza una fila, corrígela y vuelve a guardar. Las altas ya confirmadas se conservan. Si se pierde la conexión durante un alta, exporta tus cambios y verifica en el master si se registró antes de volver a capturarla.
+
+La captura requiere permiso para crear en el master elegido. **Hoja de Excel** conserva el archivo importado en modo de consulta. Los cambios se guardan en la aplicación y el archivo original se conserva intacto.
+
+### Atajos de hoja
+
+- Edita el valor desde la barra superior. Enter confirma y Escape cancela. En una columna de fecha, **Ctrl y punto y coma** inserta la fecha de hoy.
+- Arrastra el cuadro azul de la esquina inferior derecha hacia abajo para copiar un valor. Selecciona dos enteros, como 10 y 12, y arrastra para continuar con 14, 16 y 18. Referencia y SEC quedan fuera del relleno por arrastre.
+- Para repetir un mismo dato, selecciona el rango y pega una sola celda. Haz doble clic en el borde derecho del encabezado para ajustar el ancho al contenido.
+- **Ctrl+Fin** va al último renglón con datos. La selección de toda la hoja y de columnas completas excluye las filas vacías del final.
+
 - La vista normal reúne navegación, selección del responsable y acciones en una cabecera compacta. La hoja se desplaza de principio a fin y el navegador dibuja solo las filas cercanas a la vista. Los filtros empiezan plegados y se abren con **Mostrar filtros**. **Tamaño** cambia texto, altura de filas y ancho de columnas a 100/115/130 % y conserva esa preferencia. **Ampliar master** aprovecha todavía más la ventana sin descartar cambios.
 - Selecciona una celda editable y escribe para reemplazar su contenido, incluidos fechas, estados y proveedores. Una flecha confirma lo escrito y cambia de celda. Doble clic, Enter, F2 o **Editar celda** abre el valor actual para editarlo con el cursor. Tipo de operación, empresa, moneda e I/O se eligen de listas: cuando su editor está abierto, las flechas recorren sus opciones. Estado, transportista y naviera admiten texto manual; sus listas son sugerencias. Tab y Enter confirman la edición y avanzan; Escape cancela la edición actual.
 - Mantener una flecha mueve la selección y desplaza únicamente el interior de la hoja. La celda activa permanece visible junto a su encabezado. **Ctrl+flecha** va al extremo del bloque de datos o salta un hueco hasta el siguiente dato. Si no hay más datos en esa dirección, va al borde. **Ctrl+Mayús+flecha** amplía o reduce el rango con el mismo salto y conserva la celda de inicio. Inicio/Fin van al extremo de la fila y Ctrl+Inicio/Ctrl+Fin a los extremos de la hoja. RePág/AvPág desplazan la selección una pantalla.
@@ -371,7 +389,7 @@ El esquema local 6 y `0010_automatic_sec` completan SEC vacíos en registros ant
 
 - **Ctrl+F** busca en toda la hoja con los filtros activos, incluidos los cambios pendientes. Enter o F3 avanza, Mayús+Enter o Mayús+F3 retrocede y Escape devuelve el foco a la hoja.
 - **Ctrl+G** o un clic en la dirección de la celda abre **Ir a celda**. Escribe una dirección como `AF1500` y pulsa Enter para saltar a esa fila con el orden y los filtros activos.
-- **Arrastra con el mouse** para seleccionar un rango; al acercarte al borde, la hoja se desplaza. Junto al contenido de la celda aparecen el tamaño del rango, el recuento de celdas con datos y, si hay números, su suma y promedio. El cálculo incluye los cambios aún sin guardar.
+- **Arrastra con el mouse** para seleccionar un rango; al acercarte al borde, la hoja se desplaza. Junto al contenido de la celda aparecen el tamaño del rango, el recuento de celdas con datos y, si hay números, su suma, promedio, mínimo y máximo. El cálculo incluye los cambios aún sin guardar.
 - Haz clic en el número de fila o en la letra de columna para seleccionar toda esa fila o columna. Desde una celda, **Mayús+Espacio** selecciona su fila, **Ctrl+Espacio** su columna y **Ctrl+A** toda la hoja.
 - **Ctrl+D** rellena con la primera fila del rango; **Ctrl+R**, con su primera columna. El relleno valida el bloque completo y omite Referencia y SEC; **Ctrl+Z** deshace y **Ctrl+Y** (o Ctrl+Mayús+Z) rehace antes de guardar. **Herramientas** muestra las acciones y sus atajos.
 - Haz clic en el nombre de una columna para ordenar y vuelve a pulsarlo para invertir el orden. La letra sigue seleccionando la columna. También puedes ordenar desde **Herramientas** o elegir la dirección en **Más filtros → Ordenar por**. El orden se aplica a todos los resultados filtrados. SEC y fechas se ordenan por su valor y los campos de captura libre por su texto.

@@ -184,7 +184,7 @@ export class AppComponent implements OnInit {
   suppliers = signal<Supplier[]>([]);
   owners = signal<Owner[]>([]);
   rows = signal<Shipment[]>([]);
-  readonly visibleMasterCount = computed(() => this.sheet?.rows().length ?? this.rows().length);
+  readonly visibleMasterCount = computed(() => this.sheet?.savedRows().length ?? this.rows().length);
   summary = computed<Summary | null>(() => {
     if (this.loading() || this.error()) return null;
     const rows = this.rows();
@@ -689,6 +689,9 @@ export class AppComponent implements OnInit {
   closeEditor(): void {
     this.modal.set(false);
     this.detailRequest++;
+  }
+  appendSheetRows(rows: Shipment[]): void {
+    this.rows.update(items => [...items, ...rows.filter(row => row.owner_id === this.masterOwner())]);
   }
   updateSheetRow(row: Shipment): void {
     if (this.demo() && this.practice()) this.demoRows = this.practiceStore.rows;

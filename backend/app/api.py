@@ -514,11 +514,15 @@ def master_shipments(
     if sort_by:
         statement = statement.order_by(master_order(sort_by, sort_direction))
     if sheet:
+        # Inline entries follow the imported sheet in their original capture
+        # order. Explicit column sorts still take precedence over this tie-break.
+        appended = Shipment.source_metadata["sheet_append"].as_boolean().is_(True)
         statement = statement.order_by(
-            case((HAS_EXCEL_ROW, 1), else_=0),
+            case((HAS_EXCEL_ROW, 1), (appended, 2), else_=0),
             case((HAS_EXCEL_ROW, MASTER_EXCEL["filename"].as_string())),
             case((HAS_EXCEL_ROW, MASTER_EXCEL["sheet"].as_string())),
             case((HAS_EXCEL_ROW, MASTER_EXCEL["row"].as_integer())),
+            case((appended, Shipment.reference_sequence)),
         )
     statement = statement.order_by(
         Shipment.created_at.desc(), Shipment.reference_sequence.asc().nulls_last(), Shipment.id
@@ -618,7 +622,13 @@ def shipment_supplier_values(session, values):
 
 
 @router.post("/shipments", response_model=ShipmentRead, status_code=201, tags=["Masters"])
-def create_shipment(data: ShipmentCreate, request: Request, session: DB, user: MasterWriter):
+def create_shipment(
+    data: ShipmentCreate,
+    request: Request,
+    session: DB,
+    user: MasterWriter,
+    append_to_sheet: bool = False,
+):
     owner = user
     if data.owner_id is not None and data.owner_id != user.id:
         if user.role != "SUPER_ADMIN":
@@ -668,6 +678,8 @@ def create_shipment(data: ShipmentCreate, request: Request, session: DB, user: M
         raise HTTPException(409, str(error)) from None
     mode, service, direction = operation_classification(data.operation_code)
     values["master_data"]["sec"] = str(sequence)
+    if append_to_sheet:
+        values["source_metadata"] = {"sheet_append": True}
     row = Shipment(
         **values,
         owner_id=owner.id,

@@ -92,16 +92,16 @@ def get(env, path, role="one", **params):
     return response.json()
 
 
-def master_import_case(env, ref=REF):
-    existing = create_shipment(env, company_code="MXG", sender="Registro conservado")
+def master_import_case(env, operator="one"):
+    existing = create_shipment(env, name=operator, company_code="MXG", sender="Registro conservado")
     alias = existing["reference_raw"]
     response = env["client"].patch(
         f"/api/v1/shipments/{existing['id']}",
         json={"expected_version": existing["row_version"], "reference_raw": alias + ".DMR"},
-        headers=env["headers"]("one"),
+        headers=env["headers"](operator),
     )
     assert response.status_code == 200, response.text
-    duplicate = ref.replace("0042", "0043")
+    duplicate = REF.replace("0042", "0043")
     header = {
         "A": "Unidad de negocio",
         "B": "NP",
@@ -119,9 +119,9 @@ def master_import_case(env, ref=REF):
     rows = {
         1: {"A": "MASTER ANUAL · EJEMPLO"},
         5: header,
-        6: {"C": ref + ".1", "A": "M23", "B": "PN-MOV"},
+        6: {"C": REF + ".1", "A": "M23", "B": "PN-MOV"},
         7: {
-            "C": ref,
+            "C": REF,
             "D": (date(2026, 10, 4) - date(1899, 12, 30)).days,
             "E": "AIR IMPO",
             "F": "MXG",
@@ -135,13 +135,16 @@ def master_import_case(env, ref=REF):
         8: {"C": alias, "F": "MXG", "B": "NO DEBE SOBRESCRIBIR"},
         11: {"C": duplicate, "F": "MXG", "B": "Fila repetida 1"},
         12: {"C": duplicate, "F": "MXG", "B": "Fila repetida 2"},
-        14: {"C": ref.replace("0042", "0045"), "D": "31/02/2026", "F": "LOCAL"},
-        15: {"C": ref.replace("0042", "0046") + ".1", "F": "MXG"},
+        14: {"C": REF.replace("0042", "0045"), "D": "31/02/2026", "F": "LOCAL"},
+        15: {"C": REF.replace("0042", "0046") + ".1", "F": "MXG"},
     }
     inp = request(
-        env, book({"2026": rows, "DENI": {1: header, 2: {"C": "IGNORADA"}}}), default_company="MXG"
+        env,
+        book({"2026": rows, "DENI": {1: header, 2: {"C": "IGNORADA"}}}),
+        who=operator,
+        default_company="MXG",
     )
-    preview = submit(env, "preview", inp)
+    preview = submit(env, "preview", inp, role=operator)
     assert preview["sheet"] == "2026" and preview["header_row"] == 5
     assert preview["counts"] == {"READY": 2, "DUPLICATE": 3, "REVIEW": 2}
     assert preview["ignored_columns"] == ["K · Campo local"]
@@ -150,18 +153,20 @@ def master_import_case(env, ref=REF):
     assert invalid_date["business_unit"] == "M23" and invalid_date["ship_date"] is None
     assert [row["row"] for row in preview["rows"] if row["status"] == "READY"] == [6, 7]
     assert "alias" in next(row["issues"][0] for row in preview["rows"] if row["row"] == 8)
-    assert get(env, f"{MASTER}/shipments")["total"] == 1
+    assert get(env, f"{MASTER}/shipments", role=operator)["total"] == 1
 
     body = {**inp, "sheet": "2026", "review_token": preview["review_token"]}
-    submit(env, "confirm", {**body, "default_company": "MXT"}, status=409)
-    assert get(env, f"{MASTER}/shipments")["total"] == 1
-    result = submit(env, "confirm", body, status=201)
+    submit(env, "confirm", {**body, "default_company": "MXT"}, role=operator, status=409)
+    assert get(env, f"{MASTER}/shipments", role=operator)["total"] == 1
+    result = submit(env, "confirm", body, role=operator, status=201)
     assert result == {"imported": 2, "skipped": 5, "sheet": "2026"}
-    submit(env, "confirm", body, status=409)
-    after = get(env, f"{MASTER}/shipments", sort_by="master.sec", sort_direction="asc")
+    submit(env, "confirm", body, role=operator, status=409)
+    after = get(
+        env, f"{MASTER}/shipments", role=operator, sort_by="master.sec", sort_direction="asc"
+    )
     assert after["total"] == 3
     by_ref = {row["reference_raw"]: row for row in after["items"]}
-    root, movement = by_ref[ref], by_ref[ref + ".1"]
+    root, movement = by_ref[REF], by_ref[REF + ".1"]
     assert movement["parent_shipment_id"] == root["id"] and movement["movement_number"] == 1
     assert root["reference_sequence"] == movement["reference_sequence"] + 1
     assert root["reference_sequence"] != 1000
@@ -173,24 +178,25 @@ def master_import_case(env, ref=REF):
     result_page = get(
         env,
         f"{MASTER}/shipments",
+        role=operator,
         sort_by="master.part_number",
         sort_direction="asc",
         limit=1,
         offset=1,
     )
     assert result_page["items"][0]["reference_raw"] == movement["reference_raw"]
-    assert get(env, f"{MASTER}/shipments", q="0001234")["total"] == 1
+    assert get(env, f"{MASTER}/shipments", role=operator, q="0001234")["total"] == 1
     with Session(env["runtime_engine"]) as session:
         log = session.scalar(
             select(ReconciliationLog).where(
                 ReconciliationLog.rule_version == "MASTER_XLSX_V1",
-                ReconciliationLog.after_values["reference_raw"].as_string() == ref,
+                ReconciliationLog.after_values["reference_raw"].as_string() == REF,
             )
         )
         assert log.after_values["source_metadata"]["master_import"]["row"] == 7
         assert len(log.after_values["source_metadata"]["master_import"]["sha256"]) == 64
 
-    invoices = invoice_book(rows=[invoice_row(ref, company="MXG")])
+    invoices = invoice_book(rows=[invoice_row(REF, company="MXG")])
     review = api(
         env,
         "post",
@@ -277,7 +283,8 @@ def test_pilot_import_keeps_new_rows_and_original_columns(local_financial_enviro
 
 @pytest.mark.integration
 def test_import_master_under_postgres_role(environment):
-    master_import_case(environment, ref="RM1-0042AI26-M23-MAT")
+    # NP and Qty pcs. belong to ALEXA (analyst 2), also in the PostgreSQL fixture.
+    master_import_case(environment, operator="two")
 
 
 def test_import_only_to_the_authorized_master_and_sheet(local_financial_environment):
@@ -351,3 +358,27 @@ def test_excel_serial_1904_and_shared_text(local_financial_environment):
     assert preview["counts"]["READY"] == 1
     submit(env, "confirm", {**body, "review_token": preview["review_token"]}, status=201)
     assert get(env, f"{MASTER}/shipments")["items"][0]["master_data"]["pedimento"] == "000129"
+
+
+@pytest.mark.integration
+def test_inline_sheet_order_under_postgres_role(environment):
+    env = environment
+    owner = env["users"]["one"]["id"]
+    for origin in ("Norte", "Centro", "Sur"):
+        result = env["client"].post(
+            "/api/v1/shipments",
+            params={"append_to_sheet": True},
+            headers=env["headers"]("one"),
+            json={
+                "owner_id": str(owner),
+                "company_code": "MXG",
+                "process_code": "RM",
+                "operation_code": "LI",
+                "reference_year": 2026,
+                "business_unit": "M23",
+                "origin": origin,
+            },
+        )
+        assert result.status_code == 201, result.text
+    rows = get(env, f"{MASTER}/shipments", owner_id=owner, sheet=True)["items"]
+    assert [row["origin"] for row in rows] == ["Norte", "Centro", "Sur"]
