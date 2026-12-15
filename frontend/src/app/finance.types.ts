@@ -9,6 +9,7 @@ export function conceptLabel(value: string): string {
   return INVOICE_CONCEPTS.find(concept => concept.value === value)?.label ?? value;
 }
 export interface Balance {
+  supplier_group?: string;
   shipment_id?: string;
   id: string;
   row_version: number;
@@ -94,6 +95,8 @@ export interface HistoryRow {
   changes: { field: string; label?: string; before: unknown; after: unknown }[];
 }
 export interface Movement {
+  invoice_id?: string;
+  supplier_group?: string;
   provision_id?: string;
   occurred_at?: string;
   issue_date?: string;

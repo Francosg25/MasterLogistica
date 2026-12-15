@@ -991,3 +991,92 @@ test("monthly report opens on the final month and preserves the invoice filters 
   await expect(to).toHaveValue("2026-11");
   await expect(invoiceSearch).toHaveValue("DEMO-001");
 });
+
+test("monthly report groups suppliers, counts invoices once and filters the full detail by age", async ({ page }) => {
+  await setup(page);
+  const line = {
+    entry_type: "UNPROVISIONED", invoice_id: "1", invoice_number: "F-001", reference: "RM-001",
+    supplier_name: "DICEX S.A DE C.V.", supplier_group: "DICEX", currency: "USD",
+    issue_date: "2026-09-01", period_month: "2026-09-01", amount: "48337.75", charge_code: "BROKER",
+  };
+  const report = {
+    ...demoReport,
+    balances: [...demoReport.balances, {
+      ...demoReport.balances[0], currency: null, status: "DRAFT", id: "draft", reference: "DRAFT-001",
+    }],
+    pending_invoices: [
+      line,
+      { ...line, invoice_id: "2", invoice_number: "F-002", supplier_name: "DICEX LOGISTICA S.A. DE C.V.",
+        period_month: "2026-03-01", amount: "739.46" },
+      ...Array.from({ length: 41 }, (_, i) => ({
+        ...line, reference: "OTHER-" + i, supplier_group: "Transporte Ejemplo", supplier_name: "Transporte Ejemplo",
+        invoice_id: "3", invoice_number: "F-003", period_month: "2026-10-01", amount: "0.0001",
+      })),
+      { ...line, invoice_id: "4", invoice_number: "MX-004", currency: "MXN", amount: "980" },
+    ],
+  };
+  await page.route("**/api/v1/finance/report?**", route => route.fulfill({ json: report }));
+  await section(page, "Reporte mensual");
+  const dashboard = page.locator("monthly-report");
+  const action = (name: string) => dashboard.getByRole("button", { name, exact: true });
+  await expect(page.locator(".balance-strip")).toHaveCount(0);
+  await expect(dashboard.locator(".flow")).toContainText("700.00 USD");
+  await expect(action("Facturas por aplicar")).toContainText("3 facturas");
+  await action("Facturas por aplicar").click();
+  await expect(action("Facturas por aplicar")).toContainText("49,077.2141");
+  await expect(dashboard.locator(".finance-pagination")).toContainText("1–40 de 43");
+  await action("Siguiente").click();
+  await expect(dashboard.locator(".finance-pagination")).toContainText("41–43 de 43");
+  const dicex = dashboard.locator(".rank").filter({ hasText: "DICEX" });
+  await expect(dicex).toHaveCount(1);
+  await expect(dicex).toContainText("49,077.21");
+  await dicex.click();
+  await expect(dashboard.locator("tbody tr")).toHaveCount(2);
+  await expect(dashboard.locator("tbody")).toContainText("DICEX LOGISTICA S.A. DE C.V.");
+  await expect(dashboard.locator("tbody")).toContainText("DICEX S.A DE C.V.");
+  await expect(dashboard.locator(".detail-heading")).toContainText("2 filas · 49,077.21 USD");
+  await dashboard.locator(".bucket").filter({ hasText: "3 meses o más" }).click();
+  await expect(dashboard.locator("tbody tr")).toHaveCount(1);
+  await expect(dashboard.locator(".detail-heading")).toContainText("739.46 USD");
+  await action("Quitar filtros").click();
+  await expect(dashboard.locator("tbody tr")).toHaveCount(40);
+  await action("MXN").click();
+  await expect(dashboard.locator("tbody")).toContainText("MX-004");
+  await expect(action("Facturas por aplicar")).toContainText("980.00");
+  await expect(action("Estado de provisiones")).toContainText("8,000.00");
+  await action("Sin moneda").click();
+  await expect(dashboard.locator("tbody")).toContainText("DRAFT-001");
+  await expect(dashboard.locator(".report-cards")).toHaveCount(0);
+  await action("USD").click();
+  await action("Facturas por aplicar").click();
+  await page.screenshot({ path: "test-results/report-pending.png", animations: "disabled" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => dashboard.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: "test-results/report-small.png", fullPage: true, animations: "disabled" });
+});
+
+test("monthly applications use provision currency including reversals and support empty months", async ({ page }) => {
+  await setup(page);
+  const match = {
+    ...demoReport.movements[0], invoice_id: "fx", currency: "MXN", amount: "10000",
+    fx: { mxn_per_usd: "20" },
+  };
+  const reversal = { ...match, id: "rev", amount: "-10000", provision_amount: "-500", entry_type: "REVERSAL" };
+  let empty = false;
+  await page.route("**/api/v1/finance/report?**", route => route.fulfill({ json: empty
+    ? { month: "2026-11-01", totals: [], balances: [], movements: [], pending_invoices: [] }
+    : { ...demoReport, movements: [match, reversal], totals: [{ ...demoReport.totals[0], released_amount: "0" }] },
+  }));
+  await section(page, "Reporte mensual");
+  const applied = page.getByRole("button", { name: "Facturas aplicadas", exact: true });
+  await applied.click();
+  await expect(applied).toContainText("1 factura ·");
+  await expect(page.locator(".detail-heading")).toContainText("2 filas · 0.00 USD");
+  await expect(page.locator(".report-movements")).toContainText("-500.00 USD");
+  await expect(page.locator(".report-movements")).toContainText("10,000.00 MXN");
+  await page.getByRole("button", { name: "MXN", exact: true }).click();
+  await expect(page.locator("monthly-report")).toContainText("Sin movimientos");
+  empty = true;
+  await page.getByRole("button", { name: "Consultar", exact: true }).click();
+  await expect(page.locator("monthly-report")).toContainText("Sin provisiones ni facturas");
+});

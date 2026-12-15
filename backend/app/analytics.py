@@ -41,6 +41,7 @@ from app.finance import (
     invoice_line_reference,
     invoice_order,
     invoice_snapshot,
+    reporting_supplier,
 )
 from app.models import Invoice, InvoiceLine, Provision, ReconciliationLog, Shipment, Supplier
 from app.models import ReconciliationAllocation as Allocation
@@ -202,7 +203,7 @@ def selected_invoice_lines(start, end, currency, unit, operation, scope, company
             unit.label("business_unit"),
             operation.label("operation"),
             month_key(Invoice.accounting_period).label("month"),
-            func.coalesce(func.nullif(Supplier.legal_name, ""), UNASSIGNED).label("supplier"),
+            func.coalesce(func.nullif(reporting_supplier(), ""), UNASSIGNED).label("supplier"),
             func.coalesce(func.nullif(Shipment.status, ""), UNASSIGNED).label("status"),
             case(
                 (InvoiceLine.charge_code == "OTHER", "OTROS"),

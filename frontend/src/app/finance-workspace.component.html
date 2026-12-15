@@ -181,7 +181,7 @@
       }
     }
   </form>
-  @if (section === "provisions" && totals().length) {
+  @if (!reportOpen() && section === "provisions" && totals().length) {
     <div class="finance-summary balance-strip">
       <span class="balance-caption">Saldo pendiente</span>
       @for (total of totals(); track total.currency) {
@@ -460,7 +460,7 @@
       </form>
     </section>
   }
-  @if (!importOpen()) {
+  @if (!importOpen() && !reportOpen()) {
   @if (loading()) {
     <p class="table-loading" role="status">Cargando información…</p>
   } @else if (section === "invoices" && !canReadInvoices) {
@@ -739,29 +739,12 @@
     }
   }
   }
+  @if (reportOpen() && busy() && !report()) {
+    <p class="table-loading" role="status">Preparando reporte…</p>
+  }
   @if (reportOpen() && report(); as data) {
-    <section class="finance-report" aria-label="Reporte de conciliación">
-      <div class="report-overview">
-        <div><strong>{{ data.month.slice(0, 7) }}</strong><span>{{ reportCount('live') }} {{ reportCount('live') === 1 ? 'viva' : 'vivas' }} · {{ reportCount('CLOSED') }} {{ reportCount('CLOSED') === 1 ? 'liquidada' : 'liquidadas' }}</span></div>
-        <button class="button secondary" (click)="exportReport()" [disabled]="busy() || demo">Descargar CSV para Excel</button>
-      </div>
-      <div class="finance-summary">@for (total of data.totals; track total.currency) {<div><span class="currency-label">{{ total.currency }}</span><span>Aplicado en el mes <strong>{{ money(total.released_amount) }}</strong></span><span class="live-balance">Saldo pendiente <strong>{{ money(total.closing_amount) }}</strong></span></div>}</div>
-      <div class="segmented-tabs report-tabs" aria-label="Vistas del reporte"><button [attr.aria-pressed]="reportTab() === 'balances'" (click)="reportTab.set('balances')">Estado de provisiones</button><button [attr.aria-pressed]="reportTab() === 'movements'" (click)="reportTab.set('movements')">Facturas aplicadas</button></div>
-      @if (reportTab() === 'balances') {
-        <p class="hint">Viva: tiene saldo pendiente. Viva · parcial: ya recibió facturas. Liquidada: saldo en cero. Los saldos pendientes pasan al siguiente mes.</p>
-        <div class="finance-table-scroll"><table class="finance-table report-balances"><thead><tr><th>Referencia</th><th>Proveedor / concepto</th><th>Fecha de provisión</th><th>Moneda</th><th class="number">Provisionado</th><th class="number">Aplicado este mes</th><th class="number">Saldo pendiente</th><th>Estado al cierre</th></tr></thead><tbody>
-        @for (b of data.balances; track b.id) {<tr><td class="reference-cell"><button class="reference-link" (click)="activity.set({id: b.shipment_id || b.id, reference: b.reference})">{{ b.reference }}</button><small>{{ b.owner_name }}</small></td><td>{{ b.supplier_name }}<small>{{ conceptLabel(b.charge_code) }}</small></td><td>{{ b.provision_date ? calendarDate(b.provision_date) : b.month_accrued.slice(0, 7) }}</td><td>{{ b.currency }}</td><td class="number">{{ money(b.total_amount) }}</td><td class="number">{{ money(b.released_amount) }}</td><td class="number"><strong>{{ money(b.closing_amount) }}</strong></td><td><span class="finance-status" [attr.data-status]="b.status" [class.settled]="b.status === 'CLOSED'">{{ labels[b.status] }}</span></td></tr>}
-        @empty {<tr><td colspan="8">No hay provisiones para este mes y referencia.</td></tr>}
-        </tbody></table></div>
-      } @else {
-        <p class="hint">Aplicaciones del mes consultado. La fecha de aplicación indica cuándo se registró el movimiento. El saldo corresponde al cierre del mes, en la moneda de la provisión.</p>
-        <div class="finance-table-scroll"><table class="finance-table report-movements"><thead><tr><th>Referencia / concepto</th><th>Factura</th><th>Fecha factura</th><th>Fecha aplicación</th><th class="number">Importe de factura aplicado</th><th class="number">Descontado de provisión</th><th class="number">Saldo al cierre</th><th>Estado al cierre</th></tr></thead><tbody>
-        @for (m of data.movements; track $index) {<tr><td class="reference-cell">{{ m.reference }}<small>{{ conceptLabel(m.charge_code || '') }}</small></td><td>{{ m.invoice_number }}<small>{{ m.supplier_name }}</small>@if (m.entry_type === 'REVERSAL') {<small>Reversión</small>}</td><td>{{ calendarDate(m.issue_date) }}</td><td>{{ m.occurred_at ? dateTime(m.occurred_at) : '—' }}</td><td class="number">{{ money(m.amount) }} {{ m.currency }}</td><td class="number">{{ money(m.provision_amount ?? m.amount) }} {{ m.provision_currency || m.currency }}@if (m.fx?.mxn_per_usd) {<small>TC {{ m.fx?.mxn_per_usd }} MXN/USD</small>}</td><td class="number">{{ m.closing_amount === undefined ? '—' : money(m.closing_amount) }} {{ m.provision_currency }}</td><td><span class="finance-status" [attr.data-status]="m.provision_status" [class.settled]="m.provision_status === 'CLOSED'">{{ labels[m.provision_status || ''] || '—' }}</span></td></tr>}
-        @empty {<tr><td colspan="8">No se aplicaron facturas en este mes.</td></tr>}
-        </tbody></table></div>
-      }
-      @if (data.pending_invoices.length) {<details class="report-pending"><summary>{{ data.pending_invoices.length }} movimientos de factura con importe pendiente de aplicar</summary><p class="hint">La factura está registrada. Revisa si falta una provisión compatible o su tipo de cambio.</p><div class="finance-table-scroll"><table class="finance-table"><thead><tr><th>Referencia</th><th>Factura</th><th>Concepto</th><th>Mes</th><th class="number">Pendiente</th></tr></thead><tbody>@for (m of data.pending_invoices; track $index) {<tr><td>{{ m.reference }}</td><td>{{ m.invoice_number }}</td><td>{{ conceptLabel(m.charge_code || '') }}</td><td>{{ m.period_month.slice(0, 7) }}</td><td class="number">{{ money(m.amount) }} {{ m.currency }}</td></tr>}</tbody></table></div></details>}
-    </section>
+    <monthly-report [data]="data" [exportDisabled]="busy() || demo"
+      (exportRequested)="exportReport()" (referenceOpened)="activity.set($event)" />
   }
 
 </section>

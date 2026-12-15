@@ -435,11 +435,23 @@ En **Facturas**, elige **Mes inicial** y **Mes final** y pulsa **Consultar**. Se
 
 La captura de facturas ofrece **FREIGHT, BROKER, STORAGE y OTROS**. OTROS usa el concepto `OTHER` del consolidado; la importación acepta ambas etiquetas. El buscador de referencias se abre al entrar al campo, filtra por la empresa de la factura y permite seleccionar con flechas y Enter. Cada línea conserva su propia referencia y su concepto. La referencia completa se muestra debajo del campo y puede ocupar varias líneas. Los filtros de finanzas e historial distribuyen los campos sin comprimir sus opciones.
 
+### Reporte mensual
+
+Elige el mes y pulsa **Consultar**. Si hay dos monedas, cambia entre USD y MXN para verlas por separado. Cada tarjeta abre su propio detalle.
+
+- **Saldo de provisiones** muestra el saldo inicial más las altas y ajustes, menos el importe aplicado en el mes. Las provisiones liquidadas siguen visibles en la tabla con saldo cero.
+- **Aplicado en el mes** suma lo descontado de provisiones en su moneda, incluidas las reversiones con signo negativo. El detalle muestra también los importes de la factura y el tipo de cambio cuando corresponde.
+- **Facturas por aplicar** acumula los importes pendientes hasta el mes consultado en la moneda de cada factura. El contador considera una sola vez cada factura aunque aparezca en varias referencias. La aplicación a una provisión y el pago al proveedor son procesos distintos.
+
+Selecciona un proveedor o una antigüedad para filtrar el detalle y ver su subtotal. Los importes de las tarjetas corresponden al corte completo. La antigüedad se calcula desde el mes de origen de la provisión o, para las facturas por aplicar, desde el mes contable. El CSV incluye todos los proveedores y monedas de la consulta.
+
+Métricas y Reporte mensual agrupan **DICEX S.A DE C.V.** y **DICEX LOGISTICA S.A. DE C.V.** bajo **DICEX**. El detalle y el CSV conservan la razón social de origen. La agrupación solo afecta al análisis y mantiene las reglas de conciliación por proveedor.
+
 ### Flujo financiero
 
 1. En **Provisiones**, pulsa **Nueva provisión**, selecciona una referencia, proveedor, concepto **FREIGHT**, **BROKER** o **STORAGE**, fecha, moneda e importe. **Guardar provisión** la aprueba automáticamente y la incorpora al saldo. Los cargos extra y la línea de costo están en **Más datos**. Los borradores completos anteriores se activan al consultar la tabla con acceso de Finanzas o Administración.
 2. En **Facturas**, usa **Cargar Excel** para elegir el consolidado, revisar las filas y guardar las facturas listas. El importe se aplica a sus provisiones automáticamente. **Agregar factura** permite la captura manual.
-3. La tabla muestra importe, aplicado y pendiente. **Detalle** abre las referencias, los impuestos y las acciones especiales de la factura. **Reporte mensual** abre una vista independiente con el estado de las provisiones y las facturas aplicadas; está disponible directamente junto a Cargar Excel.
+3. La tabla muestra importe, aplicado y pendiente. **Detalle** abre las referencias, los impuestos y las acciones especiales de la factura. **Reporte mensual** abre el análisis del mes seleccionado.
 4. Los meses nuevos se preparan automáticamente al guardar la primera provisión o factura. Los meses cerrados conservan su cierre. **Historial** muestra quién registró, aprobó, modificó o canceló cada movimiento.
 
 | Provisión | Neto facturado | Resultado |

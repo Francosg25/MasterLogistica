@@ -1,3 +1,5 @@
+import { calendarDate, dateTime, money } from "./finance-format";
+import { MonthlyReportComponent } from "./monthly-report.component";
 import { NgTemplateOutlet } from "@angular/common";
 import {
   Component,
@@ -87,7 +89,7 @@ const unassignedLabels: Record<string, string> = {
 @Component({
   selector: "finance-workspace",
   standalone: true,
-  imports: [ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, InvoiceReconcileBatchComponent, ProvisionImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
+  imports: [MonthlyReportComponent, ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, InvoiceReconcileBatchComponent, ProvisionImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
   templateUrl: "./finance-workspace.component.html",
 })
 export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
@@ -170,7 +172,6 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   limit = 20;
   formOpen = signal(false);
   reportOpen = signal(false);
-  reportTab = signal("balances");
   cancelTarget = signal<InvoiceRow | null>(null);
   expandedInvoice = signal("");
   readonly pendingReasons = signal<Record<string, string>>({});
@@ -370,17 +371,24 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       }
     }
     const requestedSection = this.section, requestedView = this.startView;
+    if (!this.demo && !this.invoiceSelection) void this.loadOwners();
+    if (requestedView === "report") {
+      this.controller?.abort();
+      this.requestNumber++;
+      this.loading.set(false);
+      this.reportOpen.set(true);
+      void this.showReport();
+      return;
+    }
     void this.apply().then(() => {
       if (this.section !== requestedSection || this.startView !== requestedView) return;
       if (requestedView === "import" && this.canWrite) this.importOpen.set(true);
-      if (requestedView === "report") void this.showReport();
       if (this.captureTarget && requestedView === "list") {
         this.openForm();
         if (this.captureTarget.kind === "provision") this.provisionForm.controls.reference.setValue(this.captureTarget.reference);
         else {this.lines.at(0).controls.reference.setValue(this.captureTarget.reference);this.invoiceForm.controls.company_code.setValue(this.captureTarget.company || this.catalogs.company_codes[0] || "");}
       }
     });
-    if (!this.demo && !this.invoiceSelection) void this.loadOwners();
   }
   private setInvoiceSelection({ query, category }: InvoiceSelection) {
     this.filters.patchValue({
@@ -435,23 +443,9 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       ? e.message
       : "No se pudo completar la operación.";
   }
-  money(value: unknown) {
-    const parts = String(value ?? "0").match(/^(-?)([0-9]+)(?:\.([0-9]+))?$/);
-    if (!parts) return "—";
-    const integer = new Intl.NumberFormat("es-MX", {
-      maximumFractionDigits: 0,
-    }).format(BigInt(parts[2]));
-    const fraction = (parts[3] ?? "")
-      .slice(0, 4)
-      .replace(/0+$/, "")
-      .padEnd(2, "0");
-    return `${parts[1]}${integer}.${fraction}`;
-  }
-  dateTime(value: string) {
-    return new Date(value).toLocaleString("es-MX", {
-      timeZone: "America/Mexico_City",
-    });
-  }
+  readonly money = money;
+  readonly dateTime = dateTime;
+  readonly calendarDate = calendarDate;
   value(value: unknown) {
     if (value === null || value === undefined || value === "") return "Vacío";
     if (typeof value === "boolean") return value ? "Sí" : "No";
@@ -900,9 +894,6 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     return new URLSearchParams(Object.fromEntries(Object.entries({ month: this.month, q: this.section === "invoices" ? v.report_q : v.q, owner_id: this.section === "provisions" ? v.owner_id : "", operation_code: this.section === "provisions" ? v.operation_code : "" }).filter(([, value]) => !!value))).toString();
   }
   closeReport() { if(this.startView === "report") {this.navigated.emit("provisions");return;} this.reportOpen.set(false); void this.apply(); }
-  calendarDate(value?: string) { return value ? value.slice(0, 10).split("-").reverse().join("/") : "—"; }
-  reportCount(state: string) { return this.report()?.balances.filter(b => state === "live" ? ["OPEN", "PARTIALLY_MATCHED"].includes(b.status) : b.status === state).length ?? 0; }
-
   async showReport() {
     if (this.busy() || this.loading()) return;
     this.busy.set(true);
@@ -911,24 +902,18 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       if (!this.reportOpen() && this.section === "invoices") {
         this.filters.patchValue({ month: this.demo ? DEMO_MONTH : this.invoiceEndMonth, report_q: "" });
       }
-      this.reportParams = this.reportQuery();
+      const params = this.reportQuery();
       if (this.demo) {
         const { demoReport } = await import("./finance-demo");
         this.report.set(demoReport);
       } else
         this.report.set(
           await this.api.request<Report>(
-            "/finance/report?" + this.reportParams,
+            "/finance/report?" + params,
           ),
         );
+      this.reportParams = params;
       this.reportOpen.set(true);
-      setTimeout(
-        () =>
-          document
-            .querySelector(".finance-report")
-            ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-        0,
-      );
     } catch (e) {
       this.error.set(this.message(e));
     } finally {

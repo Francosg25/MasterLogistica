@@ -459,3 +459,12 @@ dialog.editor .editor-footer { background: #f4f7fb; }
   cursor: crosshair; background: var(--accent); border: 1px solid white;
 }
 .workspace.master-workspace .sheet-selection-stats { overflow-x: auto; scrollbar-width: thin; }
+
+@media (min-width: 1001px) {
+  .workspace .finance-reporting .finance-filters {
+    grid-template-columns: 180px minmax(180px, 1.3fr) repeat(2, minmax(148px, 1fr)) auto;
+  }
+  .workspace .finance-reporting:is(.invoice-workspace, :has(.demo-filters)) .finance-filters {
+    grid-template-columns: 180px minmax(200px, 1fr) auto;
+  }
+}

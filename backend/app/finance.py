@@ -146,6 +146,19 @@ def finance_writer(user=Depends(current_user)):
 FinanceWriter = Annotated[User, Depends(finance_writer)]
 
 
+def reporting_supplier():
+    """Group only known aliases for analysis, never for ledger matching or supplier IDs."""
+    key = func.upper(Supplier.legal_name)
+    for token in (" ", ".", ",", "\u00a0"):
+        key = func.replace(key, token, "")
+    # SQLite's upper() only handles ASCII.
+    key = func.replace(func.replace(key, "í", "I"), "Í", "I")
+    return case(
+        (key.in_(("DICEX", "DICEXSADECV", "DICEXLOGISTICASADECV")), "DICEX"),
+        else_=Supplier.legal_name,
+    )
+
+
 def finance_scope(statement, user):
     if user.role in {"FINANCE", "MANAGER", "SUPER_ADMIN"}:
         return statement
@@ -1230,6 +1243,7 @@ def balance_rows(
             Provision,
             Shipment,
             Supplier.legal_name,
+            reporting_supplier(),
             User.display_name,
             func.coalesce(sums.c.prior, 0),
             func.coalesce(sums.c.movement, 0),
@@ -1265,7 +1279,7 @@ def balance_rows(
     if charge_code:
         statement = statement.where(Provision.charge_code == charge_code)
     result = []
-    for p, s, supplier, owner, prior, movement in session.execute(
+    for p, s, supplier, supplier_group, owner, prior, movement in session.execute(
         statement.order_by(Provision.month_accrued, Shipment.reference_raw, Provision.id)
     ):
         total = p.total_amount or ZERO
@@ -1287,6 +1301,7 @@ def balance_rows(
                 operation_code=canonical_operation(s.operation_code),
                 company_code=s.company_code,
                 supplier_name=supplier,
+                supplier_group=supplier_group,
                 supplier_id=p.supplier_id,
                 charge_code=p.charge_code,
                 line_no=p.line_no,
@@ -1418,11 +1433,13 @@ def report_data(session, user, month, q="", owner_id=None, operation_code=None):
     statement = finance_scope(
         select(
             Allocation,
+            Invoice.id,
             Invoice.invoice_number_raw,
             Invoice.currency,
             Invoice.source_data,
             Shipment.reference_raw,
             Supplier.legal_name,
+            reporting_supplier(),
             Provision.month_accrued,
             User.display_name,
             Provision.currency,
@@ -1438,30 +1455,33 @@ def report_data(session, user, month, q="", owner_id=None, operation_code=None):
         .where(Allocation.period_month == month),
         user,
     )
+    pending_reference = invoice_line_reference()
     pending_stmt = finance_scope(
-        select(InvoiceLine, Invoice, Shipment.reference_raw, Supplier.legal_name)
+        select(InvoiceLine, Invoice, pending_reference, Supplier.legal_name, reporting_supplier())
         .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
-        .join(Shipment, Shipment.id == InvoiceLine.shipment_id)
+        .outerjoin(Shipment, Shipment.id == InvoiceLine.shipment_id)
         .join(Supplier, Supplier.id == Invoice.supplier_id)
-        .where(Invoice.accounting_period <= month),
+        .where(Invoice.accounting_period <= month, Invoice.status != "REJECTED"),
         user,
     )
-    for column, value in ((Shipment.owner_id, owner_id), (Shipment.operation_code, operation_code)):
-        if value:
-            statement, pending_stmt = (
-                statement.where(column == value),
-                pending_stmt.where(column == value),
-            )
-    if q.strip():
-        condition = Shipment.reference_raw.icontains(q.strip(), autoescape=True)
+    if owner_id:
+        statement = statement.where(Shipment.owner_id == owner_id)
+        pending_stmt = pending_stmt.where(Shipment.owner_id == owner_id)
+    if operation_code:
+        condition = operation_matches(Shipment.operation_code, operation_code)
         statement, pending_stmt = statement.where(condition), pending_stmt.where(condition)
+    if term := q.strip():
+        statement = statement.where(Shipment.reference_raw.icontains(term, autoescape=True))
+        pending_stmt = pending_stmt.where(pending_reference.icontains(term, autoescape=True))
     movements = [
         dict(
             id=a.id,
             provision_id=a.provision_id,
             reference=ref,
+            invoice_id=invoice_id,
             invoice_number=number,
             supplier_name=supplier,
+            supplier_group=supplier_group,
             currency=currency,
             month_accrued=origin,
             period_month=a.period_month,
@@ -1478,7 +1498,7 @@ def report_data(session, user, month, q="", owner_id=None, operation_code=None):
             provision_status=by_provision[a.provision_id]["status"],
             amount_basis=(source or {}).get("amount_basis", "NET"),
         )
-        for a, number, currency, source, ref, supplier, origin, actor, provision_currency, issue_date, charge_code in session.execute(
+        for a, invoice_id, number, currency, source, ref, supplier, supplier_group, origin, actor, provision_currency, issue_date, charge_code in session.execute(
             statement.order_by(Allocation.accepted_at, Allocation.id)
         )
     ]
@@ -1501,16 +1521,21 @@ def report_data(session, user, month, q="", owner_id=None, operation_code=None):
             .group_by(Allocation.invoice_line_id)
         ).all()
     )
-    for line, inv, ref, supplier in session.execute(
+    for line, inv, ref, supplier, supplier_group in session.execute(
         pending_stmt.order_by(Invoice.accounting_period, Invoice.id, InvoiceLine.line_no)
     ):
-        if cancellations.get(inv.id, "9999-12-01") <= month.isoformat():
+        cancelled_in = cancellations.get(inv.id)
+        if (cancelled_in and cancelled_in <= month.isoformat()) or (
+            inv.status == "CANCELLED" and not cancelled_in
+        ):
             continue
         remaining = line.net_amount - sums.get(line.id, ZERO)
         if remaining > 0:
             pending.append(
                 dict(
-                    reference=ref,
+                    reference=ref or "Sin referencia",
+                    invoice_id=inv.id,
+                    supplier_group=supplier_group,
                     invoice_number=inv.invoice_number_raw,
                     issue_date=inv.issue_date,
                     supplier_name=supplier,
@@ -1593,6 +1618,7 @@ def report_csv(
             "Mes aplicacion",
             "Saldo provision al cierre",
             "Estado provision al cierre",
+            "Grupo proveedor",
         ]
     )
     for b in data["balances"]:
@@ -1628,6 +1654,7 @@ def report_csv(
                     "",
                     b["closing_amount"],
                     b["status"],
+                    b["supplier_group"],
                 ]
             ]
         )
@@ -1664,6 +1691,7 @@ def report_csv(
                     m["period_month"] if m["entry_type"] != "UNPROVISIONED" else "",
                     m.get("closing_amount", ""),
                     m.get("provision_status", ""),
+                    m["supplier_group"],
                 ]
             ]
         )

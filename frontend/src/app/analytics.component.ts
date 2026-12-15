@@ -1,3 +1,4 @@
+import { amountUnits } from "./finance-format";
 import { NgTemplateOutlet } from "@angular/common";
 import { Component, ElementRef, EventEmitter, Input, OnDestroy, OnInit, Output, ViewEncapsulation, computed, inject, signal } from "@angular/core";
 import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
@@ -29,11 +30,6 @@ const supplierMeasures = [
 type SupplierMeasure = typeof supplierMeasures[number]["id"];
 type TableColumn = "category" | "operations" | "billed" | "share" | "invoices" | "pending";
 type MasterFilter = "business_unit" | "operation_code";
-
-function amountUnits(value = "0"): bigint {
-  const [whole, fraction = ""] = value.split(".");
-  return BigInt(whole + fraction.padEnd(4, "0").slice(0, 4));
-}
 
 const defaults: AnalyticsQuery = {
   from_month: "", to_month: "", business_unit: [], operation_code: [], company: "", currency: "USD", reference: "",

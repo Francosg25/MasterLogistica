@@ -1,0 +1,179 @@
+@let s = summary();
+@let chart = distribution();
+@let selection = filtered();
+<section class="finance-report" aria-label="Reporte de conciliación">
+  <header class="report-overview">
+    <div class="period"><app-icon name="calendar" /> Corte {{ data().month.slice(0, 7) }}</div>
+    @if (currencies().length > 1) {
+      <div class="segmented-tabs" role="group" aria-label="Moneda del reporte">
+        @for (code of currencies(); track code) {
+          <button [attr.aria-pressed]="currency() === code" (click)="currency.set(code)">{{ code }}</button>
+        }
+      </div>
+    }
+    <button class="button secondary" (click)="exportRequested.emit()" [disabled]="exportDisabled()"
+      title="Descarga el reporte completo de todas las monedas y proveedores">
+      <app-icon name="download" /> Descargar CSV para Excel
+    </button>
+  </header>
+  @if (!currencies().length) {
+    <div class="empty-state"><h2>Sin provisiones ni facturas para este corte</h2>
+      <p>Prueba con otro mes o cambia los filtros de la consulta.</p></div>
+  } @else {
+    @if (currency() === 'Sin moneda') {
+      <p>Estas provisiones no tienen moneda asignada y quedan fuera de los totales en USD y MXN.</p>
+    } @else {
+      <div class="report-cards" role="group" aria-label="Vistas del reporte">
+        <button aria-label="Estado de provisiones" [attr.aria-pressed]="view() === 'balances'" (click)="view.set('balances')">
+          <span>{{ headings.balances }} <app-icon name="wallet" /></span>
+          <strong>{{ format(s.closing) }} <small>{{ currency() }}</small></strong>
+          <span>{{ s.live }} {{ s.live === 1 ? 'viva' : 'vivas' }} · {{ s.closed }} {{ s.closed === 1 ? 'liquidada' : 'liquidadas' }}</span>
+        </button>
+        <button aria-label="Facturas aplicadas" [attr.aria-pressed]="view() === 'movements'" (click)="view.set('movements')">
+          <span>{{ headings.movements }} <app-icon name="check" /></span>
+          <strong>{{ format(s.released) }} <small>{{ currency() }}</small></strong>
+          <span>{{ s.appliedCount }} {{ s.appliedCount === 1 ? 'factura' : 'facturas' }} · En moneda de la provisión</span>
+        </button>
+        <button aria-label="Facturas por aplicar" [attr.aria-pressed]="view() === 'pending'" (click)="view.set('pending')">
+          <span>{{ headings.pending }} <app-icon name="history" /></span>
+          <strong>{{ format(s.outstanding) }} <small>{{ currency() }}</small></strong>
+          <span>{{ s.pendingCount }} {{ s.pendingCount === 1 ? 'factura' : 'facturas' }} · Acumulado al cierre</span>
+        </button>
+      </div>
+
+      @if (view() === 'balances') {
+        <div class="flow" aria-label="Cálculo del saldo de provisiones">
+          <span>Saldo inicial <b>{{ format(s.opening) }}</b></span>
+          <span>+ Altas <b>{{ format(s.added) }}</b></span>
+          @if (s.adjustment) { <span>+ Ajustes <b>{{ format(s.adjustment) }}</b></span> }
+          <span>− Aplicado <b>{{ format(s.released) }}</b></span>
+          <span>= Saldo al cierre <b>{{ format(s.closing) }} {{ currency() }}</b></span>
+        </div>
+      } @else if (view() === 'movements') {
+        <p>Movimientos del mes en la moneda de la provisión. Las reversiones restan del total aplicado.</p>
+      } @else {
+        <p>Importes de factura aún sin aplicar a provisiones al cierre. Incluye meses anteriores y aplicaciones parciales.</p>
+      }
+    }
+    @if (chart.hasAmounts) {
+      <div class="distribution">
+        @if (chart.top.length) {
+          <section>
+            <h2>Principales proveedores <small>{{ currency() }}</small></h2>
+            @for (item of chart.top; track item.name) {
+              <button class="rank" title="Filtrar detalle por proveedor" [attr.aria-pressed]="supplier() === item.name"
+                (click)="supplier.set(supplier() === item.name ? '' : item.name)">
+                <span [title]="item.name">{{ item.name }}</span>
+                <i aria-hidden="true"><i [style.width.%]="item.width"></i></i>
+                @if (item.share) { <small>{{ item.share }}</small> }
+                <b>{{ format(item.units) }}</b>
+              </button>
+            }
+          </section>
+        }
+        <section>
+          <h2>{{ view() === 'pending' ? 'Antigüedad por mes contable' : 'Antigüedad de las provisiones' }} <small>{{ currency() }}</small></h2>
+          @for (bucket of chart.ages; track bucket.index) {
+            <button class="bucket" title="Filtrar detalle por antigüedad" [disabled]="!bucket.count" [attr.aria-pressed]="age() === bucket.index"
+              (click)="age.set(age() === bucket.index ? -1 : bucket.index)">
+              <span>{{ bucket.label }}</span>
+              @if (bucket.share) {
+                <i aria-hidden="true"><i [style.width.%]="bucket.width"></i></i>
+                <small>{{ bucket.share }}</small>
+              }
+              <b>{{ format(bucket.units) }}</b>
+            </button>
+          }
+        </section>
+      </div>
+    }
+
+    <div class="detail-heading">
+      <h2>{{ view() === 'balances' ? 'Estado de provisiones' : view() === 'movements' ? 'Facturas aplicadas' : headings.pending }}</h2>
+      <span aria-live="polite">
+        {{ selection.rows.length }} {{ selection.rows.length === 1 ? 'fila' : 'filas' }}
+        @if (currency() !== 'Sin moneda') { · {{ format(selection.total) }} {{ currency() }} }
+      </span>
+      <select aria-label="Proveedor del detalle" [value]="supplier()" (change)="supplier.set($any($event.target).value)">
+        <option value="">Todos los proveedores</option>
+        @for (name of chart.names; track name) { <option [value]="name">{{ name }}</option> }
+      </select>
+      @if (supplier() || age() >= 0) {
+        <button class="button subtle" (click)="clearFilters()">Quitar filtros</button>
+      }
+    </div>
+
+    @if (selection.rows.length) {
+      <div class="finance-table-scroll" #grid tabindex="0" role="region" aria-label="Detalle del reporte">
+        @if (view() === 'balances') {
+          <table class="finance-table report-balances">
+            <thead><tr>
+              <th>Referencia</th><th>Proveedor / concepto</th><th>Fecha de provisión</th>
+              <th class="number">Provisionado</th><th class="number">Aplicado este mes</th>
+              <th class="number">Saldo ({{ currency() }})</th><th>Estado al cierre</th>
+            </tr></thead>
+            <tbody>
+              @for (row of visible(); track row.balance?.id) {
+                @if (row.balance; as b) {
+                  <tr>
+                    <td class="reference-cell"><button class="reference-link" (click)="referenceOpened.emit({ id: b.shipment_id || b.id, reference: b.reference })">{{ b.reference }}</button><small>{{ b.owner_name }}</small></td>
+                    <td class="legal">{{ b.supplier_name }}<small>{{ concept(b.charge_code) }}</small></td>
+                    <td>{{ b.provision_date ? date(b.provision_date) : b.month_accrued.slice(0, 7) }}</td>
+                    <td class="number">{{ money(b.total_amount) }}</td>
+                    <td class="number">{{ money(b.released_amount) }}</td>
+                    <td class="number"><strong>{{ money(b.closing_amount) }}</strong></td>
+                    <td><span class="finance-status" [attr.data-status]="b.status" [class.settled]="b.status === 'CLOSED'">{{ labels[b.status] }}</span></td>
+                  </tr>
+                }
+              }
+            </tbody>
+          </table>
+        } @else {
+          <table class="finance-table" [class.report-movements]="view() === 'movements'" [class.report-outstanding]="view() === 'pending'">
+            <thead><tr>
+              <th>Referencia / concepto</th><th>Factura / proveedor</th><th>Fecha factura</th>
+              @if (view() === 'movements') {
+                <th>Fecha aplicación</th><th class="number">Importe aplicado</th><th class="number">Descontado</th>
+                <th class="number">Saldo al cierre</th><th>Estado al cierre</th>
+              } @else { <th>Mes contable</th><th class="number">Por aplicar ({{ currency() }})</th> }
+            </tr></thead>
+            <tbody>
+              @for (row of visible(); track $index) {
+                @if (row.movement; as m) {
+                  <tr>
+                    <td class="reference-cell">{{ m.reference }}<small>{{ concept(m.charge_code || '') }}</small></td>
+                    <td class="legal">{{ m.invoice_number }}<small>{{ m.supplier_name }}</small>
+                      @if (m.entry_type === 'REVERSAL') {<small>Reversión</small>}
+                    </td>
+                    <td>{{ date(m.issue_date) }}</td>
+                    @if (view() === 'movements') {
+                      <td>{{ m.occurred_at ? time(m.occurred_at) : '—' }}</td>
+                      <td class="number">{{ money(m.amount) }} {{ m.currency }}</td>
+                      <td class="number"><strong>{{ format(row.units) }} {{ currency() }}</strong>
+                        @if (m.fx?.mxn_per_usd) {<small>TC {{ m.fx?.mxn_per_usd }} MXN/USD</small>}
+                      </td>
+                      <td class="number">{{ m.closing_amount === undefined ? '—' : money(m.closing_amount) }} {{ currency() }}</td>
+                      <td><span class="finance-status" [attr.data-status]="m.provision_status" [class.settled]="m.provision_status === 'CLOSED'">{{ labels[m.provision_status || ''] || '—' }}</span></td>
+                    } @else {
+                      <td>{{ m.period_month.slice(0, 7) }}</td>
+                      <td class="number"><strong>{{ money(m.amount) }}</strong></td>
+                    }
+                  </tr>
+                }
+              }
+            </tbody>
+          </table>
+        }
+      </div>
+      @if (selection.rows.length > pageSize) {
+        <div class="finance-pagination">
+          <span>{{ offset() + 1 }}–{{ offset() + visible().length }} de {{ selection.rows.length }}</span>
+          <button class="button subtle" [disabled]="!offset()" (click)="offset.set(offset() - pageSize); grid.scrollTop = 0">Anterior</button>
+          <button class="button subtle" [disabled]="offset() + pageSize >= selection.rows.length" (click)="offset.set(offset() + pageSize); grid.scrollTop = 0">Siguiente</button>
+        </div>
+      }
+    } @else {
+      <p class="empty-state">Sin movimientos para esta selección.</p>
+    }
+  }
+</section>

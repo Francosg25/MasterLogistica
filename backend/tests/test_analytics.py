@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app import analytics
-from app.models import InvoiceLine, Shipment
+from app.models import InvoiceLine, Shipment, Supplier
 from tests.test_finance import api, invoice, provision
 from tests.test_integration import create_shipment
 from tests.test_integration import database as database
@@ -290,3 +290,59 @@ def test_invoice_details_sort_across_pages_and_include_legacy_reference(
     assert Decimal(ascending["selection"]["pending_amount"]) == Decimal("2.1250")
     assert invoice_details(env, offset=1, **filters)["items"][0]["id"] == legacy["id"]
     assert invoice_details(env, reference=shipment["reference_raw"].lower())["total"] == 2
+
+
+def test_dicex_group_drills_down_without_merging_ledger_accounts(local_financial_environment):
+    env = local_financial_environment
+    shipment = create_shipment(env, company_code="MXG")
+    names = ["DICEX S.A DE C.V.", "DICEX LOGISTICA S.A. DE C.V.", "DICEX NORTE"]
+    with Session(env["admin_engine"]) as session, session.begin():
+        suppliers = [Supplier(code=f"S-{i}", legal_name=name) for i, name in enumerate(names)]
+        session.add_all(suppliers)
+        session.flush()
+        ids = [s.id for s in suppliers]
+
+    provision({**env, "supplier_id": ids[0]}, shipment, amount="49000")
+    for i, amount in enumerate(["48337.75", "739.46", "4.12"]):
+        invoice(
+            env,
+            shipment,
+            number=f"D-{i}",
+            supplier_id=str(ids[i]),
+            amount=amount,
+            company_code="MXG",
+        )
+    groups = by(overview(env), "supplier")
+    assert set(groups) == {"DICEX", "DICEX NORTE"}
+    assert groups["DICEX"]["billing"]["invoices"] == 2
+    assert Decimal(groups["DICEX"]["billing"]["billed"]) == Decimal("49077.21")
+    assert Decimal(groups["DICEX"]["billing"]["applied"]) == Decimal("48337.75")
+    for options in (
+        {"category": "supplier", "category_key": "DICEX"},
+        {"columns": {"filters": {"supplier_name": ["DICEX"]}}},
+    ):
+        detail = invoice_details(env, **options)
+        assert detail["total"] == 2
+        assert {row["supplier_name"] for row in detail["items"]} == set(names[:2])
+
+    report = api(env, "get", "/report?month=2026-10-01")
+    assert report["balances"][0]["supplier_group"] == "DICEX"
+    assert report["movements"][0]["supplier_group"] == "DICEX"
+    pending = {row["invoice_number"]: row for row in report["pending_invoices"]}
+    assert pending["D-1"]["supplier_group"] == "DICEX"
+    assert pending["D-1"]["supplier_name"] == names[1]
+    assert pending["D-1"]["invoice_id"] != pending["D-2"]["invoice_id"]
+    assert pending["D-2"]["supplier_group"] == names[2]
+    csv = api(env, "get", "/report.csv?month=2026-10-01")
+    assert names[1] in csv and "Grupo proveedor" in csv
+
+
+def test_pending_report_retains_legacy_reference_with_permission_scope(local_financial_environment):
+    env = local_financial_environment
+    shipment = create_shipment(env, company_code="MXG")
+    legacy = invoice(env, shipment, number="LEGACY", company_code="MXG", amount="2.1250")
+    with Session(env["admin_engine"]) as session, session.begin():
+        session.get(InvoiceLine, UUID(legacy["lines"][0]["id"])).shipment_id = None
+    path = "/report?month=2026-10-01&q=" + shipment["reference_raw"]
+    assert api(env, "get", path)["pending_invoices"][0]["reference"] == shipment["reference_raw"]
+    assert not api(env, "get", path, role="one")["pending_invoices"]

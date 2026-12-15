@@ -1,0 +1,89 @@
+:host { display: block; min-width: 0; font-variant-numeric: tabular-nums; }
+.finance-report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.finance-report .report-overview { padding: 0; background: transparent; border-radius: 0; box-shadow: none; }
+.report-overview .period { align-items: center; gap: 8px; font-weight: 650; color: var(--navy); }
+.report-overview .segmented-tabs { margin-right: auto; gap: 3px; }
+.report-overview .button { margin-left: auto; }
+.report-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.report-cards button, .distribution {
+  background: white; border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-panel);
+}
+.report-cards button {
+  min-width: 0; display: grid; text-align: left; gap: 8px; padding: 16px 20px;
+  color: var(--text); transition: border-color .16s, box-shadow .16s;
+}
+.report-cards button:hover { border-color: var(--accent); box-shadow: 0 3px 12px #244f9e1a; }
+.report-cards span { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 600; font-size: 14px; }
+.report-cards span:last-child { color: var(--subtle); font-size: 12px; font-weight: 400; }
+.report-cards strong { font-size: clamp(20px, 2vw, 30px); letter-spacing: -.04em; overflow-wrap: anywhere; }
+.report-cards small { font-weight: 550; font-size: 13px; letter-spacing: .02em; }
+.report-cards app-icon { color: var(--accent); }
+.report-cards button:nth-child(2) app-icon { color: var(--teal); }
+.report-cards button:last-child app-icon { color: #986113; }
+.report-cards button[aria-pressed=true] { background: linear-gradient(115deg, #122743, #204778); color: white; border-color: var(--navy); }
+.report-cards button[aria-pressed=true] :is(span:last-child, app-icon) { color: #d3e7ff; }
+.flow, .detail-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.flow, .finance-report > p { margin: 0; color: var(--muted); font-size: 13px; }
+.flow b { color: var(--navy); margin-left: 3px; }
+.flow span:last-child b { color: var(--teal); }
+.distribution { display: flex; gap: 22px; padding: 14px 18px; }
+.distribution section { flex: 1; min-width: 0; }
+.distribution section + section { flex: .65; padding-left: 22px; border-left: 1px solid var(--border); }
+.finance-report h2 { margin: 0; color: var(--text); letter-spacing: -.015em; font-size: 16px; font-weight: 650; }
+.distribution h2 { margin: 0 6px 6px; font-size: 14px; }
+.distribution small { color: var(--subtle); margin-left: 4px; font-weight: 500; }
+.distribution button {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 7px 6px; font-size: 13px; color: #304665; text-align: left; border: 0; border-radius: 6px; background: transparent;
+}
+.distribution button:hover:enabled { background: #f0f6ff; }
+.distribution button[aria-pressed=true] { box-shadow: inset 0 0 0 1px #90afe3; color: #1747a4; background: var(--accent-soft); }
+.rank span { flex: 1.5; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.distribution button > i { flex: 1; height: 6px; background: #edf1f7; border-radius: 6px; }
+.distribution button i i { display: block; height: 100%; background: #3762ca; border-radius: inherit; }
+.distribution button b { min-width: 104px; text-align: right; }
+.bucket span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: #12846b; }
+.bucket:nth-of-type(2) span::before { background: #3972cb; }
+.bucket:nth-of-type(3) span::before { background: #d08a22; }
+.detail-heading { margin-top: 4px; }
+.detail-heading span { font-size: 13px; color: var(--muted); }
+.detail-heading select { margin-left: auto; width: min(260px, 100%); min-width: 0; font-size: 13px; border-radius: 8px; }
+.finance-report .finance-table-scroll { margin-top: 0; max-height: 60dvh; }
+.finance-table td.legal { min-width: 144px; max-width: 300px; white-space: normal; overflow-wrap: anywhere; }
+.finance-table td.reference-cell { min-width: 155px; }
+.finance-table td.legal small { white-space: normal; }
+.finance-table td.number { font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) {
+  .report-cards button { padding: 12px; }
+  .distribution { gap: 10px; padding: 12px; }
+  .distribution section + section { padding-left: 10px; }
+  .distribution button > i { display: none; }
+}
+@media (max-width: 700px) {
+  .report-cards { grid-template-columns: 1fr; gap: 6px; }
+  .report-cards button { grid-template-columns: 1fr 1fr; gap: 3px; }
+  .report-cards strong { font-size: 17px; text-align: right; }
+  .report-cards span:last-child { grid-column: 1 / -1; }
+  .report-cards app-icon { display: none; }
+  .report-overview .button, .detail-heading select { margin-left: 0; }
+  .flow { display: grid; grid-template-columns: 1fr 1fr; }
+  .distribution { flex-direction: column; }
+  .distribution section + section { padding: 10px 0 0; border: none; border-top: 1px solid var(--border); }
+}
+.finance-report > p { max-width: none; }
+.distribution button small { min-width: 58px; text-align: right; color: var(--muted); }
+.bucket span { min-width: 112px; }
+.distribution button.bucket:nth-of-type(1) i i { background: #12846b; }
+.distribution button.bucket:nth-of-type(3) i i { background: #d08a22; }
+@media (max-width: 1160px) {
+  .distribution .bucket > i { display: none; }
+  .distribution button b { min-width: auto; }
+  .distribution button small { margin-left: auto; min-width: 0; }
+}
+@media (max-width: 470px) {
+  .distribution button { gap: 4px; }
+  .report-cards button { padding: 10px; }
+  .report-cards span { font-size: 13px; }
+  .report-cards strong { font-size: 16px; }
+  .report-cards small { font-size: 11px; }
+}
