@@ -5,16 +5,16 @@ import { IconComponent } from "./icon.component";
 
 type View = "balances" | "movements" | "pending";
 const noCurrency = "Sin moneda";
-const ageLabels = ["Del mes", "De 1 a 2 meses", "3 meses o más"];
 const headings = {
   balances: "Saldo de provisiones",
   movements: "Aplicado en el mes",
   pending: "Facturas por aplicar",
 };
-
-function monthIndex(month: string) {
-  return Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
-}
+const conceptHeadings: Record<View, string> = {
+  balances: "Saldo por concepto",
+  movements: "Aplicado por concepto",
+  pending: "Pendiente por concepto",
+};
 
 function distinctInvoices(rows: Movement[]) {
   return new Set(rows.map(m => m.invoice_id ?? JSON.stringify([m.supplier_name, m.invoice_number]))).size;
@@ -54,6 +54,7 @@ export class MonthlyReportComponent {
   readonly date = calendarDate;
   readonly time = dateTime;
   readonly headings = headings;
+  readonly conceptHeadings = conceptHeadings;
   readonly pageSize = 40;
   readonly currencies = computed(() => {
     const data = this.data();
@@ -99,24 +100,21 @@ export class MonthlyReportComponent {
   // Applications use the provision currency, even for a cross-currency invoice.
   readonly rows = computed(() => {
     const summary = this.summary(), view = this.view();
-    const cutoff = monthIndex(this.data().month);
     return summary[view].map(row => {
       const balance = "total_amount" in row ? row : null;
       const movement = "invoice_number" in row ? row : null;
-      const origin = view === "pending" ? row.period_month : row.month_accrued ?? row.period_month;
-      const months = cutoff - monthIndex(origin);
       const units = amountUnits(balance?.closing_amount ?? movement?.provision_amount ?? movement?.amount);
-      return { balance, movement, supplier: group(row), age: months < 1 ? 0 : months < 3 ? 1 : 2, units };
+      return { balance, movement, supplier: group(row), conceptCode: row.charge_code ?? "", units };
     }).sort((a, b) => a.units === b.units ? 0 : a.units > b.units ? -1 : 1);
   });
   readonly distribution = computed(() => {
     const suppliers = new Map<string, bigint>();
-    const ages = ageLabels.map((label, index) => ({ label, index, units: 0n, count: 0 }));
+    const concepts = new Map<string, bigint>();
     for (const row of this.rows()) {
       suppliers.set(row.supplier, (suppliers.get(row.supplier) ?? 0n) + row.units);
-      if (row.units === 0n) continue;
-      ages[row.age].units += row.units;
-      ages[row.age].count++;
+      if (row.units !== 0n) {
+        concepts.set(row.conceptCode, (concepts.get(row.conceptCode) ?? 0n) + row.units);
+      }
     }
     const ranked = [...suppliers].filter(([, amount]) => amount > 0n)
       .sort((a, b) => a[1] === b[1] ? 0 : a[1] > b[1] ? -1 : 1).slice(0, 3);
@@ -126,22 +124,24 @@ export class MonthlyReportComponent {
       name, units, share: showShare ? shareLabel(units, total) : "",
       width: Number(units) / Number(showShare ? total : ranked[0][1]) * 100,
     }));
-    const showAgeShare = total > 0n && ages.every(a => a.units >= 0n);
+    const showConceptShare = total > 0n && [...concepts.values()].every(units => units >= 0n);
+    const byConcept = [...concepts].map(([code, units]) => ({
+      code,
+      label: conceptLabel(code) || "Sin concepto",
+      units,
+      share: showConceptShare ? shareLabel(units, total) : "",
+    })).sort((a, b) => a.units === b.units ? a.label.localeCompare(b.label, "es-MX") : a.units > b.units ? -1 : 1);
     return {
-      top, hasAmounts: ages.some(a => a.count),
-      ages: ages.map(bucket => ({
-        ...bucket, share: showAgeShare ? shareLabel(bucket.units, total) : "",
-        width: showAgeShare ? Number(bucket.units) / Number(total) * 100 : 0,
-      })),
+      top, byConcept,
       names: [...suppliers.keys()].sort((a, b) => a.localeCompare(b, "es-MX")),
     };
   });
   readonly supplier = linkedSignal({ source: this.rows, computation: () => "" });
-  readonly age = linkedSignal({ source: this.rows, computation: () => -1 });
+  readonly selectedConcept = linkedSignal({ source: this.rows, computation: (): string | null => null });
   readonly filtered = computed(() => {
-    const supplier = this.supplier(), age = this.age();
+    const supplier = this.supplier(), concept = this.selectedConcept();
     const rows = this.rows().filter(row => (!supplier || row.supplier === supplier)
-      && (age < 0 || (age === row.age && row.units !== 0n)));
+      && (concept === null || row.conceptCode === concept));
     return { rows, total: sum(rows) };
   });
   readonly offset = linkedSignal({ source: this.filtered, computation: () => 0 });
@@ -149,6 +149,6 @@ export class MonthlyReportComponent {
 
   clearFilters() {
     this.supplier.set("");
-    this.age.set(-1);
+    this.selectedConcept.set(null);
   }
 }

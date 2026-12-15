@@ -42,9 +42,9 @@
 .distribution button > i { flex: 1; height: 6px; background: #edf1f7; border-radius: 6px; }
 .distribution button i i { display: block; height: 100%; background: #3762ca; border-radius: inherit; }
 .distribution button b { min-width: 104px; text-align: right; }
-.bucket span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: #12846b; }
-.bucket:nth-of-type(2) span::before { background: #3972cb; }
-.bucket:nth-of-type(3) span::before { background: #d08a22; }
+.distribution .concept-row { justify-content: flex-start; }
+.concept-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.concept-row b { margin-left: auto; }
 .detail-heading { margin-top: 4px; }
 .detail-heading span { font-size: 13px; color: var(--muted); }
 .detail-heading select { margin-left: auto; width: min(260px, 100%); min-width: 0; font-size: 13px; border-radius: 8px; }
@@ -72,13 +72,13 @@
 }
 .finance-report > p { max-width: none; }
 .distribution button small { min-width: 58px; text-align: right; color: var(--muted); }
-.bucket span { min-width: 112px; }
-.distribution button.bucket:nth-of-type(1) i i { background: #12846b; }
-.distribution button.bucket:nth-of-type(3) i i { background: #d08a22; }
+.distribution .concept-row small {
+  margin-left: 0; min-width: 63px; padding: 2px 5px;
+  background: #edf2f8; border-radius: 4px; text-align: center;
+}
 @media (max-width: 1160px) {
-  .distribution .bucket > i { display: none; }
   .distribution button b { min-width: auto; }
-  .distribution button small { margin-left: auto; min-width: 0; }
+  .distribution .rank small { margin-left: auto; min-width: 0; }
 }
 @media (max-width: 470px) {
   .distribution button { gap: 4px; }

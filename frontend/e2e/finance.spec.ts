@@ -992,7 +992,7 @@ test("monthly report opens on the final month and preserves the invoice filters 
   await expect(invoiceSearch).toHaveValue("DEMO-001");
 });
 
-test("monthly report groups suppliers, counts invoices once and filters the full detail by age", async ({ page }) => {
+test("monthly report groups suppliers, counts invoices once and filters the full detail by concept", async ({ page }) => {
   await setup(page);
   const line = {
     entry_type: "UNPROVISIONED", invoice_id: "1", invoice_number: "F-001", reference: "RM-001",
@@ -1007,10 +1007,10 @@ test("monthly report groups suppliers, counts invoices once and filters the full
     pending_invoices: [
       line,
       { ...line, invoice_id: "2", invoice_number: "F-002", supplier_name: "DICEX LOGISTICA S.A. DE C.V.",
-        period_month: "2026-03-01", amount: "739.46" },
+        period_month: "2026-03-01", amount: "739.46", charge_code: "STORAGE" },
       ...Array.from({ length: 41 }, (_, i) => ({
         ...line, reference: "OTHER-" + i, supplier_group: "Transporte Ejemplo", supplier_name: "Transporte Ejemplo",
-        invoice_id: "3", invoice_number: "F-003", period_month: "2026-10-01", amount: "0.0001",
+        invoice_id: "3", invoice_number: "F-003", period_month: "2026-10-01", amount: "0.0001", charge_code: "FREIGHT",
       })),
       { ...line, invoice_id: "4", invoice_number: "MX-004", currency: "MXN", amount: "980" },
     ],
@@ -1021,6 +1021,7 @@ test("monthly report groups suppliers, counts invoices once and filters the full
   const action = (name: string) => dashboard.getByRole("button", { name, exact: true });
   await expect(page.locator(".balance-strip")).toHaveCount(0);
   await expect(dashboard.locator(".flow")).toContainText("700.00 USD");
+  await expect(dashboard.getByRole("heading", { name: "Saldo por concepto USD" })).toBeVisible();
   await expect(action("Facturas por aplicar")).toContainText("3 facturas");
   await action("Facturas por aplicar").click();
   await expect(action("Facturas por aplicar")).toContainText("49,077.2141");
@@ -1035,14 +1036,23 @@ test("monthly report groups suppliers, counts invoices once and filters the full
   await expect(dashboard.locator("tbody")).toContainText("DICEX LOGISTICA S.A. DE C.V.");
   await expect(dashboard.locator("tbody")).toContainText("DICEX S.A DE C.V.");
   await expect(dashboard.locator(".detail-heading")).toContainText("2 filas · 49,077.21 USD");
-  await dashboard.locator(".bucket").filter({ hasText: "3 meses o más" }).click();
+  const storage = dashboard.locator(".concept-row").filter({ hasText: "STORAGE" });
+  await expect(dashboard.getByRole("heading", { name: "Pendiente por concepto USD" })).toBeVisible();
+  await expect(storage).toContainText("739.46");
+  await expect(storage).toContainText("1.51 %");
+  await storage.click();
+  await expect(storage).toHaveAttribute("aria-pressed", "true");
+  await expect(dicex).toHaveAttribute("aria-pressed", "true");
   await expect(dashboard.locator("tbody tr")).toHaveCount(1);
+  await expect(dashboard.locator("tbody")).toContainText("F-002");
   await expect(dashboard.locator(".detail-heading")).toContainText("739.46 USD");
   await action("Quitar filtros").click();
+  await expect(storage).toHaveAttribute("aria-pressed", "false");
   await expect(dashboard.locator("tbody tr")).toHaveCount(40);
   await action("MXN").click();
   await expect(dashboard.locator("tbody")).toContainText("MX-004");
   await expect(action("Facturas por aplicar")).toContainText("980.00");
+  await expect(storage).toHaveCount(0);
   await expect(action("Estado de provisiones")).toContainText("8,000.00");
   await action("Sin moneda").click();
   await expect(dashboard.locator("tbody")).toContainText("DRAFT-001");
@@ -1074,6 +1084,10 @@ test("monthly applications use provision currency including reversals and suppor
   await expect(page.locator(".detail-heading")).toContainText("2 filas · 0.00 USD");
   await expect(page.locator(".report-movements")).toContainText("-500.00 USD");
   await expect(page.locator(".report-movements")).toContainText("10,000.00 MXN");
+  await expect(page.getByRole("heading", { name: "Aplicado por concepto USD" })).toBeVisible();
+  const freight = page.locator(".concept-row").filter({ hasText: "FREIGHT" });
+  await expect(freight.locator("b")).toHaveText("0.00");
+  await expect(freight.locator("small")).toHaveCount(0);
   await page.getByRole("button", { name: "MXN", exact: true }).click();
   await expect(page.locator("monthly-report")).toContainText("Sin movimientos");
   empty = true;

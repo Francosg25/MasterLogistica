@@ -443,7 +443,7 @@ Elige el mes y pulsa **Consultar**. Si hay dos monedas, cambia entre USD y MXN p
 - **Aplicado en el mes** suma lo descontado de provisiones en su moneda, incluidas las reversiones con signo negativo. El detalle muestra también los importes de la factura y el tipo de cambio cuando corresponde.
 - **Facturas por aplicar** acumula los importes pendientes hasta el mes consultado en la moneda de cada factura. El contador considera una sola vez cada factura aunque aparezca en varias referencias. La aplicación a una provisión y el pago al proveedor son procesos distintos.
 
-Selecciona un proveedor o una antigüedad para filtrar el detalle y ver su subtotal. Los importes de las tarjetas corresponden al corte completo. La antigüedad se calcula desde el mes de origen de la provisión o, para las facturas por aplicar, desde el mes contable. El CSV incluye todos los proveedores y monedas de la consulta.
+Selecciona un proveedor o un concepto para filtrar el detalle y ver su subtotal. El desglose por concepto muestra el saldo, el importe aplicado o el pendiente, según la tarjeta activa. Los importes de las tarjetas corresponden al corte completo. El CSV incluye todos los proveedores y monedas de la consulta.
 
 Métricas y Reporte mensual agrupan **DICEX S.A DE C.V.** y **DICEX LOGISTICA S.A. DE C.V.** bajo **DICEX**. El detalle y el CSV conservan la razón social de origen. La agrupación solo afecta al análisis y mantiene las reglas de conciliación por proveedor.
 

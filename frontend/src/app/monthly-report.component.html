@@ -55,7 +55,7 @@
         <p>Importes de factura aún sin aplicar a provisiones al cierre. Incluye meses anteriores y aplicaciones parciales.</p>
       }
     }
-    @if (chart.hasAmounts) {
+    @if (chart.byConcept.length) {
       <div class="distribution">
         @if (chart.top.length) {
           <section>
@@ -72,16 +72,13 @@
           </section>
         }
         <section>
-          <h2>{{ view() === 'pending' ? 'Antigüedad por mes contable' : 'Antigüedad de las provisiones' }} <small>{{ currency() }}</small></h2>
-          @for (bucket of chart.ages; track bucket.index) {
-            <button class="bucket" title="Filtrar detalle por antigüedad" [disabled]="!bucket.count" [attr.aria-pressed]="age() === bucket.index"
-              (click)="age.set(age() === bucket.index ? -1 : bucket.index)">
-              <span>{{ bucket.label }}</span>
-              @if (bucket.share) {
-                <i aria-hidden="true"><i [style.width.%]="bucket.width"></i></i>
-                <small>{{ bucket.share }}</small>
-              }
-              <b>{{ format(bucket.units) }}</b>
+          <h2>{{ conceptHeadings[view()] }} <small>{{ currency() }}</small></h2>
+          @for (item of chart.byConcept; track item.code) {
+            <button class="concept-row" title="Filtrar detalle por concepto" [attr.aria-pressed]="selectedConcept() === item.code"
+              (click)="selectedConcept.set(selectedConcept() === item.code ? null : item.code)">
+              <span>{{ item.label }}</span>
+              <b>{{ format(item.units) }}</b>
+              @if (item.share) { <small>{{ item.share }}</small> }
             </button>
           }
         </section>
@@ -98,7 +95,7 @@
         <option value="">Todos los proveedores</option>
         @for (name of chart.names; track name) { <option [value]="name">{{ name }}</option> }
       </select>
-      @if (supplier() || age() >= 0) {
+      @if (supplier() || selectedConcept() !== null) {
         <button class="button subtle" (click)="clearFilters()">Quitar filtros</button>
       }
     </div>
