@@ -4,13 +4,13 @@ Estado: el inicio local y las configuraciones del despliegue nativo están imple
 
 ## Decisión con las tecnologías marcadas en rojo
 
-El usuario identifica las tecnologías en rojo de la imagen proporcionada como las permitidas. Con esa referencia, la propuesta para este proyecto es **Angular + Python FastAPI + PostgreSQL + Microsoft Entra ID, en un servidor Linux interno, sin Docker**. Conserva el stack de la aplicación y cambia la forma de ejecutarlo en producción.
+MasterLogistica usa **Angular, FastAPI, SQL Server y Microsoft Entra ID** en producción. El frontend compilado y la API se publican detrás del proxy HTTPS interno.
 
 | Área | Elección para MasterLogistica |
 | --- | --- |
 | Frontend | Angular, compilado antes de publicar |
 | Backend | Python FastAPI como servicio gestionado por Linux |
-| Base de datos | PostgreSQL en el clúster autorizado, previa confirmación del DBA |
+| Base de datos | SQL Server en el clúster autorizado, previa confirmación del DBA |
 | Autenticación | Microsoft Entra ID SSO |
 | Alojamiento | Servidor Linux interno |
 | Código y entregas corporativas | JE Git, con el procedimiento de entrega definido por TI |
@@ -27,13 +27,13 @@ MasterLogistica es una aplicación interna de logística para gestionar embarque
 | --- | --- |
 | Angular | Interfaz web; se compila antes de publicar |
 | FastAPI / Python | API y reglas de autorización y negocio |
-| PostgreSQL | Datos operativos, conciliación, auditoría y migraciones |
+| SQL Server | Datos operativos, conciliación, auditoría y migraciones |
 | Nginx o proxy corporativo | HTTPS, frontend compilado y enrutamiento a la API |
 | Microsoft Entra | Identidad corporativa y validación de tokens |
 
 El desarrollo personal utiliza SQLite en un archivo local y no necesita Docker ni una cuenta Microsoft. Ese archivo no se utiliza como base compartida ni se transfiere automáticamente a producción.
 
-El clúster debe ofrecer **PostgreSQL compatible con las migraciones de la aplicación**. Confirmar motor, versión y capacidades con el DBA. Un clúster SQL Server requeriría una adaptación del código y del esquema; cambiar solamente la cadena de conexión no basta. La referencia de desarrollo actual es PostgreSQL 17.
+La base dedicada debe estar en SQL Server 2017 o superior, con nivel de compatibilidad 130 o superior. El servidor de la API se conecta con Microsoft ODBC Driver 18.
 
 ## Alternativas de ejecución
 
@@ -55,7 +55,7 @@ La solicitud debe incluir el propósito anterior, usuarios y áreas autorizadas,
 | Infraestructura | Linux y versión, servidor asignado, cuenta de servicio, proxy web, arranque y logs |
 | Seguridad / ITPM | Modalidad de ejecución, software permitido y canales de distribución |
 | Redes | DNS, segmentos autorizados, entrada HTTPS, salida y proxy corporativo |
-| DBA | Endpoint PostgreSQL, base/esquema, roles, CA, migraciones, respaldo y recuperación |
+| DBA | Endpoint SQL Server, base dedicada, usuarios, CA, migraciones, respaldo y recuperación |
 | Administrador Entra | Registros API/SPA, permisos, URI HTTPS y usuarios iniciales |
 
 Los cambios administrativos, credenciales, permisos y reglas del servidor deben quedar registrados en el procedimiento de TI y asociados a su responsable. Separar la cuenta de operación de la aplicación de la cuenta que instala o despliega. No publicar contraseñas, tokens, IP privadas ni datos operativos en tickets públicos o Git.
@@ -84,11 +84,11 @@ La evaluación debe cubrir los productos realmente utilizados, las imágenes bas
 | --- | --- | --- | --- |
 | Estaciones de usuarios autorizados | Nombre DNS interno / proxy | TCP 443 | Aplicación por HTTPS |
 | Proxy | API | TCP 8000 interno, o el asignado por TI | Peticiones `/api/`; sin acceso directo de usuarios |
-| API y proceso de migración | Endpoint del clúster | TCP 5432 o el asignado por el DBA | PostgreSQL con TLS |
+| API y proceso de migración | Endpoint del clúster | TCP 1433 o el asignado por el DBA | SQL Server con TLS |
 | Navegadores y API | Destinos aprobados de Microsoft Entra | TCP 443 | Inicio de sesión y claves públicas de validación |
 | Entorno de construcción o despliegue | Registros/repositorios aprobados | TCP 443 normalmente | Imágenes, paquetes y actualizaciones |
 
-Infraestructura debe confirmar dónde escucha el proxy, la interfaz/IP autorizada, las rutas, las reglas del host y las reglas entre segmentos. Puerto 80 solo si TI lo requiere, por ejemplo para redirigir a HTTPS. Las estaciones no necesitan acceso directo a PostgreSQL ni al puerto de la API. Si el proxy está en otro servidor, necesita una ruta de red autorizada hacia la API; un listener en `127.0.0.1` solo sirve para comunicación en ese mismo host.
+Infraestructura debe confirmar dónde escucha el proxy, la interfaz/IP autorizada, las rutas, las reglas del host y las reglas entre segmentos. Puerto 80 solo si TI lo requiere, por ejemplo para redirigir a HTTPS. Las estaciones no necesitan acceso directo a SQL Server ni al puerto de la API. Si el proxy está en otro servidor, necesita una ruta de red autorizada hacia la API; un listener en `127.0.0.1` solo sirve para comunicación en ese mismo host.
 
 **El Compose actual publica `127.0.0.1:4200`, `127.0.0.1:8000` y `127.0.0.1:5432`.** Está preparado para uso local. Para la publicación corporativa, el proxy debe exponer el nombre HTTPS autorizado y alcanzar el servicio interno. Abrir una regla de firewall no cambia la dirección en la que escucha el servicio.
 
@@ -125,15 +125,38 @@ Registrar hora, estación/segmento de origen, nombre destino y resultado para el
 
 Si se elige Engine, TI debe asignar quién puede desplegar y operar el daemon. El grupo `docker` otorga privilegios equivalentes a root sobre el host. **No usar `chmod 666 /var/run/docker.sock`.** La solución es una política de operación aprobada, o rootless si TI lo selecciona y valida sus requisitos; no una apertura general del socket.
 
-La cuenta del proceso de la API no necesita privilegios de administrador del servidor ni credenciales de migración. Mantener separados los permisos del host, los del daemon y los roles de PostgreSQL.
+La cuenta del proceso de la API no necesita privilegios de administrador del servidor ni credenciales de migración. Mantener separados los permisos del host, los del daemon y los usuarios de SQL Server.
+
+## SQL Server en producción
+
+La API y Alembic usan la misma base mediante dos cuentas. `masterlogistica_app` opera las tablas con permisos limitados. `masterlogistica_migrator` aplica el esquema. El DBA crea los logins y la base dedicada y ejecuta [prepare_database.sql](../deploy/linux/prepare_database.sql). La primera migración prepara una base vacía. Una carga inicial de registros del piloto se realiza por separado.
+
+En **Windows Server**, instala Microsoft ODBC Driver 18 y la CA emisora del certificado de SQL Server en el almacén de confianza del equipo. Desde la raíz del proyecto, instala las dependencias en el Python que ejecutará el servicio y genera los archivos de configuración fuera del repositorio.
+
+```bat
+py -3.13 -m venv .venv
+.venv\Scripts\python.exe -m pip install --require-hashes -r backend\requirements.lock -r backend\requirements-sqlserver.lock
+.venv\Scripts\python.exe deploy\linux\configure.py --domain logistica.example.invalid --output C:\MasterLogistica\config
+```
+
+Sustituye el DNS de ejemplo y completa `api.env` y `migration.env` con el endpoint, el nombre de la base, sus credenciales y los valores Entra aplicables. Ejecuta la comprobación y la migración desde `backend`.
+
+```bat
+cd backend
+..\.venv\Scripts\python.exe -m app.runtime check --env-file C:\MasterLogistica\config\api.env --migration-env-file C:\MasterLogistica\config\migration.env --database --connection-only
+..\.venv\Scripts\python.exe -m app.runtime migrate --env-file C:\MasterLogistica\config\migration.env
+..\.venv\Scripts\python.exe -m app.runtime check --env-file C:\MasterLogistica\config\api.env --database
+```
+
+La API se inicia con `python -m app.runtime serve --env-file RUTA_A_API_ENV`. Configura el proxy HTTPS del mismo servidor para servir el frontend compilado y enviar las rutas `/api/` a la API en `127.0.0.1:8000`. El perfil prearmado para Nginx y systemd está en [deploy/linux](../deploy/linux/README.md).
 
 ## Configuración productiva de la aplicación
 
 Preparar la configuración fuera de Git y entregarla mediante el mecanismo de secretos autorizado:
 
 - `APP_ENV=production`, Entra API/SPA y `ENTRA_ALLOWED_CLIENT_IDS` configurados.
-- `DATABASE_URL` con el rol restringido `masterlogistica_app`, endpoint del clúster, `sslmode=verify-full` y la CA indicada por el DBA. No conectar desde la aplicación a nodos individuales si el DBA proporciona un endpoint de servicio/failover.
-- `MIGRATION_DATABASE_URL` solo en el proceso separado que aplica migraciones. No se proporciona a la API productiva.
+- `DATABASE_URL` con el login restringido `masterlogistica_app` y el endpoint de SQL Server. Usa `Encrypt=yes` y `TrustServerCertificate=no` con la CA instalada en el host de la API.
+- En `migration.env`, usa `DATABASE_URL` con el login migrador. La API recibe su propio archivo `api.env`.
 - `ENFORCE_HTTPS=true`, `ALLOWED_HOSTS` explícitos, `ALLOWED_ORIGINS` HTTPS y la URI de redirección SPA con el mismo nombre público.
 - `COMPANY_CODES`, catálogo aprobado de `BUSINESS_UNITS` y usuarios/roles aprovisionados.
 
@@ -146,10 +169,10 @@ El clúster protege la disponibilidad de la base; también se necesitan soporte 
 ## Secuencia propuesta de entrega
 
 1. Completar y aprobar la solicitud ITPM/Seguridad, arquitectura, servidor, cuentas y matriz de red.
-2. Confirmar compatibilidad PostgreSQL y recibir endpoint, CA, roles y base de desarrollo/piloto separados de la base operativa.
+2. Confirmar versión y compatibilidad de SQL Server y recibir endpoint, CA, roles y base de desarrollo/piloto separados de la base operativa.
 3. Construir y validar la versión por el canal autorizado. Entregar frontend compilado y backend/imagen, inventario de dependencias y versión exacta.
 4. Preparar DNS, HTTPS, servicios y secretos. Configurar proxy y acceso al clúster. Obtener un respaldo y el procedimiento de reversión antes de migrar una instalación con datos.
-5. Ejecutar `alembic upgrade head` con la identidad de migración; la versión actual incluye `0006_provision_date` (y `0005_invoice_excel` para la evidencia de importación). Iniciar API y frontend con sus identidades de operación.
+5. Ejecutar `python -m app.runtime migrate --env-file RUTA_A_MIGRATION_ENV` desde `backend` con la identidad de migración. Iniciar la API y publicar el frontend compilado.
 6. Verificar salud, Entra, permisos por rol, captura/importación e historial con datos de prueba; comprobar acceso desde los segmentos de usuarios y recuperación después de reiniciar servicios.
 7. Acordar ventana de puesta en servicio, responsables y soporte. Una reversión de código debe comprobar compatibilidad con el esquema; no borrar datos ni ejecutar una degradación automática del esquema.
 

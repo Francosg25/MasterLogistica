@@ -39,13 +39,18 @@ def build(output: Path, wheelhouse: Path | None = None):
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="masterlogistica-release-") as folder:
         stage = Path(folder)
-        for name in ("app", "migrations"):
+        for name in ("app", "migrations", "migrations_sqlserver"):
             shutil.copytree(
                 ROOT / "backend" / name,
                 stage / "backend" / name,
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".env*"),
             )
-        for name in ("alembic.ini", "requirements.lock", "pyproject.toml"):
+        for name in (
+            "alembic.ini",
+            "requirements.lock",
+            "requirements-sqlserver.lock",
+            "pyproject.toml",
+        ):
             shutil.copy2(ROOT / "backend" / name, stage / "backend" / name)
         shutil.copytree(ROOT / "frontend/dist/web/browser", stage / "web")
         shutil.copytree(

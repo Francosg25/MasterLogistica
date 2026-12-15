@@ -15,15 +15,14 @@ from uuid import UUID
 
 from alembic import command
 from alembic.config import Config
-from alembic.script import ScriptDirectory
 from dotenv import dotenv_values
 from pydantic import ValidationError
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
 from app.config import MigrationSettings, Settings
-
-BACKEND = Path(__file__).resolve().parents[1]
+from app.db import build_server_engine
+from app.migration_paths import BACKEND, installed_revisions, migration_heads, migration_path
 
 
 class ConfigurationError(Exception):
@@ -79,15 +78,9 @@ def load_configuration(path: Path, *, migration=False, development=False):
         raise ConfigurationError("La conexion debe indicar host, base de datos y usuario.")
     if url.host.endswith(".invalid") or url.password in {None, "", "CHANGE_ME", "PASSWORD"}:
         raise ConfigurationError(
-            "Completa el endpoint y la contrasena PostgreSQL proporcionados por TI."
+            "Completa el endpoint y la contraseña de la base proporcionados por TI."
         )
     if settings.app_env == "production":
-        ca = url.query.get("sslrootcert")
-        if not isinstance(ca, str) or not Path(ca).is_absolute() or not Path(ca).is_file():
-            raise ConfigurationError(
-                "Configura sslrootcert con el archivo CA de PostgreSQL legible."
-            )
-        ssl.create_default_context().load_verify_locations(cafile=ca)
         if not migration:
             if "127.0.0.1" not in settings.trusted_proxy_ips:
                 raise ConfigurationError(
@@ -106,41 +99,48 @@ def load_configuration(path: Path, *, migration=False, development=False):
 def check_database(settings, *, migration=False, connection_only=False):
     """Read-only validation; no schema creation, upgrades or operational writes."""
     url = (settings.migration_database_url or settings.database_url).get_secret_value()
-    engine = create_engine(url, hide_parameters=True, connect_args={"connect_timeout": 5})
+    engine = build_server_engine(url)
+    expected = make_url(url)
     try:
         with engine.connect() as connection:
-            identity = connection.execute(text("SELECT current_user, current_database()")).one()
-            expected = make_url(url).username
-            if identity[0] != expected:
-                raise ConfigurationError(
-                    "La identidad efectiva de PostgreSQL no coincide con la configurada."
-                )
-            if settings.app_env == "production":
-                if not connection.scalar(
-                    text("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()")
-                ):
-                    raise ConfigurationError("PostgreSQL no reporta TLS para esta sesion.")
-            if not migration:
-                if settings.app_env == "production":
-                    privileged = connection.execute(
-                        text(
-                            "SELECT rolsuper, rolcreaterole, rolcreatedb, rolbypassrls "
-                            "FROM pg_roles WHERE rolname=current_user"
-                        )
-                    ).one()
-                    if any(privileged):
-                        raise ConfigurationError(
-                            "El rol de la API tiene privilegios administrativos."
-                        )
-                if not connection_only:
-                    heads = set(ScriptDirectory(str(BACKEND / "migrations")).get_heads())
-                    actual = set(
-                        connection.scalars(text("SELECT version_num FROM alembic_version"))
-                    )
-                    if actual != heads:
-                        raise ConfigurationError("Las migraciones no corresponden a esta version.")
+            dialect = connection.dialect.name
+            if dialect == "mssql":
+                check_sql_server(connection, expected, migration=migration)
+            elif connection.scalar(text("SELECT current_user")) != expected.username:
+                raise ConfigurationError("La identidad efectiva de PostgreSQL no coincide.")
+            if not migration and not connection_only:
+                if installed_revisions(connection) != migration_heads(dialect):
+                    raise ConfigurationError("Las migraciones no corresponden a esta versión.")
     finally:
         engine.dispose()
+
+
+def check_sql_server(connection, expected, *, migration):
+    login, database, major, compatibility = connection.execute(
+        text(
+            "SELECT ORIGINAL_LOGIN(), DB_NAME(), CONVERT(int, SERVERPROPERTY('ProductMajorVersion')), "
+            "compatibility_level FROM sys.databases WHERE database_id = DB_ID()"
+        )
+    ).one()
+    if login != expected.username or database.casefold() != expected.database.casefold():
+        raise ConfigurationError("La conexión a SQL Server usa otro usuario o base.")
+    if database.lower() in {"master", "model", "msdb", "tempdb"}:
+        raise ConfigurationError("Usa una base de datos dedicada a MasterLogistica.")
+    if major < 14 or compatibility < 130:
+        raise ConfigurationError(
+            "Se requiere SQL Server 2017 o superior con nivel de compatibilidad 130 o superior."
+        )
+    if not migration:
+        access = connection.execute(
+            text(
+                "SELECT USER_NAME(), SCHEMA_NAME(), IS_SRVROLEMEMBER('sysadmin'), "
+                "IS_ROLEMEMBER('db_owner'), HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CONTROL'), "
+                "HAS_PERMS_BY_NAME('dbo', 'SCHEMA', 'ALTER')"
+            )
+        ).one()
+        user, schema, *privileges = access
+        if user != expected.username or schema != "dbo" or any(privileges):
+            raise ConfigurationError("Configura el usuario de API restringido con esquema dbo.")
 
 
 def check_pair(api, migration):
@@ -148,12 +148,15 @@ def check_pair(api, migration):
     second = make_url(
         (migration.migration_database_url or migration.database_url).get_secret_value()
     )
-    if (first.host.lower(), first.port or 5432, first.database) != (
-        second.host.lower(),
-        second.port or 5432,
-        second.database,
-    ):
-        raise ConfigurationError("API y migraciones deben usar el mismo endpoint, puerto y base.")
+
+    def endpoint(url):
+        default_port = 1433 if url.get_backend_name() == "mssql" else 5432
+        return url.drivername, url.host.lower(), url.port or default_port, url.database
+
+    if endpoint(first) != endpoint(second):
+        raise ConfigurationError(
+            "API y migraciones deben usar el mismo motor, endpoint, puerto y base."
+        )
 
 
 def probe(settings, port, timeout):
@@ -173,12 +176,14 @@ def probe(settings, port, timeout):
                     response.url == request.full_url
                     and json.load(response).get("status") == "ready"
                 ):
-                    print("API lista; PostgreSQL y migraciones disponibles.")
+                    print("API lista. Base de datos y migraciones disponibles.")
                     return
         except (OSError, ValueError):
             pass
         time.sleep(1)
-    raise ConfigurationError("La API no quedo lista. Revisa journalctl y la conexion PostgreSQL.")
+    raise ConfigurationError(
+        "La API no quedo lista. Revisa el servicio y la conexión a la base de datos."
+    )
 
 
 def serve(settings: Settings, *, port=8000):
@@ -211,7 +216,7 @@ def main(argv=None):
         "--migration", action="store_true", help="Revisar la configuracion del DBA."
     )
     parser.add_argument(
-        "--database", action="store_true", help="Comprobar PostgreSQL sin modificar datos."
+        "--database", action="store_true", help="Comprobar la conexión sin modificar datos."
     )
     parser.add_argument(
         "--connection-only", action="store_true", help="Comprobar conexion antes de migrar."
@@ -267,6 +272,11 @@ def main(argv=None):
         elif args.action == "migrate":
             config = Config(str(BACKEND / "alembic.ini"))
             config.attributes["migration_settings"] = settings
+            url = make_url(
+                (settings.migration_database_url or settings.database_url).get_secret_value()
+            )
+            config.set_main_option("script_location", str(migration_path(url.get_backend_name())))
+            check_database(settings, migration=True)
             command.upgrade(config, "head")
             print("Migraciones aplicadas.")
         else:

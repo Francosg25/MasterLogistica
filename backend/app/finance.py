@@ -18,17 +18,19 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
-from sqlalchemy import BigInteger, Numeric, Text, case, cast, func, literal, or_, select
+from sqlalchemy import BigInteger, Numeric, Uuid, case, cast, func, literal, or_, select, true
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import StaleDataError
+from sqlalchemy.sql.selectable import SelectBase
 
 from app.analysts import MASTER_ANALYST_CODES
 from app.api import DB, Actor, Limit, Offset, open_period, supplier_valid, version_matches
 from app.auth import current_user
 from app.finance_schemas import CancelInvoice, InvoiceCreate, ReconcileCommand, VersionCommand
+from app.locking import lock_rows
 from app.master_layouts import layout_code, master_changes
 from app.models import (
     AccountingPeriod,
@@ -54,6 +56,7 @@ from app.references import (
 )
 from app.schemas import ProvisionCreate, ProvisionRead
 from app.settlement_fx import FX_RULE, allocation_fx, invoice_fx, settlement_amounts
+from app.storage_types import QueryText
 
 router = APIRouter(prefix="/api/v1/finance", tags=["Finance"])
 ZERO = Decimal("0")
@@ -181,13 +184,24 @@ def month_check(value):
 def ensure_period(session, user, request, month):
     """Create new months with the capture, preserving existing accounting closures."""
     month_check(month)
-    insert_row = sqlite_insert if session.get_bind().dialect.name == "sqlite" else insert
-    created = session.scalar(
-        insert_row(AccountingPeriod)
-        .values(period_month=month, status="OPEN")
-        .on_conflict_do_nothing(index_elements=[AccountingPeriod.period_month])
-        .returning(AccountingPeriod.period_month)
-    )
+    dialect = session.get_bind().dialect.name
+    if dialect == "mssql":
+        lookup = select(AccountingPeriod.period_month).where(AccountingPeriod.period_month == month)
+        created = (
+            session.scalar(lookup) is None
+            and session.scalar(lock_rows(lookup, AccountingPeriod)) is None
+        )
+        if created:
+            session.add(AccountingPeriod(period_month=month, status="OPEN"))
+            session.flush()
+    else:
+        insert_row = sqlite_insert if dialect == "sqlite" else insert
+        created = session.scalar(
+            insert_row(AccountingPeriod)
+            .values(period_month=month, status="OPEN")
+            .on_conflict_do_nothing(index_elements=[AccountingPeriod.period_month])
+            .returning(AccountingPeriod.period_month)
+        )
     if created:
         audit_event(session, request, user, "PERIOD_CREATED", after={"period_month": month})
     return open_period(session, month)
@@ -274,10 +288,26 @@ def update_provision(session, provision, user, period):
         provision.terminal_by_id = provision.terminal_reason = None
 
 
+def sql_server_values(values, value_type=None):
+    column = (
+        func.OPENJSON(literal(json.dumps(values), type_=QueryText)).table_valued("value").c.value
+    )
+    return select(column if value_type is None else cast(column, value_type))
+
+
+def id_matches(session, column, ids):
+    if session.get_bind().dialect.name == "mssql" and not isinstance(ids, SelectBase):
+        ids = sql_server_values([str(item) for item in ids], Uuid())
+    return column.in_(ids)
+
+
 def lock_shipments(session, ids):
     # Same ordering for all writers; serializes approvals, matching and reversals per reference.
     return session.scalars(
-        select(Shipment).where(Shipment.id.in_(ids)).order_by(Shipment.id).with_for_update()
+        lock_rows(
+            select(Shipment).where(id_matches(session, Shipment.id, ids)).order_by(Shipment.id),
+            Shipment,
+        )
     ).all()
 
 
@@ -290,10 +320,9 @@ def lock_invoice_for_movement(session, invoice_id):
     ).all()
     lock_shipments(session, shipment_ids)
     row = session.scalar(
-        select(Invoice)
-        .where(Invoice.id == invoice_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
+        lock_rows(select(Invoice).where(Invoice.id == invoice_id), Invoice).execution_options(
+            populate_existing=True
+        )
     )
     if row is None:
         raise HTTPException(404, "Factura no encontrada")
@@ -462,9 +491,13 @@ def match_invoice(session, row, period, user, request, *, new_provision=None, ba
         )
         period = max(period, row.accounting_period, last_period or period, last_release or period)
         is_open = session.scalar(
-            select(AccountingPeriod.period_month)
-            .where(AccountingPeriod.period_month == period, AccountingPeriod.status == "OPEN")
-            .with_for_update(read=True)
+            lock_rows(
+                select(AccountingPeriod.period_month).where(
+                    AccountingPeriod.period_month == period, AccountingPeriod.status == "OPEN"
+                ),
+                AccountingPeriod,
+                read=True,
+            )
         )
         if not is_open:
             return []
@@ -489,12 +522,15 @@ def match_invoice(session, row, period, user, request, *, new_provision=None, ba
                 Provision.month_accrued <= period,
                 Provision.status.in_(["OPEN", "PARTIALLY_MATCHED"]),
             )
-            .order_by(Provision.currency != row.currency, Provision.month_accrued, Provision.id)
-            .with_for_update()
+            .order_by(
+                case((Provision.currency == row.currency, 0), else_=1),
+                Provision.month_accrued,
+                Provision.id,
+            )
         )
         if new_provision is not None:
             eligible = eligible.where(Provision.id == new_provision.id)
-        provisions = session.scalars(eligible).all()
+        provisions = session.scalars(lock_rows(eligible, Provision)).all()
         for provision in provisions:
             newest = session.scalar(
                 select(func.max(Allocation.period_month)).where(
@@ -591,7 +627,7 @@ def apply_pending_invoices(session, provision, company_code, user, request):
         InvoiceLine.shipment_id == provision.shipment_id,
         InvoiceLine.charge_code == provision.charge_code,
     )
-    invoices = session.scalars(
+    statement = (
         select(Invoice)
         .where(
             Invoice.id.in_(invoice_ids),
@@ -601,10 +637,9 @@ def apply_pending_invoices(session, provision, company_code, user, request):
             Invoice.status.in_(["RECEIVED", "UNDER_REVIEW"]),
         )
         .order_by(*INVOICE_PRIORITY)
-        .with_for_update()
         .execution_options(populate_existing=True)
     )
-    for invoice in invoices:
+    for invoice in session.scalars(lock_rows(statement, Invoice)):
         match_invoice(
             session,
             invoice,
@@ -620,7 +655,7 @@ def apply_pending_invoices(session, provision, company_code, user, request):
 @router.get("/owners")
 def owners(session: DB, user: Actor):
     statement = select(User).where(
-        User.analyst_code.in_(MASTER_ANALYST_CODES.values()), User.is_active.is_(True)
+        User.analyst_code.in_(MASTER_ANALYST_CODES.values()), User.is_active == true()
     )
     if user.role == "OPERATOR":
         statement = statement.where(User.id == user.id)
@@ -769,7 +804,11 @@ def approve(
         raise HTTPException(404, "Provisión no encontrada")
     open_period(session, row.month_accrued)
     [shipment] = lock_shipments(session, [row.shipment_id])
-    session.refresh(row, with_for_update=True)
+    session.scalar(
+        lock_rows(select(Provision).where(Provision.id == row.id), Provision).execution_options(
+            populate_existing=True
+        )
+    )
     version_matches(row, data.expected_version)
     if row.status in {"OPEN", "PARTIALLY_MATCHED", "CLOSED"}:
         return row
@@ -936,6 +975,10 @@ def invoice_order(session, field):
         # SQLite's exact aggregate returns text. Applied money for an individual
         # invoice fits in its scaled integer range, so sort it as an integer.
         consumed = cast(consumed, BigInteger)
+    if session.get_bind().dialect.name == "mssql":
+        # SUM returns decimal(38,4). Reduce precision before decimal subtraction
+        # so SQL Server doesn't drop a decimal place from the pending amount.
+        consumed = cast(consumed, Numeric(28, 4))
     if field == "applied_amount":
         return consumed
     # The invoice net is the sum of its lines. Cancelled invoices have no
@@ -1005,7 +1048,7 @@ def invoice_page(session, statement, query):
 def invoice_amount_value(session, expression):
     if session.get_bind().dialect.name != "sqlite":
         expression = cast(expression, Numeric(18, 4))
-    return func.coalesce(cast(expression, Text), "")
+    return func.coalesce(cast(expression, QueryText), "")
 
 
 def invoice_column_value(session, key):
@@ -1026,13 +1069,16 @@ def invoice_column_value(session, key):
         expression = (
             Invoice.invoice_number_raw if key == "invoice_number" else getattr(Invoice, key)
         )
-    return func.coalesce(cast(expression, Text), "")
+    return func.coalesce(cast(expression, QueryText), "")
 
 
 def invoice_column_matches(session, expression, values):
     # Use one parameter per column even when thousands of references are selected.
-    if session.get_bind().dialect.name == "sqlite":
+    dialect = session.get_bind().dialect.name
+    if dialect == "sqlite":
         selected = select(func.json_each(json.dumps(values)).table_valued("value").c.value)
+    elif dialect == "mssql":
+        selected = sql_server_values(values)
     else:
         selected = select(func.jsonb_array_elements_text(literal(values, type_=JSONB)))
     return expression.in_(selected)
@@ -1123,7 +1169,8 @@ def cancel_invoice(
     lines = session.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == row.id)).all()
     entries = session.scalars(
         select(Allocation).where(
-            Allocation.invoice_line_id.in_([x.id for x in lines]), Allocation.entry_type == "MATCH"
+            id_matches(session, Allocation.invoice_line_id, [line.id for line in lines]),
+            Allocation.entry_type == "MATCH",
         )
     ).all()
     touched = set()

@@ -27,7 +27,7 @@ def test_production_requires_secure_configuration(settings):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, **values)
     values.update(
-        database_url="postgresql+psycopg://masterlogistica_app:example@db.example.com/masterlogistica?sslmode=verify-full",
+        database_url="mssql+pyodbc://masterlogistica_app:example@db.example.com/masterlogistica?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=no",
         enforce_https=True,
         allowed_origins=["https://app.example.com"],
         allowed_hosts=["api.example.com"],
@@ -39,6 +39,18 @@ def test_production_requires_secure_configuration(settings):
         ("allowed_origins", ["http://app.example.com"]),
         ("entra_allowed_client_ids", []),
         ("migration_database_url", "postgresql+psycopg://admin@example.com/db"),
+        (
+            "database_url",
+            "postgresql+psycopg://masterlogistica_app:example@db.example.com/masterlogistica?sslmode=verify-full",
+        ),
+        (
+            "database_url",
+            values["database_url"].replace(
+                "TrustServerCertificate=no", "TrustServerCertificate=yes"
+            ),
+        ),
+        ("database_url", values["database_url"].replace("Encrypt=yes", "Encrypt=no")),
+        ("database_url", values["database_url"] + "&odbc_connect=overridden"),
     ]:
         with pytest.raises(ValidationError):
             Settings(_env_file=None, **{**values, field: invalid})
@@ -119,10 +131,8 @@ def test_operation_year_is_explicit_and_dates_can_cross_year_boundary():
 
 
 def test_production_migration_job_uses_separate_settings_and_tls():
-    runtime = (
-        "postgresql+psycopg://masterlogistica_app@example.com/masterlogistica?sslmode=verify-full"
-    )
-    migrator = "postgresql+psycopg://masterlogistica_migrator@example.com/masterlogistica?sslmode=verify-full"
+    runtime = "mssql+pyodbc://masterlogistica_app:example@db.example.com/masterlogistica?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=no"
+    migrator = runtime.replace("masterlogistica_app:", "masterlogistica_migrator:")
     job = MigrationSettings(
         _env_file=None, app_env="production", database_url=runtime, migration_database_url=migrator
     )
@@ -131,7 +141,9 @@ def test_production_migration_job_uses_separate_settings_and_tls():
         MigrationSettings(
             _env_file=None,
             app_env="production",
-            database_url=migrator.replace("?sslmode=verify-full", ""),
+            database_url=migrator.replace(
+                "TrustServerCertificate=no", "TrustServerCertificate=yes"
+            ),
         )
     with pytest.raises(ValidationError):
         MigrationSettings(_env_file=None, database_url=runtime)

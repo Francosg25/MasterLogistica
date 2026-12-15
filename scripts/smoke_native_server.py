@@ -63,7 +63,7 @@ def smoke(nginx, web_root=None):
             )
         values = {
             "APP_ENV": "production",
-            "DATABASE_URL": f"postgresql+psycopg://masterlogistica_app:test-only-password@localhost:1/masterlogistica_test?sslmode=verify-full&sslrootcert={cert}",
+            "DATABASE_URL": "mssql+pyodbc://masterlogistica_app:test-only-password@localhost:1/masterlogistica_test?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=no",
             "ENTRA_TENANT_ID": "10000000-0000-0000-0000-000000000001",
             "ENTRA_API_CLIENT_ID": "20000000-0000-0000-0000-000000000001",
             "ENTRA_FRONTEND_CLIENT_ID": "30000000-0000-0000-0000-000000000001",

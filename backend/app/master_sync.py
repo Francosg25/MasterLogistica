@@ -31,6 +31,7 @@ from app.auth import can_edit_masters, consolidated
 from app.catalogs import COMPANY_CODES
 from app.finance import audit_event
 from app.invoice_excel import invoice_date
+from app.locking import lock_rows
 from app.master_excel import (
     AUTOMATIC,
     ERROR_VALUES,
@@ -537,7 +538,8 @@ def match_workbook_rows(workbook, originals, same_file):
 def make_plan(session, owner, workbook, options, source, units, *, lock=False):
     statement = select(Shipment).where(Shipment.owner_id == owner.id).order_by(Shipment.id)
     shipments = {
-        row.id: row for row in session.scalars(statement.with_for_update() if lock else statement)
+        row.id: row
+        for row in session.scalars(lock_rows(statement, Shipment) if lock else statement)
     }
     children = set(
         session.scalars(
@@ -1097,11 +1099,18 @@ def confirm(data: ConfirmWorkbook, request: Request, session: DB, user: MasterWr
         raise HTTPException(409, "Cambió el master seleccionado. Vuelve a revisar.")
     try:
         source_key = pending_key(review.source)
-        saved_pending = session.get(
-            MasterPendingWorkbook,
-            (owner.id, source_key),
-            options=[load_only(MasterPendingWorkbook.row_count, MasterPendingWorkbook.row_version)],
-            with_for_update=True,
+        saved_pending = session.scalar(
+            lock_rows(
+                select(MasterPendingWorkbook)
+                .where(
+                    MasterPendingWorkbook.owner_id == owner.id,
+                    MasterPendingWorkbook.source_key == source_key,
+                )
+                .options(
+                    load_only(MasterPendingWorkbook.row_count, MasterPendingWorkbook.row_version)
+                ),
+                MasterPendingWorkbook,
+            )
         )
         plans = make_plan(
             session,

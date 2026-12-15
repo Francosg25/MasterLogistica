@@ -1,12 +1,21 @@
-"""Exact numeric storage: PostgreSQL NUMERIC, scaled integers in local SQLite."""
+"""Portable types for exact amounts and UTC timestamps."""
 
 from datetime import UTC
 from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import BigInteger, DateTime, Numeric, Text
+from sqlalchemy.dialects.mssql import NVARCHAR
 from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.functions import now
 from sqlalchemy.sql.functions import sum as SqlSum
 from sqlalchemy.types import TypeDecorator
+
+QueryText = Text().with_variant(NVARCHAR(None), "mssql")
+
+
+@compiles(now, "mssql")
+def utc_server_time(element, compiler, **kwargs):
+    return "SYSUTCDATETIME()"
 
 
 class UTCDateTime(TypeDecorator):

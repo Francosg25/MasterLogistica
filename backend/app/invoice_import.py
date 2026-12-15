@@ -23,6 +23,7 @@ from app.finance import (
     commit,
     ensure_period,
     financial_json,
+    invoice_column_matches,
     lock_shipments,
     register_invoice,
 )
@@ -371,9 +372,9 @@ def confirm(data: ImportRequest, session: DB, user: FinanceWriter, request: Requ
         ]
         lock_shipments(
             session,
-            session.scalars(
-                select(Shipment.id).where(Shipment.reference_raw.in_(references))
-            ).all(),
+            select(Shipment.id).where(
+                invoice_column_matches(session, Shipment.reference_raw, references)
+            ),
         )
         for group in sorted(
             candidates, key=lambda g: (payloads[g["key"]].accounting_period, g["key"])

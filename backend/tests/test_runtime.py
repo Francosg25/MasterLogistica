@@ -37,7 +37,7 @@ def production_file(tmp_path, settings):
     ca.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     values = {
         "APP_ENV": "production",
-        "DATABASE_URL": f"postgresql+psycopg://masterlogistica_app:private-test-password@localhost:1/masterlogistica_test?sslmode=verify-full&sslrootcert={ca.as_posix()}",
+        "DATABASE_URL": "mssql+pyodbc://masterlogistica_app:private-test-password@localhost:1/masterlogistica_test?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=no",
         "ENTRA_TENANT_ID": str(settings.entra_tenant_id),
         "ENTRA_API_CLIENT_ID": str(settings.entra_api_client_id),
         "ENTRA_FRONTEND_CLIENT_ID": str(settings.entra_frontend_client_id),
@@ -129,7 +129,7 @@ def test_two_roles_must_point_to_same_database_before_migration(production_file)
             ).database_url
         }
     )
-    with pytest.raises(runtime.ConfigurationError, match="mismo endpoint"):
+    with pytest.raises(runtime.ConfigurationError, match="endpoint"):
         runtime.check_pair(api, other)
 
 
@@ -193,24 +193,30 @@ def test_migration_receives_only_the_explicit_job_configuration(production_file,
     url = values["DATABASE_URL"].replace("masterlogistica_app:", "migration:")
     job.write_text(f"APP_ENV=production\nDATABASE_URL={url}\n")
     job.chmod(0o600)
-    with patch.object(runtime.command, "upgrade") as upgrade:
+    with (
+        patch.object(runtime, "check_database"),
+        patch.object(runtime.command, "upgrade") as upgrade,
+    ):
         assert runtime.main(["migrate", "--env-file", str(job)]) == 0
     config, head = upgrade.call_args.args
     assert head == "head"
+    assert config.get_main_option("script_location").endswith("migrations_sqlserver")
     assert isinstance(config.attributes["migration_settings"], runtime.MigrationSettings)
     assert config.attributes["migration_settings"].database_url.get_secret_value() == url
 
 
-@pytest.mark.parametrize("failure", [None, "identity", "tls", "privileges", "schema"])
-def test_database_preflight_rejects_wrong_identity_tls_privileges_and_schema(
+@pytest.mark.parametrize("failure", [None, "identity", "compatibility", "privileges", "schema"])
+def test_database_preflight_rejects_wrong_identity_compatibility_privileges_and_schema(
     production_file, failure
 ):
     _, write = production_file
     settings = runtime.load_configuration(write())
     queries = []
-    expected_heads = set(runtime.ScriptDirectory(str(runtime.BACKEND / "migrations")).get_heads())
+    expected_heads = runtime.migration_heads("mssql")
 
     class Connection:
+        dialect = SimpleNamespace(name="mssql")
+
         def __enter__(self):
             return self
 
@@ -220,18 +226,18 @@ def test_database_preflight_rejects_wrong_identity_tls_privileges_and_schema(
         def execute(self, statement):
             query = str(statement)
             queries.append(query)
-            if "current_database()" in query:
+            if "ORIGINAL_LOGIN()" in query:
                 return SimpleNamespace(
                     one=lambda: (
                         "wrong" if failure == "identity" else "masterlogistica_app",
                         "masterlogistica_test",
+                        16,
+                        120 if failure == "compatibility" else 150,
                     )
                 )
-            return SimpleNamespace(one=lambda: (failure == "privileges", False, False, False))
-
-        def scalar(self, statement):
-            queries.append(str(statement))
-            return failure != "tls"
+            return SimpleNamespace(
+                one=lambda: ("masterlogistica_app", "dbo", failure == "privileges", 0, 0, 0)
+            )
 
         def scalars(self, statement):
             queries.append(str(statement))
@@ -239,7 +245,7 @@ def test_database_preflight_rejects_wrong_identity_tls_privileges_and_schema(
 
     disposed = []
     engine = SimpleNamespace(connect=Connection, dispose=lambda: disposed.append(True))
-    with patch.object(runtime, "create_engine", return_value=engine):
+    with patch.object(runtime, "build_server_engine", return_value=engine):
         if failure:
             with pytest.raises(runtime.ConfigurationError):
                 runtime.check_database(settings)

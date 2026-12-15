@@ -1,7 +1,7 @@
 """Shared SQLAlchemy entities and invariants for MasterLogistica.
 
-PostgreSQL production schema is versioned by Alembic. The local development
-schema is initialized separately with SQLite-compatible types and constraints.
+SQL Server and PostgreSQL use their own Alembic revisions. Local development
+uses SQLite-compatible types and constraints.
 """
 
 from __future__ import annotations
@@ -21,8 +21,7 @@ from sqlalchemy import (
     Index,
     Integer,
     MetaData,
-    String,
-    Text,
+    Unicode,
     UniqueConstraint,
     Uuid,
     func,
@@ -32,6 +31,7 @@ from sqlalchemy.dialects.postgresql import JSONB as PostgresJSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
 
 from app.storage_types import ExactNumeric as Numeric
+from app.storage_types import QueryText
 from app.storage_types import UTCDateTime as DateTime
 
 JSONB = JSON().with_variant(PostgresJSONB(), "postgresql")
@@ -87,9 +87,9 @@ class User(IdentityMixin, VersionedMixin, Base):
     __tablename__ = "users"
     entra_tenant_id: Mapped[UUID] = mapped_column(Uuid)
     entra_object_id: Mapped[UUID] = mapped_column(Uuid)
-    email: Mapped[str] = mapped_column(String(254))
-    display_name: Mapped[str] = mapped_column(String(150))
-    role: Mapped[str] = mapped_column(String(24), server_default="OPERATOR")
+    email: Mapped[str] = mapped_column(Unicode(254))
+    display_name: Mapped[str] = mapped_column(Unicode(150))
+    role: Mapped[str] = mapped_column(Unicode(24), server_default="OPERATOR")
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     analyst_code: Mapped[int | None] = mapped_column(Integer, unique=True)
     __table_args__ = (
@@ -118,23 +118,23 @@ class MasterPendingWorkbook(VersionedMixin, Base):
     owner_id: Mapped[UUID] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True
     )
-    source_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source_key: Mapped[str] = mapped_column(Unicode(64), primary_key=True)
     row_count: Mapped[int] = mapped_column(Integer)
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 
 class Supplier(IdentityMixin, VersionedMixin, Base):
     __tablename__ = "suppliers"
-    code: Mapped[str] = mapped_column(String(40), unique=True)
-    legal_name: Mapped[str] = mapped_column(String(250))
-    tax_id: Mapped[str | None] = mapped_column(String(40))
+    code: Mapped[str] = mapped_column(Unicode(40), unique=True)
+    legal_name: Mapped[str] = mapped_column(Unicode(250))
+    tax_id: Mapped[str | None] = mapped_column(Unicode(40))
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
 
 
 class AccountingPeriod(Base):
     __tablename__ = "accounting_periods"
     period_month: Mapped[date] = mapped_column(Date, primary_key=True)
-    status: Mapped[str] = mapped_column(String(12), server_default="OPEN")
+    status: Mapped[str] = mapped_column(Unicode(12), server_default="OPEN")
     cutoff_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_by_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
@@ -157,57 +157,57 @@ class Shipment(IdentityMixin, VersionedMixin, Base):
         ForeignKey("shipments.id", ondelete="RESTRICT")
     )
     movement_number: Mapped[int | None] = mapped_column(Integer)
-    company_code: Mapped[str] = mapped_column(String(32))
-    legacy_sec: Mapped[str | None] = mapped_column(String(40))
-    reference_raw: Mapped[str | None] = mapped_column(String(160))
-    reference_normalized: Mapped[str | None] = mapped_column(String(160))
-    normalization_version: Mapped[str | None] = mapped_column(String(32))
-    process_code: Mapped[str | None] = mapped_column(String(2))
-    operation_code: Mapped[str | None] = mapped_column(String(100))
+    company_code: Mapped[str] = mapped_column(Unicode(32))
+    legacy_sec: Mapped[str | None] = mapped_column(Unicode(40))
+    reference_raw: Mapped[str | None] = mapped_column(Unicode(160))
+    reference_normalized: Mapped[str | None] = mapped_column(Unicode(160))
+    normalization_version: Mapped[str | None] = mapped_column(Unicode(32))
+    process_code: Mapped[str | None] = mapped_column(Unicode(2))
+    operation_code: Mapped[str | None] = mapped_column(Unicode(100))
     reference_year: Mapped[int | None] = mapped_column(Integer)
     reference_sequence: Mapped[int | None] = mapped_column(Integer)
-    department_code: Mapped[str | None] = mapped_column(String(3))
-    expedited_status: Mapped[str] = mapped_column(String(12), server_default="NONE")
-    pfa_approval_code: Mapped[str | None] = mapped_column(String(40))
-    transport_mode: Mapped[str | None] = mapped_column(String(16))
-    service_category: Mapped[str] = mapped_column(String(16), server_default="FREIGHT")
-    direction: Mapped[str] = mapped_column(String(1))
-    status: Mapped[str] = mapped_column(String(100), server_default="DRAFT")
+    department_code: Mapped[str | None] = mapped_column(Unicode(3))
+    expedited_status: Mapped[str] = mapped_column(Unicode(12), server_default="NONE")
+    pfa_approval_code: Mapped[str | None] = mapped_column(Unicode(40))
+    transport_mode: Mapped[str | None] = mapped_column(Unicode(16))
+    service_category: Mapped[str] = mapped_column(Unicode(16), server_default="FREIGHT")
+    direction: Mapped[str] = mapped_column(Unicode(1))
+    status: Mapped[str] = mapped_column(Unicode(100), server_default="DRAFT")
     ship_date: Mapped[date | None] = mapped_column(Date)
     eta: Mapped[date | None] = mapped_column(Date)
     delivery_date: Mapped[date | None] = mapped_column(Date)
-    sender: Mapped[str | None] = mapped_column(String(250))
-    origin: Mapped[str | None] = mapped_column(String(150))
-    consignee: Mapped[str | None] = mapped_column(String(250))
-    destination: Mapped[str | None] = mapped_column(String(150))
+    sender: Mapped[str | None] = mapped_column(Unicode(250))
+    origin: Mapped[str | None] = mapped_column(Unicode(150))
+    consignee: Mapped[str | None] = mapped_column(Unicode(250))
+    destination: Mapped[str | None] = mapped_column(Unicode(150))
     carrier_broker_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("suppliers.id", ondelete="RESTRICT")
     )
     shipping_line_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("suppliers.id", ondelete="RESTRICT")
     )
-    carrier_broker_name: Mapped[str | None] = mapped_column(String(250))
-    shipping_line_name: Mapped[str | None] = mapped_column(String(250))
-    plant_code: Mapped[str | None] = mapped_column(String(32))
-    business_unit: Mapped[str | None] = mapped_column(String(32))
-    scs_security_status: Mapped[str | None] = mapped_column(String(64))
+    carrier_broker_name: Mapped[str | None] = mapped_column(Unicode(250))
+    shipping_line_name: Mapped[str | None] = mapped_column(Unicode(250))
+    plant_code: Mapped[str | None] = mapped_column(Unicode(32))
+    business_unit: Mapped[str | None] = mapped_column(Unicode(32))
+    scs_security_status: Mapped[str | None] = mapped_column(Unicode(64))
     damaged_material: Mapped[bool | None] = mapped_column(Boolean)
-    comments: Mapped[str | None] = mapped_column(Text)
+    comments: Mapped[str | None] = mapped_column(QueryText)
     master_data: Mapped[dict[str, str | None]] = mapped_column(
         JSONB, server_default=text("'{}'::jsonb")
     )
-    arrival_port: Mapped[str | None] = mapped_column(String(150))
-    vessel: Mapped[str | None] = mapped_column(String(150))
+    arrival_port: Mapped[str | None] = mapped_column(Unicode(150))
+    vessel: Mapped[str | None] = mapped_column(Unicode(150))
     etd_origin_port: Mapped[date | None] = mapped_column(Date)
     actual_departure_port: Mapped[date | None] = mapped_column(Date)
     eta_arrival_port: Mapped[date | None] = mapped_column(Date)
     actual_arrival_port: Mapped[date | None] = mapped_column(Date)
     customs_appointment: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    haulage_type: Mapped[str | None] = mapped_column(String(80))
+    haulage_type: Mapped[str | None] = mapped_column(Unicode(80))
     weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     package_count: Mapped[int | None] = mapped_column(Integer)
     piece_count: Mapped[int | None] = mapped_column(Integer)
-    export_invoice_reference: Mapped[str | None] = mapped_column(String(160))
+    export_invoice_reference: Mapped[str | None] = mapped_column(Unicode(160))
     source_metadata: Mapped[dict[str, Any]] = mapped_column(
         JSONB, server_default=text("'{}'::jsonb")
     )
@@ -264,10 +264,10 @@ class Shipment(IdentityMixin, VersionedMixin, Base):
 class ShipmentIdentifier(IdentityMixin, Base):
     __tablename__ = "shipment_identifiers"
     shipment_id: Mapped[UUID] = mapped_column(ForeignKey("shipments.id", ondelete="RESTRICT"))
-    kind: Mapped[str] = mapped_column(String(20))
-    raw_value: Mapped[str] = mapped_column(String(200))
-    normalized_value: Mapped[str] = mapped_column(String(200))
-    normalization_version: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(Unicode(20))
+    raw_value: Mapped[str] = mapped_column(Unicode(200))
+    normalized_value: Mapped[str] = mapped_column(Unicode(200))
+    normalization_version: Mapped[str] = mapped_column(Unicode(32))
     __table_args__ = (
         CheckConstraint(
             "kind IN ('REFERENCE','AWB','BL','CONTAINER','PEDIMENTO','TRACKING')",
@@ -283,16 +283,16 @@ class Provision(IdentityMixin, VersionedMixin, Base):
     __tablename__ = "provisions"
     shipment_id: Mapped[UUID] = mapped_column(ForeignKey("shipments.id", ondelete="RESTRICT"))
     supplier_id: Mapped[UUID] = mapped_column(ForeignKey("suppliers.id", ondelete="RESTRICT"))
-    charge_code: Mapped[str] = mapped_column(String(40))
+    charge_code: Mapped[str] = mapped_column(Unicode(40))
     line_no: Mapped[int] = mapped_column(Integer)
     provision_date: Mapped[date | None] = mapped_column(Date)
     month_accrued: Mapped[date] = mapped_column(
         ForeignKey("accounting_periods.period_month", ondelete="RESTRICT")
     )
-    status: Mapped[str] = mapped_column(String(24), server_default="DRAFT")
+    status: Mapped[str] = mapped_column(Unicode(24), server_default="DRAFT")
     amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     extra_charges: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
-    currency: Mapped[str | None] = mapped_column(String(3))
+    currency: Mapped[str | None] = mapped_column(Unicode(3))
     total_amount: Mapped[Decimal | None] = mapped_column(
         Numeric(18, 4),
         Computed("amount + extra_charges", persisted=True),
@@ -300,7 +300,7 @@ class Provision(IdentityMixin, VersionedMixin, Base):
     usd_standard_cost: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     fx_rate_to_usd: Mapped[Decimal | None] = mapped_column(Numeric(20, 10))
     fx_rate_date: Mapped[date | None] = mapped_column(Date)
-    fx_rate_source: Mapped[str | None] = mapped_column(String(100))
+    fx_rate_source: Mapped[str | None] = mapped_column(Unicode(100))
     total_usd: Mapped[Decimal | None] = mapped_column(
         Numeric(18, 4),
         Computed("(amount + extra_charges) * fx_rate_to_usd", persisted=True),
@@ -312,7 +312,7 @@ class Provision(IdentityMixin, VersionedMixin, Base):
         ForeignKey("accounting_periods.period_month", ondelete="RESTRICT")
     )
     terminal_by_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
-    terminal_reason: Mapped[str | None] = mapped_column(Text)
+    terminal_reason: Mapped[str | None] = mapped_column(QueryText)
     __table_args__ = (
         UniqueConstraint(
             "shipment_id", "supplier_id", "charge_code", "line_no", name="uq_provision_cost_line"
@@ -360,10 +360,10 @@ class Provision(IdentityMixin, VersionedMixin, Base):
 class Invoice(IdentityMixin, VersionedMixin, Base):
     __tablename__ = "invoices"
     supplier_id: Mapped[UUID] = mapped_column(ForeignKey("suppliers.id", ondelete="RESTRICT"))
-    company_code: Mapped[str] = mapped_column(String(32))
-    invoice_number_raw: Mapped[str] = mapped_column(String(120))
-    invoice_number_normalized: Mapped[str] = mapped_column(String(120))
-    normalization_version: Mapped[str] = mapped_column(String(32))
+    company_code: Mapped[str] = mapped_column(Unicode(32))
+    invoice_number_raw: Mapped[str] = mapped_column(Unicode(120))
+    invoice_number_normalized: Mapped[str] = mapped_column(Unicode(120))
+    normalization_version: Mapped[str] = mapped_column(Unicode(32))
     issue_date: Mapped[date] = mapped_column(Date)
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -371,16 +371,16 @@ class Invoice(IdentityMixin, VersionedMixin, Base):
     accounting_period: Mapped[date | None] = mapped_column(
         ForeignKey("accounting_periods.period_month", ondelete="RESTRICT")
     )
-    currency: Mapped[str] = mapped_column(String(3))
+    currency: Mapped[str] = mapped_column(Unicode(3))
     net_amount: Mapped[Decimal] = mapped_column(Numeric(18, 4))
     tax_amount: Mapped[Decimal] = mapped_column(Numeric(18, 4))
     gross_amount: Mapped[Decimal] = mapped_column(
         Numeric(18, 4), Computed("net_amount + tax_amount", persisted=True)
     )
-    status: Mapped[str] = mapped_column(String(24), server_default="RECEIVED")
+    status: Mapped[str] = mapped_column(Unicode(24), server_default="RECEIVED")
     uploaded_by_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
-    document_location: Mapped[str | None] = mapped_column(Text)
-    document_sha256: Mapped[str | None] = mapped_column(String(64))
+    document_location: Mapped[str | None] = mapped_column(QueryText)
+    document_sha256: Mapped[str | None] = mapped_column(Unicode(64))
     source_data: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     __table_args__ = (
         UniqueConstraint(
@@ -406,8 +406,8 @@ class InvoiceLine(IdentityMixin, Base):
         ForeignKey("shipments.id", ondelete="RESTRICT"), index=True
     )
     line_no: Mapped[int] = mapped_column(Integer)
-    charge_code: Mapped[str | None] = mapped_column(String(40))
-    description: Mapped[str | None] = mapped_column(Text)
+    charge_code: Mapped[str | None] = mapped_column(Unicode(40))
+    description: Mapped[str | None] = mapped_column(QueryText)
     net_amount: Mapped[Decimal] = mapped_column(Numeric(18, 4))
     tax_amount: Mapped[Decimal] = mapped_column(Numeric(18, 4))
     __table_args__ = (
@@ -422,10 +422,10 @@ class InvoiceLineIdentifier(IdentityMixin, Base):
     invoice_line_id: Mapped[UUID] = mapped_column(
         ForeignKey("invoice_lines.id", ondelete="RESTRICT")
     )
-    kind: Mapped[str] = mapped_column(String(20))
-    raw_value: Mapped[str] = mapped_column(String(200))
-    normalized_value: Mapped[str] = mapped_column(String(200))
-    normalization_version: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(Unicode(20))
+    raw_value: Mapped[str] = mapped_column(Unicode(200))
+    normalized_value: Mapped[str] = mapped_column(Unicode(200))
+    normalization_version: Mapped[str] = mapped_column(Unicode(32))
     __table_args__ = (
         CheckConstraint(
             "kind IN ('REFERENCE','AWB','BL','CONTAINER','PEDIMENTO','TRACKING')",
@@ -447,7 +447,7 @@ class ReconciliationAllocation(IdentityMixin, Base):
     invoice_line_id: Mapped[UUID] = mapped_column(
         ForeignKey("invoice_lines.id", ondelete="RESTRICT"), index=True
     )
-    entry_type: Mapped[str] = mapped_column(String(12))
+    entry_type: Mapped[str] = mapped_column(Unicode(12))
     reverses_allocation_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("reconciliation_allocations.id", ondelete="RESTRICT"), unique=True
     )
@@ -474,14 +474,14 @@ class ReconciliationAllocation(IdentityMixin, Base):
             persisted=True,
         ),
     )
-    decision: Mapped[str] = mapped_column(String(8))
-    decision_reason: Mapped[str | None] = mapped_column(Text)
-    rule_version: Mapped[str] = mapped_column(String(40))
+    decision: Mapped[str] = mapped_column(Unicode(8))
+    decision_reason: Mapped[str | None] = mapped_column(QueryText)
+    rule_version: Mapped[str] = mapped_column(Unicode(40))
     accepted_by_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     accepted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
-    idempotency_key: Mapped[str] = mapped_column(String(160), unique=True)
+    idempotency_key: Mapped[str] = mapped_column(Unicode(160), unique=True)
     __table_args__ = (
         CheckConstraint("entry_type IN ('MATCH','REVERSAL')", name="ck_allocation_entry_type"),
         CheckConstraint(
@@ -509,6 +509,7 @@ class ReconciliationAllocation(IdentityMixin, Base):
             "invoice_fx_rate_to_usd IS NULL OR (invoice_fx_rate_to_usd > 0 AND invoice_fx_rate_to_usd <> 'NaN'::numeric)",
             name="ck_allocation_invoice_fx",
         ),
+        {"implicit_returning": False},
     )
 
 
@@ -530,14 +531,14 @@ class ProvisionPeriod(Base):
             "opening_amount + new_amount + adjustment_amount - released_amount", persisted=True
         ),
     )
-    currency: Mapped[str] = mapped_column(String(3))
-    closing_status: Mapped[str] = mapped_column(String(24))
+    currency: Mapped[str] = mapped_column(Unicode(3))
+    closing_status: Mapped[str] = mapped_column(Unicode(24))
     closing_fx_rate_to_usd: Mapped[Decimal | None] = mapped_column(Numeric(20, 10))
     fx_evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     generated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
-    rule_version: Mapped[str] = mapped_column(String(40))
+    rule_version: Mapped[str] = mapped_column(Unicode(40))
     provision_row_version: Mapped[int] = mapped_column(Integer)
     __table_args__ = (
         CheckConstraint("currency IN ('USD','MXN')", name="ck_snapshot_currency"),
@@ -582,18 +583,18 @@ class ReconciliationLog(IdentityMixin, Base):
         ForeignKey("reconciliation_allocations.id", ondelete="RESTRICT")
     )
     actor_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
-    service_actor: Mapped[str | None] = mapped_column(String(100))
-    event_type: Mapped[str] = mapped_column(String(64))
+    service_actor: Mapped[str | None] = mapped_column(Unicode(100))
+    event_type: Mapped[str] = mapped_column(Unicode(64))
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
-    severity: Mapped[str | None] = mapped_column(String(8))
-    rule_version: Mapped[str | None] = mapped_column(String(40))
+    severity: Mapped[str | None] = mapped_column(Unicode(8))
+    rule_version: Mapped[str | None] = mapped_column(Unicode(40))
     evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     before_values: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     after_values: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     request_id: Mapped[UUID | None] = mapped_column(Uuid)
-    idempotency_key: Mapped[str | None] = mapped_column(String(160), unique=True)
+    idempotency_key: Mapped[str | None] = mapped_column(Unicode(160), unique=True)
     __table_args__ = (
         CheckConstraint(
             "(actor_user_id IS NOT NULL AND service_actor IS NULL) OR "
@@ -606,4 +607,5 @@ class ReconciliationLog(IdentityMixin, Base):
         Index("ix_logs_shipment_time", "shipment_id", "occurred_at"),
         Index("ix_logs_provision_time", "provision_id", "occurred_at"),
         Index("ix_logs_invoice_time", "invoice_id", "occurred_at"),
+        {"implicit_returning": False},
     )

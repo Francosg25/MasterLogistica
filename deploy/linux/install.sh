@@ -53,12 +53,20 @@ else
     "$python_bin" -m venv "$release_target/.venv"
 fi
 release_python="$release_target/.venv/bin/python"
-if [[ "$install_mode" == --online ]]; then
-    # Uses the administrator's approved pip/proxy/CA configuration. Never disables TLS.
-    "$release_python" -m pip install --require-hashes -r "$release_target/backend/requirements.lock"
-else
-    "$release_python" -m pip install --no-index --find-links "$release_target/wheels" --require-hashes -r "$release_target/backend/requirements.lock"
-fi
+requirements=(
+    -r "$release_target/backend/requirements.lock"
+    -r "$release_target/backend/requirements-sqlserver.lock"
+)
+case "$install_mode" in
+    --online)
+        "$release_python" -m pip install --require-hashes "${requirements[@]}"
+        ;;
+    offline)
+        "$release_python" -m pip install --no-index --find-links "$release_target/wheels" --require-hashes "${requirements[@]}"
+        ;;
+esac
+"$release_python" -c 'import pyodbc; assert "ODBC Driver 18 for SQL Server" in pyodbc.drivers()' ||
+    fail "Falta Microsoft ODBC Driver 18 para SQL Server o el paquete Python pyodbc."
 for role in api migration network; do
     account=masterlogistica
     [[ "$role" == migration ]] && account=masterlogistica-migrate

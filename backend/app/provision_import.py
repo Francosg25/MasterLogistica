@@ -15,7 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, true
 
 from app.api import DB
 from app.finance import (
@@ -340,7 +340,7 @@ def resolve_rows(session, source_rows, month, date1904, *, lock=False, monthly=F
         if any(not matches.keys() <= ids for matches in shipments.values()):
             raise HTTPException(409, "Las referencias cambiaron. Genera una nueva vista previa.")
     providers = defaultdict(dict)
-    for supplier in session.scalars(select(Supplier).where(Supplier.is_active.is_(True))):
+    for supplier in session.scalars(select(Supplier).where(Supplier.is_active == true())):
         for name in (supplier.code, supplier.legal_name):
             providers[normalized(name)][supplier.id] = supplier
 

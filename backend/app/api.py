@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import Text, case, func, or_, select, text
+from sqlalchemy import case, func, or_, select, true
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
@@ -20,6 +20,7 @@ from app.auth import (
 )
 from app.catalogs import COMPANY_CODES
 from app.db import get_session
+from app.locking import lock_rows, lock_transaction
 from app.master_layouts import LAYOUTS, layout_code, merge_cell_fills, merge_master_data
 from app.models import (
     AccountingPeriod,
@@ -71,6 +72,7 @@ from app.schemas import (
     UserRead,
     validate_total,
 )
+from app.storage_types import QueryText
 
 router = APIRouter(prefix="/api/v1")
 DB = Annotated[Session, Depends(get_session)]
@@ -84,9 +86,7 @@ ADMIN_LOCK = 638917240
 
 
 def lock_administration(session):
-    # Local SQLite transactions already hold BEGIN IMMEDIATE's database write lock.
-    if session.get_bind().dialect.name == "postgresql":
-        session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": ADMIN_LOCK})
+    lock_transaction(session.connection(), ADMIN_LOCK)
 
 
 def owned(statement, user):
@@ -160,9 +160,11 @@ def supplier_valid(session, supplier_id):
 
 def open_period(session, month):
     period = session.scalar(
-        select(AccountingPeriod)
-        .where(AccountingPeriod.period_month == month)
-        .with_for_update(read=True)
+        lock_rows(
+            select(AccountingPeriod).where(AccountingPeriod.period_month == month),
+            AccountingPeriod,
+            read=True,
+        )
     )
     if period is None or period.status != "OPEN":
         raise HTTPException(409, "Provision requires an existing open accounting period")
@@ -288,7 +290,7 @@ def patch_user(user_id: UUID, data: UserPatch, request: Request, session: DB, us
         others = session.scalar(
             select(func.count())
             .select_from(User)
-            .where(User.id != row.id, User.role == "SUPER_ADMIN", User.is_active.is_(True))
+            .where(User.id != row.id, User.role == "SUPER_ADMIN", User.is_active == true())
         )
         if not others:
             raise HTTPException(409, "At least one active Super Admin must remain")
@@ -379,7 +381,7 @@ def filtered_shipments(
                 Shipment.company_code.icontains(value, autoescape=True),
                 Shipment.carrier_broker_name.icontains(value, autoescape=True),
                 Shipment.shipping_line_name.icontains(value, autoescape=True),
-                Shipment.master_data.cast(Text).icontains(value, autoescape=True),
+                Shipment.master_data.cast(QueryText).icontains(value, autoescape=True),
                 Shipment.sender.icontains(value, autoescape=True),
                 Shipment.origin.icontains(value, autoescape=True),
                 Shipment.destination.icontains(value, autoescape=True),
@@ -399,7 +401,7 @@ def filtered_shipments(
 def master_owners(session: DB, user: Actor, request: Request):
     statement = (
         select(User)
-        .where(User.analyst_code.in_(MASTER_ANALYST_CODES.values()), User.is_active.is_(True))
+        .where(User.analyst_code.in_(MASTER_ANALYST_CODES.values()), User.is_active == true())
         .order_by(User.analyst_code, User.display_name, User.id)
     )
     if not consolidated(user):
@@ -497,7 +499,12 @@ def master_order(column, direction):
         value = getattr(Shipment, column)
         if SORT_FIELDS[column] != "date":
             value = func.lower(func.nullif(value, ""))
-    return (value.asc() if direction == "asc" else value.desc()).nulls_last()
+    return master_sort(value, direction)
+
+
+def master_sort(value, direction="asc"):
+    order = value.asc() if direction == "asc" else value.desc()
+    return case((value.is_(None), 1), else_=0), order
 
 
 @router.get("/masters/shipments", response_model=MasterSheetPage, tags=["Masters"])
@@ -512,11 +519,11 @@ def master_shipments(
     statement=Depends(master_statement),
 ):
     if sort_by:
-        statement = statement.order_by(master_order(sort_by, sort_direction))
+        statement = statement.order_by(*master_order(sort_by, sort_direction))
     if sheet:
         # Inline entries follow the imported sheet in their original capture
         # order. Explicit column sorts still take precedence over this tie-break.
-        appended = Shipment.source_metadata["sheet_append"].as_boolean().is_(True)
+        appended = Shipment.source_metadata["sheet_append"].as_boolean() == true()
         statement = statement.order_by(
             case((HAS_EXCEL_ROW, 1), (appended, 2), else_=0),
             case((HAS_EXCEL_ROW, MASTER_EXCEL["filename"].as_string())),
@@ -525,7 +532,7 @@ def master_shipments(
             case((appended, Shipment.reference_sequence)),
         )
     statement = statement.order_by(
-        Shipment.created_at.desc(), Shipment.reference_sequence.asc().nulls_last(), Shipment.id
+        Shipment.created_at.desc(), *master_sort(Shipment.reference_sequence), Shipment.id
     )
     if sheet:
         if owner_id is None:

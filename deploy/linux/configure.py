@@ -44,7 +44,7 @@ def render(domain: str, output: Path):
         )
         target.chmod(0o600 if name.endswith(".env") else 0o644)
     print(
-        "Configuracion preparada. Completa PostgreSQL, Entra y catalogos en los archivos .env."
+        "Configuracion preparada. Completa SQL Server, Entra y catalogos en los archivos .env."
     )
     print("No se instalaron servicios, certificados ni reglas de red.")
 

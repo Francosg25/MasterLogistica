@@ -10,8 +10,8 @@ from pydantic import Field
 from sqlalchemy import (
     BigInteger,
     Integer,
+    Numeric,
     String,
-    Text,
     case,
     cast,
     extract,
@@ -46,6 +46,7 @@ from app.finance import (
 from app.models import Invoice, InvoiceLine, Provision, ReconciliationLog, Shipment, Supplier
 from app.models import ReconciliationAllocation as Allocation
 from app.references import EXCEL_OPERATIONS, OPERATIONS, canonical_operation
+from app.storage_types import QueryText
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["Analytics"])
 UNASSIGNED = "__unassigned__"
@@ -412,7 +413,7 @@ def analytics_invoices_by_column(
 
 def analytics_column_value(session, lines, key):
     if column := ANALYTICS_LINE_COLUMNS.get(key):
-        return func.coalesce(cast(lines.selected_columns[column], Text), "")
+        return func.coalesce(cast(lines.selected_columns[column], QueryText), "")
     return invoice_column_value(session, key)
 
 
@@ -530,6 +531,8 @@ def invoice_selection_totals(session, selected, end):
     if session.get_bind().dialect.name == "sqlite":
         # Per-invoice subtotals fit in the scaled integer range. The exact SUM returns text.
         net, applied = cast(net, BigInteger), cast(applied, BigInteger)
+    elif session.get_bind().dialect.name == "mssql":
+        net, applied = cast(net, Numeric(28, 4)), cast(applied, Numeric(28, 4))
     return subtotals, {
         "net_amount": net,
         "applied_amount": applied,

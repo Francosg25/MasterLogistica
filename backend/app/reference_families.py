@@ -7,6 +7,7 @@ from sqlalchemy import func, or_, select
 
 from app.api import DB, Actor, owned, shipment_for
 from app.finance import balance_rows, finance_scope, financial_json, totals
+from app.locking import lock_rows
 from app.models import Invoice, InvoiceLine, Shipment, ShipmentIdentifier, User
 from app.references import normalize_reference, parse_reference
 from app.schemas import ShipmentRead
@@ -32,8 +33,7 @@ def family_spellings(value):
 
 def prepare_movement(session, user, data):
     parent = shipment_for(session, user, data.parent_shipment_id)
-    # PostgreSQL locks the root; local SQLite already serializes the whole transaction.
-    session.execute(select(Shipment.id).where(Shipment.id == parent.id).with_for_update()).all()
+    session.scalar(lock_rows(select(Shipment.id).where(Shipment.id == parent.id), Shipment))
     if parent.parent_shipment_id:
         raise HTTPException(422, "Selecciona la referencia madre para añadir un movimiento")
     if parent.status == "CANCELLED":

@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from app.locking import lock_rows
 from app.master_sequences import positive_sequence
 from app.models import ReferenceCounter, Shipment, ShipmentIdentifier, User
 
@@ -218,7 +219,16 @@ def next_reference_sequence(session: Session, owner: User, *, reserve: bool = Tr
     """Allocate SEC for manual and automatic references in the same transaction."""
     if reserve:
         reserve_existing_sequences(session, owner)
-    # UPSERT locks the owner's counter until commit; rollback consumes no number.
+    # Lock the counter until commit so a rollback consumes no number.
+    if session.get_bind().dialect.name == "mssql":
+        counter = locked_counter(session, owner.id)
+        if counter is None:
+            session.add(ReferenceCounter(owner_id=owner.id, last_value=1))
+            return 1
+        if counter.last_value >= 2147483646:
+            raise ValueError("Se agotó el rango numérico del consecutivo de este master")
+        counter.last_value += 1
+        return counter.last_value
     insert_row = sqlite_insert if session.get_bind().dialect.name == "sqlite" else insert
     statement = insert_row(ReferenceCounter).values(owner_id=owner.id, last_value=1)
     statement = statement.on_conflict_do_update(
@@ -236,11 +246,11 @@ def reserve_existing_sequences(session: Session, owner: User) -> None:
     prefix = f"{owner.analyst_code}-"
     values = union_all(
         select(Shipment.reference_normalized).where(
-            func.substr(Shipment.reference_normalized, 3, 2) == prefix
+            func.substring(Shipment.reference_normalized, 3, 2) == prefix
         ),
         select(ShipmentIdentifier.normalized_value).where(
             ShipmentIdentifier.kind == "REFERENCE",
-            func.substr(ShipmentIdentifier.normalized_value, 3, 2) == prefix,
+            func.substring(ShipmentIdentifier.normalized_value, 3, 2) == prefix,
         ),
     )
     highest = 0
@@ -281,7 +291,21 @@ def reserve_manual_sequence(session: Session, owner: User, raw: str) -> None:
     reserve_sequence(session, owner, number[1])
 
 
+def locked_counter(session: Session, owner_id):
+    statement = select(ReferenceCounter).where(ReferenceCounter.owner_id == owner_id)
+    return session.scalar(
+        lock_rows(statement, ReferenceCounter).execution_options(populate_existing=True)
+    )
+
+
 def reserve_sequence(session: Session, owner: User, sequence: int) -> None:
+    if session.get_bind().dialect.name == "mssql":
+        counter = locked_counter(session, owner.id)
+        if counter is None:
+            session.add(ReferenceCounter(owner_id=owner.id, last_value=sequence))
+        else:
+            counter.last_value = max(counter.last_value, sequence)
+        return
     insert_row = sqlite_insert if session.get_bind().dialect.name == "sqlite" else insert
     statement = insert_row(ReferenceCounter).values(owner_id=owner.id, last_value=sequence)
     session.execute(

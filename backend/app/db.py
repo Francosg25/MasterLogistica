@@ -29,14 +29,25 @@ def build_engine(settings: Settings):
             engine, "begin", lambda connection: connection.exec_driver_sql("BEGIN IMMEDIATE")
         )
         return engine
-    return create_engine(
+    return build_server_engine(
         settings.database_url.get_secret_value(),
         pool_pre_ping=True,
         pool_size=5,
         max_overflow=5,
-        connect_args={"connect_timeout": 5},
-        hide_parameters=True,
     )
+
+
+def build_server_engine(url, *, timeout=5, **options):
+    url = make_url(url)
+    if url.get_backend_name() == "mssql":
+        import pyodbc
+
+        # Let SQLAlchemy own connection pooling and recycle connections on checkout.
+        pyodbc.pooling = False
+        connect_args = {"timeout": timeout}
+    else:
+        connect_args = {"connect_timeout": timeout}
+    return create_engine(url, hide_parameters=True, connect_args=connect_args, **options)
 
 
 def build_session_factory(engine):

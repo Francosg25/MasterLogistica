@@ -60,6 +60,8 @@ class DeploymentTests(unittest.TestCase):
         for name in (
             "backend/app/runtime.py",
             "backend/requirements.lock",
+            "backend/requirements-sqlserver.lock",
+            "backend/migrations_sqlserver/versions/sqlserver_0001.sql",
             "web/index.html",
             "deploy/linux/install.sh",
             "deploy/linux/activate.sh",

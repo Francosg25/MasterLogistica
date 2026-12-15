@@ -1,38 +1,30 @@
--- DBA only: run against a dedicated MasterLogistica database, before Alembic.
--- psql --dbname=APP_DATABASE --host=CLUSTER_HOST --username=DBA_ROLE --password --set=target_database=APP_DATABASE --file=prepare_database.sql
--- Assign passwords through the approved DBA secret-management process, not this file.
-\set ON_ERROR_STOP on
-\if :{?target_database}
-\else
-  \echo 'Specify target_database. No changes were applied.'
-  DO $$ BEGIN RAISE EXCEPTION 'Specify target_database'; END $$;
-\endif
-SELECT current_database() = :'target_database' AND current_database() NOT IN ('postgres','template0','template1') AS correct_target \gset
-\if :correct_target
-\else
-  \echo 'Wrong database. No changes were applied.'
-  DO $$ BEGIN RAISE EXCEPTION 'Wrong database'; END $$;
-\endif
+-- Ejecuta como DBA en la base dedicada. Los dos logins se crean por separado.
+-- Con sqlcmd, usa -d para indicar la base y -b para detenerte ante errores.
+SET XACT_ABORT ON;
 
-BEGIN;
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='masterlogistica_app') THEN
-    CREATE ROLE masterlogistica_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-  END IF;
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='masterlogistica_migrator') THEN
-    CREATE ROLE masterlogistica_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-  END IF;
-  IF EXISTS (SELECT FROM pg_roles WHERE rolname='masterlogistica_app' AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls)) THEN
-    RAISE EXCEPTION 'The API role has administrative privileges; review with the DBA';
-  END IF;
-END $$;
-SELECT format('GRANT CONNECT ON DATABASE %I TO masterlogistica_app, masterlogistica_migrator', current_database()) \gexec
-REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-REVOKE CREATE ON SCHEMA public FROM masterlogistica_app;
-GRANT USAGE, CREATE ON SCHEMA public TO masterlogistica_migrator;
-GRANT USAGE ON SCHEMA public TO masterlogistica_app;
-COMMIT;
+IF DB_NAME() IN ('master', 'model', 'msdb', 'tempdb')
+    THROW 51002, 'Selecciona la base dedicada de MasterLogistica.', 1;
+IF SUSER_SID(N'masterlogistica_app') IS NULL OR SUSER_SID(N'masterlogistica_migrator') IS NULL
+    THROW 51002, 'Crea los dos logins en SQL Server antes de ejecutar este archivo.', 1;
 
--- Alembic creates the objects with the migrator role and grants the specific API permissions.
--- Do not grant table ownership, TRUNCATE, DELETE or membership of the migrator role to the API.
+BEGIN TRANSACTION;
+
+IF USER_ID(N'masterlogistica_app') IS NULL
+    CREATE USER [masterlogistica_app] FOR LOGIN [masterlogistica_app] WITH DEFAULT_SCHEMA = [dbo];
+IF USER_ID(N'masterlogistica_migrator') IS NULL
+    CREATE USER [masterlogistica_migrator] FOR LOGIN [masterlogistica_migrator] WITH DEFAULT_SCHEMA = [dbo];
+
+IF EXISTS (
+    SELECT 1
+    FROM sys.database_principals
+    WHERE name IN (N'masterlogistica_app', N'masterlogistica_migrator')
+      AND sid <> SUSER_SID(name)
+)
+    THROW 51002, 'Los usuarios de la base deben estar asociados a los logins previstos.', 1;
+IF IS_ROLEMEMBER(N'db_owner', N'masterlogistica_app') = 1
+    THROW 51002, 'El usuario de API debe tener permisos restringidos.', 1;
+
+IF IS_ROLEMEMBER(N'db_owner', N'masterlogistica_migrator') = 0
+    ALTER ROLE [db_owner] ADD MEMBER [masterlogistica_migrator];
+
+COMMIT TRANSACTION;

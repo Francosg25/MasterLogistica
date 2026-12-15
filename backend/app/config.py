@@ -15,6 +15,25 @@ from sqlalchemy.engine import URL, make_url
 from app.analysts import MASTER_ANALYST_CODES
 from app.catalogs import BUSINESS_UNIT_CODES, BUSINESS_UNITS, COMPANY_CODES
 
+SQL_SERVER_DRIVER = "mssql+pyodbc"
+SERVER_DATABASES = {"postgresql+psycopg", SQL_SERVER_DRIVER}
+
+
+def require_production_database(url: URL):
+    if url.drivername != SQL_SERVER_DRIVER:
+        raise ValueError("Production requires SQL Server with mssql+pyodbc")
+    options = {name.lower(): value for name, value in url.query.items()}
+    if (
+        url.query.get("driver") != "ODBC Driver 18 for SQL Server"
+        or len(options) != len(url.query)
+        or options.keys() != {"driver", "encrypt", "trustservercertificate"}
+        or str(options["encrypt"]).lower() != "yes"
+        or str(options["trustservercertificate"]).lower() != "no"
+    ):
+        raise ValueError("Production SQL Server requires ODBC Driver 18 and certificate validation")
+    if not all((url.host, url.database, url.username, url.password)):
+        raise ValueError("SQL Server requires a host, database, login and password")
+
 
 def local_database_url():
     path = Path(__file__).resolve().parents[2] / ".data" / "masterlogistica.db"
@@ -72,8 +91,8 @@ class Settings(BaseSettings):
                 url = make_url(value.get_secret_value())
             except Exception:
                 raise ValueError("Database URL must be a valid database URL") from None
-            if url.drivername not in {"postgresql+psycopg", "sqlite+pysqlite"}:
-                raise ValueError("Use postgresql+psycopg or local sqlite+pysqlite")
+            if url.drivername not in SERVER_DATABASES | {"sqlite+pysqlite"}:
+                raise ValueError("Use mssql+pyodbc, postgresql+psycopg or local sqlite+pysqlite")
         return value
 
     @field_validator("company_codes")
@@ -170,8 +189,8 @@ class Settings(BaseSettings):
                 raise ValueError("Local development origins must use HTTP on loopback")
             if "allowed_origins" not in self.model_fields_set:
                 self.allowed_origins = ["http://127.0.0.1:4200", "http://localhost:4200"]
-        elif url.drivername != "postgresql+psycopg":
-            raise ValueError("Corporate identity requires PostgreSQL; SQLite is development only")
+        elif url.drivername not in SERVER_DATABASES:
+            raise ValueError("Corporate identity requires a server database")
         if self.app_env == "production":
             if self.auth_mode != "entra":
                 raise ValueError("Production requires Entra authentication")
@@ -197,11 +216,9 @@ class Settings(BaseSettings):
                 for origin in self.allowed_origins
             ):
                 raise ValueError("Production CORS origins must use HTTPS")
-            url = make_url(self.database_url.get_secret_value())
+            require_production_database(url)
             if url.username != "masterlogistica_app":
                 raise ValueError("Production API must use the restricted database role")
-            if url.query.get("sslmode") != "verify-full":
-                raise ValueError("Production PostgreSQL connections require sslmode=verify-full")
             if self.migration_database_url is not None:
                 raise ValueError("Do not provide migration credentials to the production API")
         return self
@@ -241,14 +258,14 @@ class MigrationSettings(BaseSettings):
 
     @field_validator("database_url", "migration_database_url")
     @classmethod
-    def postgres_only(cls, value):
+    def server_database(cls, value):
         if value is not None:
             try:
                 url = make_url(value.get_secret_value())
             except Exception:
-                raise ValueError("Invalid PostgreSQL migration URL") from None
-            if url.drivername != "postgresql+psycopg":
-                raise ValueError("Corporate migrations require PostgreSQL")
+                raise ValueError("Invalid migration database URL") from None
+            if url.drivername not in SERVER_DATABASES:
+                raise ValueError("Migrations require SQL Server or PostgreSQL")
         return value
 
     @model_validator(mode="after")
@@ -256,6 +273,6 @@ class MigrationSettings(BaseSettings):
         url = make_url((self.migration_database_url or self.database_url).get_secret_value())
         if url.username == "masterlogistica_app":
             raise ValueError("Migrations require the separate migration database role")
-        if self.app_env == "production" and url.query.get("sslmode") != "verify-full":
-            raise ValueError("Production migrations require sslmode=verify-full")
+        if self.app_env == "production":
+            require_production_database(url)
         return self

@@ -4,11 +4,13 @@ import argparse
 from uuid import UUID, uuid4
 
 from pydantic import EmailStr, TypeAdapter
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import select, text, true
 from sqlalchemy.orm import Session
 
 from app.api import ADMIN_LOCK
 from app.config import MigrationSettings
+from app.db import build_server_engine
+from app.locking import lock_transaction
 from app.models import ReconciliationLog, ReferenceCounter, User
 from app.schemas import UserRead
 
@@ -34,16 +36,14 @@ def bootstrap_admin(
     if not 0 <= last_reference_sequence < 2147483647:
         raise ValueError("Invalid initial reference counter")
     url = settings.migration_database_url or settings.database_url
-    engine = create_engine(
-        url.get_secret_value(), hide_parameters=True, connect_args={"connect_timeout": 5}
-    )
+    engine = build_server_engine(url.get_secret_value())
     try:
         with Session(engine) as session, session.begin():
-            if session.scalar(text("SELECT current_user")) == "masterlogistica_app":
+            if session.scalar(text("SELECT CURRENT_USER")) == "masterlogistica_app":
                 raise ValueError("Bootstrap requires the separate migration database role")
-            session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": ADMIN_LOCK})
+            lock_transaction(session.connection(), ADMIN_LOCK)
             if session.scalar(
-                select(User.id).where(User.role == "SUPER_ADMIN", User.is_active.is_(True)).limit(1)
+                select(User.id).where(User.role == "SUPER_ADMIN", User.is_active == true()).limit(1)
             ):
                 raise ValueError(
                     "An active administrator already exists; use the authenticated user administration API"

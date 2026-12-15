@@ -1,5 +1,6 @@
 from alembic import context
 from sqlalchemy import create_engine, pool, text
+from sqlalchemy.engine import make_url
 
 from app.config import MigrationSettings
 from app.models import Base
@@ -11,7 +12,10 @@ target_metadata = Base.metadata
 def migration_url():
     settings = config.attributes.get("migration_settings") or MigrationSettings()
     value = settings.migration_database_url or settings.database_url
-    return value.get_secret_value()
+    url = value.get_secret_value()
+    if make_url(url).get_backend_name() != "postgresql":
+        raise ValueError("SQL Server uses python -m app.runtime migrate --env-file MIGRATION_ENV")
+    return url
 
 
 def run_offline():

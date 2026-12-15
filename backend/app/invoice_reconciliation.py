@@ -21,6 +21,7 @@ from app.finance import (
     commit,
     finance_reader,
     financial_json,
+    id_matches,
     invoice_line_reference,
     invoice_list_statement,
     last_invoice_period,
@@ -30,6 +31,7 @@ from app.finance import (
     month_check,
     released,
 )
+from app.locking import lock_rows
 from app.models import (
     AccountingPeriod,
     Invoice,
@@ -115,7 +117,10 @@ def pending_reason(session, invoice, line, remaining, period, blocked, fx):
 
 def open_application_period(session, period, *, lock=False):
     statement = select(AccountingPeriod.status).where(AccountingPeriod.period_month == period)
-    return session.scalar(statement.with_for_update(read=True) if lock else statement) == "OPEN"
+    return (
+        session.scalar(lock_rows(statement, AccountingPeriod, read=True) if lock else statement)
+        == "OPEN"
+    )
 
 
 @router.get("/invoices/{invoice_id}/pending-reasons")
@@ -185,16 +190,17 @@ def run_batch(session, data, user, request):
     lock_shipments(
         session,
         select(InvoiceLine.shipment_id).where(
-            InvoiceLine.invoice_id.in_(selected.keys()), InvoiceLine.shipment_id.is_not(None)
+            id_matches(session, InvoiceLine.invoice_id, selected),
+            InvoiceLine.shipment_id.is_not(None),
         ),
     )
-    invoices = session.execute(
+    statement = (
         select(Invoice, Supplier.legal_name)
         .join(Supplier, Invoice.supplier_id == Supplier.id)
-        .where(Invoice.id.in_(selected.keys()), Invoice.status.in_(PENDING_STATUSES))
+        .where(id_matches(session, Invoice.id, selected), Invoice.status.in_(PENDING_STATUSES))
         .order_by(*INVOICE_PRIORITY)
-        .with_for_update(of=Invoice)
     )
+    invoices = session.execute(lock_rows(statement, Invoice, of=Invoice))
     rows = []
     totals = defaultdict(lambda: dict(pending_before=ZERO, to_apply=ZERO, pending_after=ZERO))
     for invoice, supplier in invoices:

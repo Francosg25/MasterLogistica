@@ -5,11 +5,9 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
-from alembic.script import ScriptDirectory
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.cors import CORSMiddleware
@@ -28,6 +26,7 @@ from app.master_import import router as master_import_router
 from app.master_sync import WorkbookReviews
 from app.master_sync import router as master_sync_router
 from app.master_uploads import WorkbookUploads
+from app.migration_paths import installed_revisions, migration_heads
 from app.observability import RequestLoggingMiddleware, logger
 from app.provision_import import router as provision_import_router
 from app.reference_families import router as families_router
@@ -38,9 +37,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings()
     engine = build_engine(settings)
-    heads = set(
-        ScriptDirectory(str(Path(__file__).resolve().parent.parent / "migrations")).get_heads()
-    )
+    heads = migration_heads(engine.dialect.name)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -151,10 +148,7 @@ def create_app(
                     if not check_local_schema(connection):
                         raise HTTPException(503, "Local database schema is not current")
                 else:
-                    versions = set(
-                        connection.scalars(text("SELECT version_num FROM alembic_version"))
-                    )
-                    if versions != heads:
+                    if installed_revisions(connection) != heads:
                         raise HTTPException(503, "Database migration version is not current")
         except SQLAlchemyError:
             raise HTTPException(503, "Database or migrations unavailable") from None
