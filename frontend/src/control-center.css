@@ -469,35 +469,6 @@ dialog.editor .editor-footer { background: #f4f7fb; }
   }
 }
 
-/* Reference warnings are UI annotations, never saved cell fill or Excel data. */
-.master-workspace .reference-review-toggle.has-reference-issues {
-  color: #8a5808; background: #fff8e6; border-color: #edd49c;
-}
-.master-workspace .reference-review-toggle[aria-pressed="true"] {
-  background: #fff0c4; border-color: #bf8a24;
-}
-.master-workspace .spreadsheet td.reference-format-warning {
-  box-shadow: inset 3px 0 #c99527;
-}
-.master-workspace .spreadsheet td.reference-duplicate-warning {
-  box-shadow: inset 3px 0 #c54b4b;
-}
-.spreadsheet td.reference-format-warning .cell-text { padding-right: 21px; }
-.spreadsheet td.reference-format-warning[data-field="reference_raw"] .cell-text { padding-right: 46px; }
-.reference-warning-mark {
-  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
-  color: #96600a; width: 17px; height: 17px; pointer-events: none;
-}
-.reference-warning-mark.with-detail-link { right: 32px; }
-.reference-duplicate-warning .reference-warning-mark { color: #b52f38; }
-.reference-warning-mark app-icon { display: block; width: 100%; height: 100%; }
-.sheet-reference-notice {
-  flex: 0 1 45%; max-width: 45%; color: #90600c; font-size: 11px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 7px;
-}
-
-.master-workspace .reference-review-kind { width: auto; min-height: 29px; padding: 3px 8px; font-size: 12px; }
-
 /* Keep the alert action separate from the master navigation button. */
 .archive-alert-head, .master-files .master-file-row {
   display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 10px; align-items: center;

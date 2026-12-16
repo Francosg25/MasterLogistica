@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { auditReferences, referenceFormatIssues, ReferenceEntry } from "../src/app/reference-audit";
 import { WorkbookSheet } from "../src/app/master-workbook";
+import { masterValue } from "../src/app/master-layout";
 
 const masterLayouts = JSON.parse(readFileSync(resolve(__dirname, "../public/master-layouts.json"), "utf8")).layouts;
 import { Shipment, Supplier } from "../src/app/types";
@@ -189,7 +190,12 @@ async function mock(
     requests.push({ path, query: url.searchParams, method: req.method(), body });
     const json = (data: unknown, status = 200) =>
       route.fulfill({ status, json: data });
-    if (path === "/masters/reference-entries") return json([]);
+    if (path === "/masters/reference-entries") return json([
+      ...rows.map(row => ({ id: row.id, owner_id: row.owner_id,
+        master: row.owner_id === "owner-1" ? "Analista de prueba" : "Integrante",
+        reference: masterValue(row, "reference_raw"), sec: masterValue(row, "master.sec") })),
+      ...(options.referenceEntries ?? []),
+    ]);
     if (path === "/workspace/overview") return json({month:"2026-10-01",active_references:8,live_provisions:0,settled_provisions:0,invoices_in_month:0,pending_invoices:0,totals:[],recent:[]});
     if (path === "/auth/me")
       return json({
@@ -324,7 +330,6 @@ async function mock(
         offset,
         limit,
         pending_review: pendingSaved && url.searchParams.get("owner_id") === "owner-1" ? 1 : 0,
-        reference_entries: options.referenceEntries,
         excel_sheets: options.excelSheet && url.searchParams.get("owner_id") === "owner-1"
           ? [{ source_key: "source-1", filename: options.excelSheet.filename, sheet: options.excelSheet.sheet }]
           : [],
@@ -382,7 +387,8 @@ test("the Excel worksheet preserves original sheet order, hidden rows and duplic
   await expect(cell(page, 0, "D")).toHaveText("REF-ORIGINAL");
   await expect(cell(page, 3, "AA")).toHaveText("Nota sin encabezado");
   await expect(excel.getByText("REF-REPETIDA", { exact: true })).toHaveCount(2);
-  await expect(excel.locator("td.reference-duplicate-warning")).toHaveCount(2);
+  await expect(excel.locator(".reference-warning-mark, .reference-format-warning, .reference-duplicate-warning")).toHaveCount(0);
+  await expect(page.locator(".reference-review-toggle")).toHaveCount(0);
   await page.getByRole("button", { name: "Mostrar filas ocultas (1)", exact: true }).click();
   await expect(excel.getByRole("rowheader")).toHaveText(["2", "3", "5", "6", "9"]);
   await expect(cell(page, 0, "D")).toHaveText("REF-OCULTA");
@@ -1792,7 +1798,7 @@ test("reference audit follows the official nomenclature and distinguishes moveme
   expect(audit.get("1")?.format).not.toEqual([]);
 });
 
-test("the master indicates unusual references and duplicates across masters and filters them", async ({ page }) => {
+test("reference warnings are exclusive to Inicio and the sheets remain uncluttered", async ({ page }) => {
   const ref = "RM3-0001SI26-M23-MAT";
   await mock(page, {
     role: "MANAGER", profiles: true, collapsed: true, count: 5,
@@ -1803,33 +1809,39 @@ test("the master indicates unusual references and duplicates across masters and 
     ],
     referenceEntries: [{ id: "other", owner_id: "owner-2", master: "MAG", reference: ref, sec: "45", row: 46 }],
   });
-  const first = cell(page, 0, "reference_raw");
-  await expect(first).toHaveClass(/reference-duplicate-warning/);
-  await expect(first).toHaveAttribute("title", /MAG · SEC 45, fila Excel 46/);
-  await expect(cell(page, 1, "reference_raw")).not.toHaveClass(/reference-format-warning/);
-  await expect(cell(page, 2, "reference_raw")).toHaveAttribute("title", /No sigue la estructura/);
-  await expect(cell(page, 3, "reference_raw")).not.toHaveClass(/reference-format-warning/);
-  await page.getByRole("button", { name: "Referencias por revisar (2)" }).click();
-  await expect(page.locator("tbody tr[aria-rowindex]")).toHaveCount(2);
-  await expect(cell(page, 1, "reference_raw")).toHaveText("PAQUETERIA");
-  await page.getByLabel("Tipo de alerta de referencia").selectOption("duplicate");
-  await expect(page.locator("tbody tr[aria-rowindex]")).toHaveCount(1);
   await expect(cell(page, 0, "reference_raw")).toHaveText(ref);
-  await page.getByLabel("Tipo de alerta de referencia").selectOption("format");
-  await expect(cell(page, 0, "reference_raw")).toHaveText("PAQUETERIA");
-  await page.getByRole("button", { name: "Mostrar todas", exact: true }).click();
+  await expect(cell(page, 2, "reference_raw")).toHaveText("PAQUETERIA");
   await expect(page.locator("tbody tr[aria-rowindex]")).toHaveCount(5);
+  await expect(page.locator(".reference-warning-mark, .reference-review-toggle, .reference-format-warning, .reference-duplicate-warning, .sheet-reference-notice")).toHaveCount(0);
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Inicio", exact: true }).click();
+  const counter = page.getByRole("button", { name: "Ver avisos de Analista de prueba: 2", exact: true });
+  await expect(counter).toHaveClass(/has-duplicates/);
+  await counter.click();
+  const dialog = page.getByRole("dialog", { name: "Avisos de Analista de prueba" });
+  await expect(dialog.getByRole("table").locator("tbody tr")).toHaveCount(2);
+  await expect(dialog).toContainText("PAQUETERIA");
+  await expect(dialog).toContainText("MAG · SEC 45, fila Excel 46");
+  await dialog.getByRole("button", { name: "Abrir master", exact: true }).click();
+  await expect(cell(page, 2, "reference_raw")).toHaveText("PAQUETERIA");
+  await expect(page.locator(".reference-warning-mark, .reference-review-toggle, .sheet-reference-notice")).toHaveCount(0);
 });
 
-test("reference alerts react to manual edits and undo", async ({ page }) => {
-  const one = "RM3-0001SI26-M23-MAT", two = "RM3-0002SI26-M23-MAT";
-  await mock(page, { profiles: true, collapsed: true, count: 2, excelCells: [{ reference_raw: one }, { reference_raw: two }] });
-  await expect(page.getByRole("button", { name: "Referencias sin alertas" })).toBeVisible();
-  await pasteCells(page, 1, "reference_raw", one);
-  await expect(cell(page, 0, "reference_raw")).toHaveClass(/reference-duplicate-warning/);
-  await expect(page.getByRole("button", { name: "Referencias por revisar (2)" })).toBeVisible();
+test("home counters reflect saved edits without adding warnings to the sheet", async ({ page }) => {
+  await mock(page, { profiles: true, collapsed: true, count: 2 });
+  const home = page.getByRole("navigation", {name: "Secciones"}).getByRole("button", {name: "Inicio", exact: true});
+  await pasteCells(page, 1, "reference_raw", "REFERENCIA MANUAL");
+  await expect(page.locator(".reference-warning-mark, .reference-review-toggle, .sheet-reference-notice")).toHaveCount(0);
   await page.getByRole("button", { name: "Deshacer", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Referencias sin alertas" })).toBeVisible();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await home.click();
+  await expect(page.getByRole("button", { name: "Ver avisos de Analista de prueba: 0", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Abrir master de Analista de prueba", exact: true }).click();
+  await pasteCells(page, 1, "reference_raw", "REFERENCIA MANUAL");
+  await page.getByRole("button", {name:"Guardar cambios"}).click();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await home.click();
+  await page.getByRole("button", { name: "Ver avisos de Analista de prueba: 1", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Avisos de Analista de prueba" })).toContainText("REFERENCIA MANUAL");
 });
 
 test("batch update can stop during preview without confirming or processing the next master", async ({ page }) => {

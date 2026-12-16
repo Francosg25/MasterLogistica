@@ -264,7 +264,7 @@
               </div>
             } @else if (!error() && showExcelMaster()) {
               @defer (on immediate) {
-                <master-workbook-sheet [ownerId]="masterOwner()" [choices]="excelSheets()" [masterName]="ownerName(masterOwner())" [referenceEntries]="referenceEntries()" />
+                <master-workbook-sheet [ownerId]="masterOwner()" [choices]="excelSheets()" [masterName]="ownerName(masterOwner())" />
               } @loading (after 150ms) {
                 <p class="table-loading" role="status">Cargando hoja de Excel…</p>
               }
@@ -283,7 +283,6 @@
               <master-sheet
                 [layout]="masterLayout()"
                 [rows]="rows()"
-                [referenceEntries]="referenceEntries()"
                 [ordering]="ordering()"
                 [showColumnFilters]="showMasterColumnFilters()"
                 [columnFilters]="masterColumnFilters()"

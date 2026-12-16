@@ -33,7 +33,7 @@
       <button class="button subtle" type="button" (click)="order.set({ key: '', direction: 'asc' })">Restablecer orden del Excel</button>
     }
   </div>
-  <master-sheet #excel [workbookView]="true" [rows]="rows()" [referenceColumn]="book.reference_column" [referenceEntries]="workbookReferences()" [layout]="layout()" [ordering]="order()"
+  <master-sheet #excel [workbookView]="true" [rows]="rows()" [layout]="layout()" [ordering]="order()"
     [showColumnFilters]="showFilters()" [columnFilters]="filters()" [columnWidths]="widths()"
     readOnlyReason="Edita los embarques en Vista de operaciones." [masterName]="masterName()"
     (sorted)="order.set($event)" (columnFiltered)="setFilter($event)" (columnResized)="setWidth($event)" />

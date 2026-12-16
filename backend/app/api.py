@@ -617,7 +617,6 @@ def master_shipments(
             "offset": 0,
             "pending_review": pending,
             "excel_sheets": list(sheets),
-            "reference_entries": master_reference_entries(session, user),
         }
     return page(session, statement, ShipmentRead, limit, offset)
 

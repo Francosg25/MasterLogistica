@@ -661,7 +661,8 @@ def test_reference_index_includes_repeated_source_rows_and_respects_master_acces
         env, "/api/v1/masters/shipments", owner_id=owner, q="REFERENCIA-ANTERIOR", sheet=True
     )
     assert result["total"] == 1
-    entries = result["reference_entries"]
+    assert result["reference_entries"] == []
+    entries = get(env, "/api/v1/masters/reference-entries")
     assert len(entries) == 3
     assert {entry["owner_id"] for entry in entries} == {owner}
     assert {entry["reference"] for entry in entries} == {
@@ -671,21 +672,11 @@ def test_reference_index_includes_repeated_source_rows_and_respects_master_acces
     }
     assert {entry["row"] for entry in entries} == {2, 3, 4}
     assert all(entry["filename"] == FILENAME for entry in entries)
-    home_entries = get(env, "/api/v1/masters/reference-entries")
-    assert sorted(home_entries, key=lambda entry: entry["id"]) == sorted(
-        entries, key=lambda entry: entry["id"]
-    )
     assert get(env, "/api/v1/masters/reference-entries", role="two")[0]["owner_id"] == other
 
     result = get(env, "/api/v1/masters/shipments", role="manager", owner_id=owner, sheet=True)
-    assert len(result["reference_entries"]) == 4
-    assert {entry["owner_id"] for entry in result["reference_entries"]} == {owner, other}
-    assert (
-        len([entry for entry in result["reference_entries"] if entry["reference"] == REFERENCE])
-        == 2
-    )
-
+    assert result["reference_entries"] == []
     home_entries = get(env, "/api/v1/masters/reference-entries", role="manager")
-    assert sorted(home_entries, key=lambda entry: entry["id"]) == sorted(
-        result["reference_entries"], key=lambda entry: entry["id"]
-    )
+    assert len(home_entries) == 4
+    assert {entry["owner_id"] for entry in home_entries} == {owner, other}
+    assert len([entry for entry in home_entries if entry["reference"] == REFERENCE]) == 2

@@ -36,25 +36,6 @@
     }}</span>
   </div>
   @if (practice()) { <span class="practice-label">Práctica · Guardado local</span> }
-  @if (referenceCounts(); as counts) {
-    <button class="button secondary reference-review-toggle" type="button"
-      [class.has-reference-issues]="counts.total > 0"
-      [attr.aria-pressed]="showReferenceIssues()"
-      [disabled]="saving() || (!counts.total && !showReferenceIssues())"
-      [title]="counts.duplicates + ' filas repetidas · ' + counts.formats + ' con formato por revisar. Se consideran los masters accesibles.'"
-      (click)="toggleReferenceIssues()">
-      <app-icon [name]="counts.total ? 'warning' : 'check'" />
-      {{ showReferenceIssues() ? 'Mostrar todas' : counts.total ? 'Referencias por revisar (' + counts.total + ')' : 'Referencias sin alertas' }}
-    </button>
-    @if (showReferenceIssues()) {
-      <select class="reference-review-kind" aria-label="Tipo de alerta de referencia" [value]="referenceIssueMode()"
-        [disabled]="saving()" (change)="setReferenceIssueMode($any($event.target).value)">
-        <option value="all">Todas las alertas ({{ counts.total }})</option>
-        <option value="duplicate">Repetidas ({{ counts.duplicates }})</option>
-        <option value="format">Formato ({{ counts.formats }})</option>
-      </select>
-    }
-  }
   <div class="sheet-tools">
     <button class="button secondary" type="button" (click)="toolsOpen.set(!toolsOpen())" [attr.aria-expanded]="toolsOpen()" aria-controls="sheet-tools-menu">Herramientas</button>
     @if (toolsOpen()) {
@@ -162,8 +143,6 @@
   }
   @if (goToError()) {
     <span class="sheet-cell-notice sheet-message sheet-address-error" id="sheet-address-error" role="alert">{{ goToError() }}</span>
-  } @else if (activeReferenceIssue(); as issue) {
-    <span class="sheet-reference-notice" role="status" [title]="issue.message">{{ issue.message }}</span>
   } @else if (notice()) {
     <span class="sheet-cell-notice sheet-message" role="status" [title]="notice()">{{ notice() }}</span>
   }
@@ -274,7 +253,6 @@
           </th>
           @for (column of columns(); track column.key; let c = $index) {
             @let fill = cellFill(row, column);
-            @let referenceIssue = column.key === referenceColumn() ? referenceIssues().get(row.id) : undefined;
             <td
               role="gridcell"
               [attr.data-row]="r"
@@ -282,9 +260,7 @@
               [attr.data-field]="column.key"
               [attr.tabindex]="isActive(r, c) ? 0 : -1"
               [attr.aria-label]="column.label + ', fila ' + number"
-              [attr.aria-description]="referenceIssue?.message || (column.key === 'reference_raw' ? 'Ctrl+Enter abre el detalle del embarque.' : null)"
-              [class.reference-format-warning]="!!referenceIssue"
-              [class.reference-duplicate-warning]="referenceIssue?.duplicate"
+              [attr.aria-description]="column.key === 'reference_raw' ? 'Ctrl+Enter abre el detalle del embarque.' : null"
               [attr.aria-selected]="isSelected(r, c)"
               [attr.aria-readonly]="!editable(r, c)"
               [class.selected-cell]="isSelected(r, c)"
@@ -297,7 +273,7 @@
               (click)="clickCell($event, r, c)"
               (dblclick)="begin(r, c)"
               (keydown)="key($event)"
-              [title]="display(row, column) + (referenceIssue ? ' · ' + referenceIssue.message : '') + (workbookView() ? '' : column.kind === 'sequence' ? ' · Consecutivo automático' : editable(r, c) ? ' · Haz clic y escribe para editar' : ' · Solo lectura')"
+              [title]="display(row, column) + (workbookView() ? '' : column.kind === 'sequence' ? ' · Consecutivo automático' : editable(r, c) ? ' · Haz clic y escribe para editar' : ' · Solo lectura')"
             >
               @if (isEditing(r, c) && !editingBar()) {
                 @if (column.kind === "unit" || column.kind === "choice" || column.kind === "operation") {
@@ -353,9 +329,6 @@
                 >
               } @else {
                 <span class="cell-text">{{ display(row, column) }}</span>
-              }
-              @if (referenceIssue && !isEditing(r, c)) {
-                <span class="reference-warning-mark" [class.with-detail-link]="column.key === 'reference_raw' && !isNew(row)" aria-hidden="true" [title]="referenceIssue.message"><app-icon name="warning" /></span>
               }
               @if (fillHandle()?.row === r && fillHandle()?.col === c) {
                 <span class="sheet-fill-handle" aria-hidden="true" title="Arrastra hacia abajo para copiar o continuar dos números"></span>

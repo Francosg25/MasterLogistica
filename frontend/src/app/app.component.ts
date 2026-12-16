@@ -19,7 +19,6 @@ import { masterValue, ownerLayout } from "./master-layout";
 import { MasterBatchUpdateComponent } from "./master-batch-update.component";
 import { MasterPendingRowsComponent } from "./master-pending-rows.component";
 import { MasterWorkbookSheetComponent } from "./master-workbook-sheet.component";
-import { ReferenceEntry } from "./reference-audit";
 import { WorkbookSheetChoice } from "./master-workbook";
 import { ApiError, ApiService } from "./api.service";
 import { FinanceWorkspaceComponent } from "./finance-workspace.component";
@@ -232,7 +231,6 @@ export class AppComponent implements OnInit {
   masterOwner = signal("");
   readonly pendingMasterCount = signal(0);
   readonly excelSheets = signal<WorkbookSheetChoice[]>([]);
-  readonly referenceEntries = signal<ReferenceEntry[]>([]);
   private readonly masterSheetView = signal<"operations" | "excel" | "pending" | null>(null);
   readonly showPendingMaster = computed(() => this.masterSheetView() === "pending");
   readonly showExcelMaster = computed(() => !!this.excelSheets().length && this.masterSheetView() === "excel");
@@ -274,7 +272,6 @@ export class AppComponent implements OnInit {
     this.rows.set([]);
     this.pendingMasterCount.set(0);
     this.excelSheets.set([]);
-    this.referenceEntries.set([]);
     this.masterSheetView.set(null);
     this.loading.set(false);
     this.detailLoading.set(false);
@@ -566,10 +563,6 @@ export class AppComponent implements OnInit {
           return order.direction === "desc" ? -comparison : comparison;
         });
         this.rows.set(rows);
-        this.referenceEntries.set(this.demoRows.map(row => ({
-          id: row.id, owner_id: row.owner_id, master: this.ownerName(row.owner_id),
-          reference: masterValue(row, "reference_raw"), sec: masterValue(row, "master.sec"),
-        })));
       } else {
         const query = new URLSearchParams({ ...this.applied, sheet: "true" });
         const order = this.ordering();
@@ -578,7 +571,7 @@ export class AppComponent implements OnInit {
           query.set("sort_direction", order.direction);
         }
         const sheet = await this.api.request<Page<Shipment> & {
-          pending_review?: number; excel_sheets?: WorkbookSheetChoice[]; reference_entries?: ReferenceEntry[];
+          pending_review?: number; excel_sheets?: WorkbookSheetChoice[];
         }>(
           `/masters/shipments?${query}`,
           "GET",
@@ -592,7 +585,6 @@ export class AppComponent implements OnInit {
         this.rows.set(sheet.items);
         this.pendingMasterCount.set(sheet.pending_review ?? 0);
         this.excelSheets.set(sheet.excel_sheets ?? []);
-        this.referenceEntries.set(sheet.reference_entries ?? []);
         if (!this.pendingMasterCount() && this.showPendingMaster()) this.masterSheetView.set(null);
       }
     } catch (error) {

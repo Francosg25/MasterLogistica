@@ -5,7 +5,6 @@ import { IconComponent } from "./icon.component";
 import { MasterSheetComponent } from "./master-sheet.component";
 import { WorkbookSheet, WorkbookSheetChoice } from "./master-workbook";
 import { TableOrder } from "./sort-header.component";
-import { ReferenceEntry } from "./reference-audit";
 import { MasterLayout } from "./types";
 
 @Component({
@@ -30,7 +29,6 @@ export class MasterWorkbookSheetComponent {
   readonly ownerId = input.required<string>();
   readonly choices = input.required<WorkbookSheetChoice[]>();
   readonly masterName = input.required<string>();
-  readonly referenceEntries = input<ReferenceEntry[]>([]);
   private readonly api = inject(ApiService);
   private readonly collator = new Intl.Collator("es-MX", { numeric: true, sensitivity: "base" });
   readonly selectedSource = linkedSignal(() => this.choices()[0]?.source_key ?? "");
@@ -123,22 +121,6 @@ export class MasterWorkbookSheetComponent {
   readonly allRows = computed(() => (this.workbook()?.rows ?? []).map(row => ({
     ...row, id: String(row.row),
   })));
-  readonly workbookReferences = computed<ReferenceEntry[]>(() => {
-    const book = this.workbook();
-    if (!book) return [];
-    // Replace this workbook's saved operations with its literal source rows.
-    // Include hidden and searched-out rows without counting the same operation twice.
-    const other = this.referenceEntries().filter(entry =>
-      entry.owner_id !== this.ownerId() ||
-      (entry.filename?.toLowerCase() !== book.filename.toLowerCase() || entry.sheet !== book.sheet),
-    );
-    return [...other, ...this.allRows().map(row => ({
-      id: row.id, owner_id: this.ownerId(), master: this.masterName(),
-      reference: row.values[book.reference_column] ?? "",
-      sec: book.sec_column ? row.values[book.sec_column] : undefined,
-      row: row.row, filename: book.filename, sheet: book.sheet,
-    }))];
-  });
   readonly hiddenCount = computed(() => this.allRows().filter(row => row.hidden).length);
   readonly rows = computed(() => {
     const book = this.workbook();
