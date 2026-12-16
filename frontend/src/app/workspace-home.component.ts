@@ -5,6 +5,7 @@ import {
   OnDestroy,
   OnInit,
   Output,
+  computed,
   inject,
   signal,
 } from "@angular/core";
@@ -12,7 +13,10 @@ import { ApiService } from "./api.service";
 import { IconComponent } from "./icon.component";
 import { CurrencyTotal, Section } from "./finance.types";
 import { Catalogs, Owner, STATUS } from "./types";
-import { ownerLayout } from "./master-layout";
+import { masterValue, ownerLayout } from "./master-layout";
+import { MasterPracticeService } from "./master-practice.service";
+import { MasterReferenceAlertsComponent } from "./master-reference-alerts.component";
+import { groupReferenceAlerts, MasterReferenceAlerts, ReferenceEntry } from "./reference-audit";
 
 interface Overview {
   month: string;
@@ -34,11 +38,12 @@ interface Overview {
 @Component({
   selector: "workspace-home",
   standalone: true,
-  imports: [IconComponent],
+  imports: [IconComponent, MasterReferenceAlertsComponent],
   templateUrl: "./workspace-home.component.html",
 })
 export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   @Input() demo = false;
+  @Input() practice = false;
   @Input() owners: Owner[] = [];
   @Input() catalogs: Catalogs | null = null;
   @Input() selectedOwner = "";
@@ -53,6 +58,15 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   }>();
   private api = inject(ApiService);
   private controller?: AbortController;
+  private referenceController?: AbortController;
+  private practiceStore = inject(MasterPracticeService);
+  readonly referenceEntries = signal<ReferenceEntry[] | null>(null);
+  readonly referenceLoading = signal(false);
+  readonly referenceError = signal("");
+  readonly selectedAlertOwner = signal<Owner | null>(null);
+  readonly masterAlerts = computed(() => groupReferenceAlerts(this.referenceEntries() ?? []));
+  readonly emptyAlerts: MasterReferenceAlerts = { rows: [], duplicates: 0, formats: 0 };
+  readonly number = new Intl.NumberFormat("es-MX");
   data = signal<Overview | null>(null);
   error = signal("");
   loading = signal(false);
@@ -66,6 +80,7 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   }
   ngOnDestroy() {
     this.controller?.abort();
+    this.referenceController?.abort();
   }
   layout(owner: Owner) { return ownerLayout(this.catalogs, owner); }
   columnPreview(owner: Owner): string {
@@ -79,7 +94,45 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
     const query = this.recentSearch().trim().toLocaleLowerCase("es-MX");
     return (this.data()?.recent ?? []).filter(row => `${row.reference} ${row.owner_name} ${row.business_unit}`.toLocaleLowerCase("es-MX").includes(query));
   }
+  async loadReferences() {
+    this.referenceController?.abort();
+    const controller = new AbortController();
+    this.referenceController = controller;
+    const { signal } = controller;
+    this.referenceEntries.set(null);
+    this.referenceLoading.set(true);
+    this.referenceError.set("");
+    try {
+      let entries: ReferenceEntry[];
+      if (this.demo) {
+        const demo = await import("./demo");
+        if (signal.aborted) return;
+        const rows = this.practice ? this.practiceStore.refresh() : demo.masterDemoShipments;
+        const names = new Map(demo.demoOwners.map(owner => [owner.id, owner.display_name]));
+        entries = rows.map(row => ({
+          id: row.id, owner_id: row.owner_id, master: names.get(row.owner_id) ?? "Responsable",
+          reference: masterValue(row, "reference_raw"), sec: masterValue(row, "master.sec"),
+        }));
+      } else {
+        entries = await this.api.request<ReferenceEntry[]>("/masters/reference-entries", "GET", undefined, signal);
+      }
+      if (!signal.aborted) this.referenceEntries.set(entries);
+    } catch (error) {
+      if (!signal.aborted) this.referenceError.set(error instanceof Error ? error.message : "No se pudieron consultar los avisos.");
+    } finally {
+      if (!signal.aborted) this.referenceLoading.set(false);
+    }
+  }
+  openAlerts(owner: Owner) {
+    if (this.referenceLoading() || this.referenceEntries() === null) return;
+    this.selectedAlertOwner.set(owner);
+  }
+  openAlertMaster(owner: Owner) {
+    this.selectedAlertOwner.set(null);
+    this.masterOpened.emit(owner.id);
+  }
   async load() {
+    void this.loadReferences();
     this.controller?.abort();
     const controller = new AbortController();
     this.controller = controller;

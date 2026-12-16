@@ -1,12 +1,13 @@
 import { test, expect, Page } from "@playwright/test";
 import { demoCatalogs, demoOwners, masterDemoShipments } from "../src/app/demo";
+import { ReferenceEntry } from "../src/app/reference-audit";
 import { demoReport, demoInvoices } from "../src/app/finance-demo";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 const layouts = JSON.parse(readFileSync(resolve(__dirname, "../public/master-layouts.json"), "utf8")).layouts;
 const row={...masterDemoShipments[0],reference_raw:"RM3-1616SI26-M23-MAT",parent_shipment_id:null,movement_number:null};
 const owner=demoOwners.find(o=>o.analyst_code===3)!;
-async function setup(page:Page, {historicalCatalog = false, homeOwners = demoOwners} = {}) {
+async function setup(page:Page, {historicalCatalog = false, homeOwners = demoOwners, referenceEntries = [] as ReferenceEntry[]} = {}) {
  await page.route("**/api/v1/**",async route=>{
   const path=new URL(route.request().url()).pathname.replace("/api/v1","");
   const json=(data:unknown,status=200)=>route.fulfill({json:data,status});
@@ -16,6 +17,7 @@ async function setup(page:Page, {historicalCatalog = false, homeOwners = demoOwn
   if(path==="/masters/owners") return json(historicalCatalog ? [...homeOwners,...[6,7,8].map(code=>({id:"retired-"+code,display_name:"Compliance "+code,analyst_code:code,layout_code:"COMPLIANCE"}))] : homeOwners);
   if(path==="/finance/owners") return json(demoOwners);
   if(path==="/workspace/overview") return json({month:"2026-10-01",active_references:24,live_provisions:3,settled_provisions:1,invoices_in_month:2,pending_invoices:0,totals:demoReport.totals,recent:[{id:row.id,reference:row.reference_raw,owner_name:"DENI",business_unit:"M23",status:"IN_TRANSIT"}]});
+  if(path==="/masters/reference-entries") return json(referenceEntries);
   if(path==="/masters/shipments") return json({items:[row],total:1,limit:50,offset:0});
   if(path==="/masters/summary") return json({total:1,by_status:{IN_TRANSIT:1}});
   if(path==="/finance/balances") return json({items:demoReport.balances,total:4,totals:demoReport.totals});
@@ -35,7 +37,7 @@ async function navigate(page:Page,label:string){const menu=page.getByRole("butto
 test("file workspace opens a master directly and connects references to finance",async({page})=>{
  await setup(page);
  await expect(page.getByRole("button",{name:"Referencias activas 24",exact:true})).toBeVisible();
- await expect(page.getByRole("list", {name:"Masters disponibles"}).getByRole("button")).toHaveCount(demoOwners.length);
+ await expect(page.getByRole("list", {name:"Masters disponibles"}).getByRole("button", {name:/^Abrir master de /})).toHaveCount(demoOwners.length);
  await expect(page.locator(".archive-ledger")).toContainText("700.00");
  await expect(page.getByRole("button",{name:"Abrir master de DENI",exact:true})).toContainText("51 columnas");
  await page.screenshot({path:"test-results/workspace-home.png",fullPage:true,animations:"disabled"});
@@ -45,7 +47,7 @@ test("file workspace opens a master directly and connects references to finance"
  await expect(page.getByRole("region",{name:"Referencias recientes"})).toContainText("No hay referencias recientes para mostrar.");
  await page.getByRole("button",{name:"Mis masters",exact:false}).click();
  await expect(page.getByRole("searchbox",{name:"Buscar master",exact:true})).toHaveCount(0);
- await expect(page.getByRole("list",{name:"Masters disponibles"}).getByRole("button")).toHaveCount(demoOwners.length);
+ await expect(page.getByRole("list",{name:"Masters disponibles"}).getByRole("button", {name:/^Abrir master de /})).toHaveCount(demoOwners.length);
  await page.getByRole("button",{name:"Abrir master de DENI",exact:true}).focus();
  await page.keyboard.press("Enter");
  await expect(page.getByLabel("Responsable del master",{exact:true})).toHaveValue(owner.id);
@@ -148,7 +150,7 @@ test("one action updates the linked masters from Inicio and reports results inde
   expect(requested.at(-1)).toEqual({ owner_id: missing.id });
   await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
   await expect(update).toBeFocused();
-  await expect(page.getByRole("list", {name:"Masters disponibles"}).getByRole("button")).toHaveCount(linked.length);
+  await expect(page.getByRole("list", {name:"Masters disponibles"}).getByRole("button", {name:/^Abrir master de /})).toHaveCount(linked.length);
 
   await update.click();
   await dialog.getByRole("button", { name: `Ver filas por revisar de ${pending.display_name}` }).click();
@@ -244,7 +246,7 @@ test("financial states remain readable and balances explain themselves on demand
 
 test("historic companies, operation aliases and retired masters stay out of capture lists",async({page})=>{
  await setup(page,{historicalCatalog:true});
- await expect(page.getByRole("list",{name:"Masters disponibles"}).getByRole("button")).toHaveCount(5);
+ await expect(page.getByRole("list",{name:"Masters disponibles"}).getByRole("button", {name:/^Abrir master de /})).toHaveCount(5);
  await expect(page.getByRole("list",{name:"Masters disponibles"})).not.toContainText("Compliance");
  await navigate(page,"Provisiones");
  const operation=page.getByRole("combobox",{name:"Operación",exact:true});
@@ -494,4 +496,100 @@ test("metrics filter menus stay inside a narrow viewport", async ({ page }) => {
   expect(bounds.x).toBeGreaterThanOrEqual(0);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
+
+test("home shows per-master alert counters and a color-coded reference review dialog", async ({ page }) => {
+  const deni = demoOwners.find(o => o.display_name === "DENI")!;
+  const mag = demoOwners.find(o => o.display_name === "MAG")!;
+  const valid = "RM3-0001SI26-M23-MAT";
+  const records: ReferenceEntry[] = [
+    { id: "deni-1", owner_id: deni.id, master: deni.display_name, reference: valid, sec: "10", row: 11 },
+    { id: "deni-2", owner_id: deni.id, master: deni.display_name, reference: valid.toLowerCase(), sec: "11", row: 12 },
+    { id: "deni-3", owner_id: deni.id, master: deni.display_name, reference: "RM3-0002XX26-M23-MAT", sec: "12", row: 13 },
+    { id: "deni-4", owner_id: deni.id, master: deni.display_name, reference: valid + ".1", sec: "13", row: 14 },
+    { id: "mag-1", owner_id: mag.id, master: mag.display_name, reference: valid, sec: "3", row: 5 },
+    { id: "mag-2", owner_id: mag.id, master: mag.display_name, reference: "RM1-0003XX26-M23-MAT", sec: "4", row: 6 },
+  ];
+  await setup(page, { referenceEntries: records });
+  const deniButton = page.getByRole("button", { name: "Ver avisos de DENI: 3", exact: true });
+  await expect(deniButton).toHaveClass(/has-duplicates/);
+  await expect(page.getByRole("button", { name: "Ver avisos de MAG: 2", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ver avisos de ANDREA: 0", exact: true })).toHaveClass(/is-clear/);
+  await deniButton.click();
+  const dialog = page.getByRole("dialog", { name: "Avisos de DENI" });
+  await expect(dialog).toBeVisible();
+  const table = dialog.getByRole("table", { name: "Referencias con avisos" });
+  await expect(table.locator("tbody tr")).toHaveCount(3);
+  await expect(table.locator(".duplicate-reason")).toHaveCount(2);
+  await expect(table.locator(".format-reason")).toHaveCount(2);
+  await expect(table).toContainText("MAG · SEC 3, fila Excel 5");
+  await expect(table).toContainText("Modalidad no reconocida: XX");
+  await expect(table).not.toContainText(valid + ".1");
+  await dialog.getByRole("button", {name:"Duplicadas 2",exact:true}).click();
+  await expect(table.locator("tbody tr")).toHaveCount(2);
+  await dialog.getByRole("button", {name:"Formato 2",exact:true}).click();
+  await expect(table.locator("tbody tr")).toHaveCount(2);
+  await dialog.getByRole("searchbox", {name:"Buscar referencia o SEC"}).fill("0002XX");
+  await expect(table.locator("tbody tr")).toHaveCount(1);
+  await expect(table).toContainText("Fila Excel 13");
+  await dialog.getByRole("button", {name:"Cerrar", exact:true}).click();
+  await expect(deniButton).toBeFocused();
+  await page.getByRole("button", {name:"Ver avisos de ANDREA: 0",exact:true}).click();
+  const clean = page.getByRole("dialog", {name:"Avisos de ANDREA"});
+  await expect(clean.getByText("Sin avisos",{exact:true})).toBeVisible();
+  await clean.getByRole("button", {name:"Cerrar",exact:true}).click();
+  await deniButton.click();
+  await dialog.getByRole("button",{name:"Abrir master",exact:true}).click();
+  await expect(page.getByLabel("Responsable del master",{exact:true})).toHaveValue(deni.id);
+});
+
+test("home alerts distinguish a failed request from zero and support retry and pagination", async ({ page }) => {
+  await setup(page);
+  const deni = demoOwners.find(o => o.display_name === "DENI")!;
+  let calls = 0;
+  await page.route("**/api/v1/masters/reference-entries", async route => {
+    if (calls++ === 0) return route.fulfill({status:503,json:{detail:"Unavailable"}});
+    return route.fulfill({json:Array.from({length:45}, (_, i) => ({
+      id:"entry-"+i, owner_id:deni.id, master:"DENI", reference:"RM3-0"+String(i).padStart(3,"0")+"XX26-M23-MAT", sec:String(i+1),
+    }))});
+  });
+  await page.reload();
+  await expect(page.getByRole("button",{name:"Reintentar avisos"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Avisos de DENI no disponibles",exact:true})).toBeDisabled();
+  await page.getByRole("button",{name:"Reintentar avisos"}).click();
+  await page.getByRole("button",{name:"Ver avisos de DENI: 45",exact:true}).click();
+  const dialog = page.getByRole("dialog",{name:"Avisos de DENI"});
+  await expect(dialog.getByRole("table").locator("tbody tr")).toHaveCount(40);
+  await expect(dialog.getByText("1–40 de 45",{exact:true})).toBeVisible();
+  await dialog.getByRole("button",{name:"Siguiente",exact:true}).click();
+  await expect(dialog.getByRole("table").locator("tbody tr")).toHaveCount(5);
+  await expect(dialog.getByText("41–45 de 45",{exact:true})).toBeVisible();
+  await expect(dialog.getByRole("button",{name:"Siguiente",exact:true})).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("home counters refresh after a linked Excel update", async ({ page }) => {
+  const deni = demoOwners.find(o=>o.display_name==="DENI")!;
+  await setup(page, {homeOwners: [{...deni,source_workbook:"Master DENI.xlsx"}]});
+  await expect(page.getByRole("button",{name:"Ver avisos de DENI: 0",exact:true})).toBeVisible();
+  let confirmed = false;
+  await page.route("**/api/v1/masters/reference-entries", async route => route.fulfill({json:confirmed ? [
+    {id:"new-row",owner_id:deni.id,master:"DENI",reference:"REFERENCIA EXTRAÑA",sec:"99",row:100},
+  ] : []}));
+  await page.route("**/api/v1/masters/import/workbook/source-preview?*", route => route.fulfill({json:{
+    sheet:"Master template",sheets:["Master template"],counts:{NEW:1,UPDATE:0,REVIEW:0,UNCHANGED:0},review_token:"review",
+  }}));
+  await page.route("**/api/v1/masters/import/workbook/confirm", route => {
+    confirmed = true;
+    return route.fulfill({json:{sheet:"Master template",imported:1,updated:0,pending:0,unchanged:0},status:201});
+  });
+  await page.getByRole("button",{name:"Actualizar todos desde Excel",exact:true}).click();
+  const batch = page.getByRole("dialog",{name:"Actualizar todos desde Excel"});
+  await expect(batch.getByRole("status")).toHaveText("1 de 1 masters actualizados");
+  await batch.getByRole("button",{name:"Cerrar",exact:true}).click();
+  const counter = page.getByRole("button",{name:"Ver avisos de DENI: 1",exact:true});
+  await expect(counter).toHaveClass(/has-format/);
+  await counter.click();
+  await expect(page.getByRole("dialog",{name:"Avisos de DENI"})).toContainText("REFERENCIA EXTRAÑA");
 });

@@ -189,6 +189,7 @@ async function mock(
     requests.push({ path, query: url.searchParams, method: req.method(), body });
     const json = (data: unknown, status = 200) =>
       route.fulfill({ status, json: data });
+    if (path === "/masters/reference-entries") return json([]);
     if (path === "/workspace/overview") return json({month:"2026-10-01",active_references:8,live_provisions:0,settled_provisions:0,invoices_in_month:0,pending_invoices:0,totals:[],recent:[]});
     if (path === "/auth/me")
       return json({

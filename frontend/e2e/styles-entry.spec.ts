@@ -39,6 +39,7 @@ test("an already running local server receives the complete theme through its or
       if (path === "/references/catalogs") return json({ ...demoCatalogs, master_layouts: layouts });
       if (path === "/masters/owners") return json(demoOwners);
       if (path === "/suppliers") return json({ items: [], total: 0 });
+      if (path === "/masters/reference-entries") return json([]);
       if (path === "/workspace/overview") return json({ month: "2026-11-01", active_references: 4, live_provisions: 2, settled_provisions: 0, invoices_in_month: 0, pending_invoices: 0, totals: demoReport.totals, recent: [] });
       return route.fulfill({ status: 404, json: { detail: "Unexpected route " + path } });
     });
@@ -61,7 +62,10 @@ test("an already running local server receives the complete theme through its or
     await expect(first).toHaveCSS("display", "grid", { timeout: 30_000 });
     await expect(page.locator(".master-files")).toHaveCSS("list-style-type", "none");
     expect(Number.parseFloat(await page.getByRole("heading", { name: "Masters", exact: true }).evaluate(element => getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(40);
-    expect((await first.boundingBox())!.width).toBeGreaterThan(900);
+    const firstRow = page.locator(".master-file-row").first();
+    await expect(firstRow).toHaveCSS("display", "grid");
+    expect((await firstRow.boundingBox())!.width).toBeGreaterThan(900);
+    await expect(firstRow.getByRole("button", { name: /^Ver avisos de / })).toBeVisible();
     expect(server.pid).toBe(pid);
     expect(server.exitCode).toBeNull();
     await page.screenshot({ path: testInfo.outputPath("local-styles-recovered.png"), fullPage: true, animations: "disabled" });

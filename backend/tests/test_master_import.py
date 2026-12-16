@@ -2,7 +2,7 @@ import base64
 from datetime import date
 from io import BytesIO
 from xml.sax.saxutils import escape, quoteattr
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 from sqlalchemy import select
@@ -30,11 +30,15 @@ def book(sheets, *, use1904=False, hidden_rows=()):
     """Build small synthetic workbooks with their original column letters, including empty columns."""
     stream = BytesIO()
     with ZipFile(stream, "w", ZIP_DEFLATED) as archive:
+        # Identical cells must produce identical bytes: the import compares file hashes.
+        def write(name, content):
+            archive.writestr(ZipInfo(name), content, compress_type=ZIP_DEFLATED)
+
         names = "".join(
             f'<sheet name={quoteattr(name)} sheetId="{i}" r:id="r{i}"/>'
             for i, name in enumerate(sheets, 1)
         )
-        archive.writestr(
+        write(
             "xl/workbook.xml",
             f'<workbook {XML_NS} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
             f'<workbookPr date1904="{int(use1904)}"/><sheets>{names}</sheets></workbook>',
@@ -57,13 +61,11 @@ def book(sheets, *, use1904=False, hidden_rows=()):
                         )
                 hidden = ' hidden="1"' if number in hidden_rows else ""
                 xml_rows.append(f'<row r="{number}"{hidden}>{cells}</row>')
-            archive.writestr(
+            write(
                 f"xl/worksheets/sheet{i}.xml",
                 f"<worksheet {XML_NS}><sheetData>{''.join(xml_rows)}</sheetData></worksheet>",
             )
-        archive.writestr(
-            "xl/_rels/workbook.xml.rels", f"<Relationships>{''.join(rels)}</Relationships>"
-        )
+        write("xl/_rels/workbook.xml.rels", f"<Relationships>{''.join(rels)}</Relationships>")
     return stream.getvalue()
 
 

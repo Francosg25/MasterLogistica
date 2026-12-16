@@ -51,6 +51,7 @@ from app.schemas import (
     AuditRead,
     IdentifierCreate,
     IdentifierRead,
+    MasterReferenceEntry,
     MasterSheetPage,
     Operation,
     Page,
@@ -548,6 +549,14 @@ def master_reference_entries(session, user):
             }
         )
     return entries
+
+
+@router.get(
+    "/masters/reference-entries", response_model=list[MasterReferenceEntry], tags=["Masters"]
+)
+def reference_entries(session: DB, user: Actor):
+    """Reference audit index for all masters available to the current user."""
+    return master_reference_entries(session, user)
 
 
 @router.get("/masters/shipments", response_model=MasterSheetPage, tags=["Masters"])

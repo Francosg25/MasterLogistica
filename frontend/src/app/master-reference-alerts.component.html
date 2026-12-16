@@ -1,0 +1,65 @@
+<dialog #window class="reference-alert-dialog" aria-labelledby="reference-alert-title" (cancel)="close($event)">
+  <header class="alert-header">
+    <div>
+      <h2 id="reference-alert-title">Avisos de {{ masterName }}</h2>
+      <p>{{ number.format(alerts().rows.length) }} {{ alerts().rows.length === 1 ? 'fila por revisar' : 'filas por revisar' }}</p>
+    </div>
+    <button class="button secondary" type="button" (click)="close()">Cerrar</button>
+  </header>
+  @if (alerts().rows.length) {
+    <div class="alert-controls">
+      <div class="alert-tabs" role="group" aria-label="Tipo de aviso">
+        <button type="button" [attr.aria-pressed]="filter() === 'all'" (click)="setFilter('all')">Todos <strong>{{ number.format(alerts().rows.length) }}</strong></button>
+        <button class="duplicate-tab" type="button" [attr.aria-pressed]="filter() === 'duplicate'" (click)="setFilter('duplicate')"><span class="alert-dot"></span>Duplicadas <strong>{{ number.format(alerts().duplicates) }}</strong></button>
+        <button class="format-tab" type="button" [attr.aria-pressed]="filter() === 'format'" (click)="setFilter('format')"><span class="alert-dot"></span>Formato <strong>{{ number.format(alerts().formats) }}</strong></button>
+      </div>
+      <label class="alert-search"><app-icon name="search" /><input #searchField type="search" placeholder="Buscar referencia o SEC" aria-label="Buscar referencia o SEC" [value]="query()" (input)="search(searchField.value)" /></label>
+    </div>
+    <div class="alert-table-scroll">
+      <table class="alert-table" aria-label="Referencias con avisos">
+        <thead><tr><th scope="col">Referencia</th><th scope="col">Aviso</th></tr></thead>
+        <tbody>
+          @for (alert of visible(); track alert.entry.id) {
+            <tr>
+              <td class="alert-reference">
+                <strong>{{ alert.entry.reference }}</strong>
+                @if (alert.entry.sec || alert.entry.row != null) {
+                  <small>
+                    @if (alert.entry.sec) { SEC {{ alert.entry.sec }} }
+                    @if (alert.entry.sec && alert.entry.row != null) { · }
+                    @if (alert.entry.row != null) { Fila Excel {{ alert.entry.row }} }
+                  </small>
+                }
+              </td>
+              <td class="alert-reasons">
+                @if (alert.issue.duplicate) {
+                  <div class="alert-reason duplicate-reason"><span class="alert-type">Duplicada</span><p>{{ alert.issue.duplicateMessage }}</p></div>
+                }
+                @if (alert.issue.format.length) {
+                  <div class="alert-reason format-reason">
+                    <span class="alert-type">Formato por revisar</span>
+                    @for (reason of alert.issue.format; track reason) { <p>{{ reason }}</p> }
+                  </div>
+                }
+              </td>
+            </tr>
+          } @empty {
+            <tr><td colspan="2" class="alert-empty">No hay referencias que coincidan con este filtro.</td></tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <div class="alert-clean"><app-icon name="check" /><h3>Sin avisos</h3><p>No se encontraron referencias repetidas ni fuera de la nomenclatura vigente.</p></div>
+  }
+  <footer class="alert-footer">
+    @if (alerts().rows.length) {
+      <div class="alert-pages">
+        <button type="button" class="button subtle" [disabled]="page() === 0" (click)="previousPage()">Anterior</button>
+        <span aria-live="polite">{{ filtered().length ? number.format(page() * pageSize + 1) + '–' + number.format(page() * pageSize + visible().length) : '0' }} de {{ number.format(filtered().length) }}</span>
+        <button type="button" class="button subtle" [disabled]="(page() + 1) * pageSize >= filtered().length" (click)="nextPage()">Siguiente</button>
+      </div>
+    }
+    <button type="button" class="button primary" (click)="openMaster()">Abrir master <app-icon name="arrow" /></button>
+  </footer>
+</dialog>

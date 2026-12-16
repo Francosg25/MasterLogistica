@@ -69,7 +69,7 @@
         </div>
       }
       @if (section() === "home") {
-        <workspace-home [demo]="demo()" [owners]="logisticsOwners()" [catalogs]="catalog()" [selectedOwner]="masterOwner()"
+        <workspace-home [demo]="demo()" [practice]="practice()" [owners]="logisticsOwners()" [catalogs]="catalog()" [selectedOwner]="masterOwner()"
           [canRefreshMasters]="canRefreshMasters()" (refreshMasters)="openBatchMasterUpdate()"
           (masterOpened)="openMasterFromHome($event)" (navigate)="changeSection($event)" (referenceOpened)="openReference($event)"
           (reportOpened)="openMonthlyReport($event)" />

@@ -497,3 +497,39 @@ dialog.editor .editor-footer { background: #f4f7fb; }
 }
 
 .master-workspace .reference-review-kind { width: auto; min-height: 29px; padding: 3px 8px; font-size: 12px; }
+
+/* Keep the alert action separate from the master navigation button. */
+.archive-alert-head, .master-files .master-file-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 10px; align-items: center;
+}
+.archive-alert-head { padding: 12px 8px; }
+.archive-alert-head > div { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr) 20px; gap: 10px; }
+.archive-alert-head > div > span:first-child { padding-left: 44px; }
+.archive-alert-head > span:last-child { visibility: visible; text-align: center; }
+.archive-file-panel .master-file-row { border-bottom: 1px solid var(--border); padding: 0 4px; }
+.archive-file-panel .master-file-row .master-file {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr) 20px;
+  gap: 10px; border-bottom: 0; padding-inline: 4px; min-width: 0;
+}
+.archive-file-panel .master-file-row .file-identity { flex-wrap: wrap; }
+.archive-file-panel .master-file-row .file-identity > small { margin-left: 44px; }
+.master-alert-button {
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 0; min-height: 35px; padding: 6px 7px; border-radius: 7px;
+  background: #f3f5f8; border: 1px solid #e0e5ed; color: #516174;
+  font-size: 12px; font-weight: 500; white-space: nowrap;
+}
+.master-alert-button strong { font-weight: 700; font-variant-numeric: tabular-nums; }
+.master-alert-button app-icon { width: 15px; height: 15px; flex-shrink: 0; }
+.master-alert-button.has-duplicates { color: #a32f3a; background: #fcecee; border-color: #f0cbd0; }
+.master-alert-button.has-format { color: #88590f; background: #fff5df; border-color: #ecd8aa; }
+.master-alert-button.is-clear { color: #237259; background: #eaf6f0; border-color: #cfebdb; }
+.master-alert-button:not(:disabled):hover { filter: brightness(.96); }
+.archive-reference-error { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 10px 8px; color: #a12832; font-size: 12px; }
+@media (max-width: 650px) {
+  .archive-alert-head, .master-files .master-file-row { grid-template-columns: minmax(0, 1fr) 95px; gap: 5px; }
+  .archive-file-panel .master-file-row .master-file, .archive-alert-head > div { grid-template-columns: minmax(0, 1fr) 16px; gap: 5px; }
+  .archive-alert-head > div > span:nth-child(2), .archive-file-panel .master-file-row .file-structure { display: none; }
+  .archive-alert-head > div > span:first-child { padding-left: 34px; }
+  .master-alert-button { gap: 4px; font-size: 11px; }
+}

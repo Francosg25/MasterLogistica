@@ -1,0 +1,60 @@
+.reference-alert-dialog {
+  width: min(990px, calc(100vw - 36px)); max-height: min(84vh, 780px); padding: 0;
+  border: 1px solid var(--border); border-radius: 15px; background: var(--surface, white);
+  color: var(--text); box-shadow: 0 22px 70px #142c5440;
+}
+.reference-alert-dialog[open] { display: flex; flex-direction: column; }
+.reference-alert-dialog::backdrop { background: #13254180; }
+.alert-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 20px 23px; background: #f4f7fc; border-bottom: 1px solid var(--border);
+}
+.alert-header h2 { margin: 0; font-size: 23px; letter-spacing: -.025em; }
+.alert-header p { margin: 5px 0 0; font-size: 13px; color: var(--muted); }
+.alert-controls {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  justify-content: space-between; padding: 13px 23px; border-bottom: 1px solid var(--border);
+}
+.alert-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
+.alert-tabs button {
+  display: inline-flex; gap: 7px; align-items: center; padding: 8px 11px; border-radius: 7px;
+  background: transparent; border: 1px solid transparent; color: var(--muted); font-size: 13px;
+}
+.alert-tabs button[aria-pressed="true"] { background: #edf3ff; color: #244a96; border-color: #cbdafa; }
+.alert-tabs .duplicate-tab[aria-pressed="true"] { color: #9c2d36; background: #fcebec; border-color: #f4c8cc; }
+.alert-tabs .format-tab[aria-pressed="true"] { color: #82500d; background: #fff4dc; border-color: #ecd8ac; }
+.alert-dot { width: 8px; height: 8px; border-radius: 50%; background: #c14049; flex: 0 0 auto; }
+.format-tab .alert-dot { background: #bd8a2a; }
+.alert-tabs strong { font-variant-numeric: tabular-nums; font-size: 12px; }
+.alert-search { display: flex; flex-direction: row; align-items: center; gap: 7px; border: 1px solid var(--border); padding: 0 9px; border-radius: 7px; }
+.alert-search app-icon { width: 15px; height: 15px; color: var(--muted); }
+.alert-search input { border: 0; background: transparent; box-shadow: none; min-width: 0; width: 190px; padding: 8px 0; font-size: 13px; }
+.alert-search:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.alert-table-scroll { overflow: auto; min-height: 0; }
+.alert-table { border-collapse: collapse; width: 100%; table-layout: fixed; text-align: left; }
+.alert-table th { position: sticky; top: 0; z-index: 1; background: #eaf0f8; padding: 11px 17px; font-size: 12px; color: #475770; }
+.alert-table th:first-child { width: 37%; padding-left: 23px; }
+.alert-table td { padding: 13px 17px; border-bottom: 1px solid var(--border); vertical-align: top; font-size: 13px; overflow-wrap: anywhere; }
+.alert-table td:first-child { padding-left: 23px; }
+.alert-reference strong { display: block; font-weight: 650; line-height: 1.45; }
+.alert-reference small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; }
+.alert-reasons { display: table-cell; }
+.alert-reason + .alert-reason { margin-top: 10px; }
+.alert-type { display: inline-block; border-radius: 5px; padding: 3px 8px; font-weight: 650; font-size: 12px; }
+.duplicate-reason .alert-type { background: #fce8e9; color: #a52e39; }
+.format-reason .alert-type { background: #fff1d4; color: #88590f; }
+.alert-reason p { margin: 4px 0 0; color: #405067; line-height: 1.45; }
+.alert-table .alert-empty { padding: 30px; text-align: center; color: var(--muted); }
+.alert-clean { padding: 48px 25px; text-align: center; }
+.alert-clean app-icon { width: 35px; height: 35px; color: #22785a; display: inline-block; }
+.alert-clean h3 { margin: 10px 0; }
+.alert-clean p { color: var(--muted); margin: 0; }
+.alert-footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 13px 23px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.alert-pages { display: flex; align-items: center; gap: 6px; margin-right: auto; font-size: 12px; color: var(--muted); }
+.alert-footer app-icon { width: 15px; height: 15px; }
+@media (max-width: 650px) {
+  .alert-table th:first-child { width: 41%; }
+  .alert-header, .alert-controls, .alert-footer { padding: 13px; }
+  .alert-table td, .alert-table th { padding: 10px; }
+  .alert-table td:first-child, .alert-table th:first-child { padding-left: 10px; }
+}

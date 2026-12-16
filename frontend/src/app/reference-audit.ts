@@ -14,6 +14,7 @@ export interface ReferenceEntry {
 export interface ReferenceIssue {
   format: string[];
   duplicate: boolean;
+  duplicateMessage: string | null;
   message: string;
 }
 
@@ -77,12 +78,50 @@ export function auditReferences(entries: Iterable<ReferenceEntry>): Map<string, 
     for (const entry of group) {
       const format = referenceFormatIssues(entry.reference);
       if (!duplicate && !format.length) continue;
+      const duplicateMessage = duplicate ? "Referencia repetida (" + group.length + " registros): " + places + "." : null;
       const message = [
-        duplicate ? "Referencia repetida (" + group.length + " registros): " + places + "." : "",
+        duplicateMessage,
         format.length ? "Formato por revisar: " + format.join(" ") : "",
       ].filter(Boolean).join(" ");
-      result.set(entry.id, { format, duplicate, message });
+      result.set(entry.id, { format, duplicate, duplicateMessage, message });
     }
   }
   return result;
+}
+
+export interface ReferenceAlert {
+  entry: ReferenceEntry;
+  issue: ReferenceIssue;
+}
+
+export interface MasterReferenceAlerts {
+  rows: ReferenceAlert[];
+  duplicates: number;
+  formats: number;
+}
+
+// Use the full accessible index once, so duplicates in different masters
+// are still detected even though the window lists just one master.
+export function groupReferenceAlerts(entries: ReferenceEntry[]): Map<string, MasterReferenceAlerts> {
+  const audit = auditReferences(entries);
+  const groups = new Map<string, MasterReferenceAlerts>();
+  for (const entry of entries) {
+    const issue = audit.get(entry.id);
+    if (!issue) continue;
+    let group = groups.get(entry.owner_id);
+    if (!group) {
+      group = { rows: [], duplicates: 0, formats: 0 };
+      groups.set(entry.owner_id, group);
+    }
+    group.rows.push({ entry, issue });
+    if (issue.duplicate) group.duplicates++;
+    if (issue.format.length) group.formats++;
+  }
+  for (const group of groups.values()) {
+    group.rows.sort((a, b) => Number(b.issue.duplicate) - Number(a.issue.duplicate)
+      || a.entry.reference.localeCompare(b.entry.reference, "es-MX", { numeric: true })
+      || (a.entry.row ?? 0) - (b.entry.row ?? 0)
+      || a.entry.id.localeCompare(b.entry.id));
+  }
+  return groups;
 }

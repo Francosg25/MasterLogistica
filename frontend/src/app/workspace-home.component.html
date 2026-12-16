@@ -26,20 +26,35 @@
       </div>
 
       @if (view() === 'masters') {
-        <div class="archive-list-head" aria-hidden="true"><span>Responsable</span><span>Columnas del master</span><span>Abrir</span></div>
+        <div class="archive-list-head archive-alert-head" aria-hidden="true"><div><span>Responsable</span><span>Columnas del master</span></div><span>Avisos</span></div>
         <ul class="master-files" aria-label="Masters disponibles">
           @for (owner of owners; track owner.id) {
-            <li>
+            @let alerts = masterAlerts().get(owner.id) ?? emptyAlerts;
+            <li class="master-file-row">
               <button class="master-file" [class.current]="selectedOwner === owner.id" [attr.aria-label]="'Abrir master de ' + owner.display_name" (click)="masterOpened.emit(owner.id)">
                 <span class="file-identity"><span class="file-icon" aria-hidden="true"><app-icon name="grid" /></span><strong>{{ owner.display_name }}</strong>@if (selectedOwner === owner.id) {<small>Último abierto</small>}</span>
                 <span class="file-structure" [title]="columnPreview(owner)">@if (layout(owner); as structure) {<strong>{{ structure.fields.length }} columnas</strong>} @else {<strong>Hoja de operaciones</strong>}</span>
                 <app-icon name="arrow" />
+              </button>
+              <button class="master-alert-button" type="button"
+                [class.has-duplicates]="referenceEntries() !== null && alerts.duplicates > 0"
+                [class.has-format]="referenceEntries() !== null && !alerts.duplicates && alerts.formats > 0"
+                [class.is-clear]="referenceEntries() !== null && !alerts.rows.length"
+                [disabled]="referenceEntries() === null"
+                [attr.aria-label]="referenceEntries() === null ? 'Avisos de ' + owner.display_name + ' no disponibles' : 'Ver avisos de ' + owner.display_name + ': ' + number.format(alerts.rows.length)"
+                [title]="referenceEntries() === null ? (referenceLoading() ? 'Consultando avisos' : 'No se pudieron consultar los avisos') : number.format(alerts.duplicates) + ' filas duplicadas · ' + number.format(alerts.formats) + ' con formato por revisar'"
+                (click)="openAlerts(owner)">
+                @if (referenceEntries() === null) { <span>{{ referenceLoading() ? '…' : '—' }}</span> }
+                @else { <app-icon [name]="alerts.rows.length ? 'warning' : 'check'" /><strong>{{ number.format(alerts.rows.length) }}</strong><span>{{ alerts.rows.length === 1 ? 'aviso' : 'avisos' }}</span> }
               </button>
             </li>
           } @empty {
             <li class="archive-empty">No hay masters asignados a tu cuenta.</li>
           }
         </ul>
+        @if (referenceError()) {
+          <div class="archive-reference-error" role="alert">No se pudieron consultar los avisos. <button class="button subtle" type="button" (click)="loadReferences()">Reintentar avisos</button></div>
+        }
         <div class="archive-caption"><button (click)="navigate.emit('masters')">Ver referencias<app-icon name="arrow" /></button></div>
       } @else {
         <section class="archive-activity" aria-label="Referencias recientes">
@@ -97,3 +112,8 @@
   @if (loading()) {<p class="archive-feedback" role="status">Actualizando saldos y actividad…</p>}
   @if (error()) {<div class="error archive-feedback" role="alert">{{ error() }} <button class="button subtle" (click)="load()">Reintentar</button></div>}
 </section>
+
+@if (selectedAlertOwner(); as owner) {
+  <master-reference-alerts [masterName]="owner.display_name" [alerts]="masterAlerts().get(owner.id) ?? emptyAlerts"
+    (closed)="selectedAlertOwner.set(null)" (masterOpened)="openAlertMaster(owner)" />
+}
