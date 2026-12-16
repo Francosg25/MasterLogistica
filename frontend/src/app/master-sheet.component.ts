@@ -477,8 +477,10 @@ export class MasterSheetComponent implements OnDestroy {
       if (column.key === "operation_code") return OPERATIONS[masterOperationValue(value)] ?? value;
       if (column.kind === "supplier") return this.supplierNames().get(value) ?? value;
     }
-    if (column.kind === "date" && /^\d{4}-\d{2}-\d{2}$/.test(value))
-      return value.split("-").reverse().join("/");
+    if (column.kind === "date" || column.key === "master.customs_appointment") {
+      const dateTime = /^(\d{4}-\d{2}-\d{2})( \d{2}:\d{2}:\d{2})?$/.exec(value);
+      if (dateTime) return dateTime[1].split("-").reverse().join("/") + (dateTime[2] ?? "");
+    }
     return value;
   }
   private filterValue(row: SheetRow, column: Column): string {

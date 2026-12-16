@@ -35,6 +35,28 @@ test("profile columns past Z paste and export with their real headers", async ({
   await expect(page.getByRole("dialog").locator(".profile-form")).toHaveAttribute("data-layout", "DENI");
 });
 
+test("customs appointments display and export Excel dates without losing notes", async ({ page }) => {
+  await mock(page, {
+    profiles: true, collapsed: true, count: 3,
+    excelCells: [
+      { "master.customs_appointment": "2025-07-24" },
+      { "master.customs_appointment": "2025-07-24 12:00:00" },
+      { "master.customs_appointment": "Pendiente" },
+    ],
+  });
+  await expect(cell(page, 0, "master.customs_appointment")).toHaveText("24/07/2025");
+  await expect(cell(page, 1, "master.customs_appointment")).toHaveText("24/07/2025 12:00:00");
+  await expect(cell(page, 2, "master.customs_appointment")).toHaveText("Pendiente");
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Exportar hoja CSV" }).click();
+  const stream = await (await pending).createReadStream();
+  let csv = "";
+  for await (const chunk of stream!) csv += chunk.toString();
+  expect(csv).toContain(",24/07/2025,");
+  expect(csv).toContain(",24/07/2025 12:00:00,");
+  expect(csv).toContain(",Pendiente,");
+});
+
 test("changing a profile preserves pending edits when leaving is cancelled", async ({ page }) => {
   await mock(page, { role: "SUPER_ADMIN", mixed: true, profiles: true, collapsed: true });
   await pasteCells(page, 0, "master.vessel", "Buque sin guardar");

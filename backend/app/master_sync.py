@@ -8,7 +8,7 @@ import json
 from collections import Counter, OrderedDict, defaultdict, deque
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from stat import S_ISREG
 from tempfile import TemporaryDirectory
@@ -361,6 +361,23 @@ def describe(plan, label, old, new):
     )
 
 
+def excel_date_column(definition):
+    # Customs appointments can contain a date, a time, or a literal note.
+    return definition["kind"] == "date" or definition["key"] == "master.customs_appointment"
+
+
+def excel_date_display(raw, date1904, *, preserve_time=False):
+    if raw and raw.partition(".")[0].isdigit():
+        with suppress(ValueError, OverflowError):
+            value = invoice_date(raw, date1904)
+            fraction = float(raw) % 1
+            if preserve_time and fraction:
+                appointment = datetime.fromisoformat(value) + timedelta(days=fraction)
+                return appointment.isoformat(sep=" ", timespec="seconds")
+            return value
+    return raw
+
+
 def excel_row_source(row, workbook, source, previous=None, columns=None):
     previous = previous or {}
     prior_cells = previous.get("original_cells", {})
@@ -373,9 +390,10 @@ def excel_row_source(row, workbook, source, previous=None, columns=None):
                 continue
             edited.remove(name)
         value = raw
-        if definition["kind"] == "date" and raw and raw.partition(".")[0].isdigit():
-            with suppress(ValueError, OverflowError):
-                value = invoice_date(raw, workbook.date1904)
+        if excel_date_column(definition):
+            value = excel_date_display(
+                raw, workbook.date1904, preserve_time=name == "master.customs_appointment"
+            )
         display[name] = value
     return {
         **source,
@@ -704,7 +722,7 @@ def workbook_snapshot(plans, source, workbook):
         "date_columns": [
             definition["column"]
             for definition in workbook.headers.mapping.values()
-            if definition["kind"] == "date"
+            if excel_date_column(definition)
         ],
         "excel_rows": len(plans),
         "rows": [
@@ -789,13 +807,19 @@ def excel_sheet(source_key: str, owner_id: UUID, session: DB, user: Actor):
         raise HTTPException(
             404, "Esta hoja todavía no está guardada. Actualiza el master desde Excel."
         )
+    appointment_columns = {
+        column for column, label in stored["headers"].items() if key(label) == "CITA DESPACHO"
+    }
+    stored["date_columns"] = list(dict.fromkeys([*stored["date_columns"], *appointment_columns]))
     for row in stored["rows"]:
         dates = {}
         for column in stored["date_columns"]:
             raw = row["values"].get(column, "")
-            if raw.partition(".")[0].isdigit():
-                with suppress(ValueError, OverflowError):
-                    dates[column] = invoice_date(raw, stored["date1904"])
+            value = excel_date_display(
+                raw, stored["date1904"], preserve_time=column in appointment_columns
+            )
+            if value != raw:
+                dates[column] = value
         if dates:
             row["display_dates"] = dates
     return stored

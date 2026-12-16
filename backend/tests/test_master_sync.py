@@ -432,6 +432,55 @@ def test_large_associated_workbook_saves_every_row_beyond_ten_thousand(
     assert source_preview()["review_token"] is None
 
 
+def test_customs_appointments_keep_excel_dates_and_literal_notes(local_financial_environment):
+    env = local_financial_environment
+    owner_id = str(env["users"]["two"]["id"])
+    header = {**HEADER, "AM": "Cita Despacho"}
+
+    def load(rows):
+        response = env["client"].post(
+            f"{WORKBOOK}/preview",
+            params={"owner_id": owner_id, "filename": FILENAME},
+            content=book({"Master template": {1: header, **rows}}),
+            headers=env["headers"]("two"),
+        )
+        assert response.status_code == 200, response.text
+        return confirm(env, response.json(), role="two")
+
+    load({2: row(101, AM="Pendiente")})
+    load(
+        {
+            2: row(101, AM="45862"),
+            3: row(102, 43, AM="45862.5"),
+            4: row(103, 44, AM="5"),
+            5: row(104, 45, AM="Pendiente"),
+        }
+    )
+    operations = get(env, "/api/v1/masters/shipments", role="two", owner_id=owner_id, sheet=True)
+    assert operations["total"] == 4
+    assert [item["excel_cells"]["master.customs_appointment"] for item in operations["items"]] == [
+        "2025-07-24",
+        "2025-07-24 12:00:00",
+        "5",
+        "Pendiente",
+    ]
+    [source] = operations["excel_sheets"]
+    sheet = get(env, f"{WORKBOOK}/sheets/{source['source_key']}", role="two", owner_id=owner_id)
+    assert [item["values"]["AM"] for item in sheet["rows"]] == [
+        "45862",
+        "45862.5",
+        "5",
+        "Pendiente",
+    ]
+    assert "AM" in sheet["date_columns"]
+    assert [item.get("display_dates", {}).get("AM") for item in sheet["rows"]] == [
+        "2025-07-24",
+        "2025-07-24 12:00:00",
+        None,
+        None,
+    ]
+
+
 def test_excel_errors_and_missing_references_are_saved_in_operations(local_financial_environment):
     env = local_financial_environment
     owner = {"owner_id": str(env["users"]["one"]["id"])}
