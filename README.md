@@ -553,3 +553,9 @@ Capturas de la aplicación implementada con datos de prueba.
 ![Centro de referencias](frontend/docs/centro-referencias.png)
 
 ![Familia de referencias](frontend/docs/familia-referencias.png)
+
+### Control de referencias en los masters
+
+La hoja de operaciones y la hoja de Excel indican las referencias que no siguen la nomenclatura JE versión 01 del 08/10/2026 y las repetidas. El botón **Referencias por revisar** filtra las filas con alertas y permite elegir duplicados o formato; selecciona la celda o pasa el cursor para consultar el motivo. La comparación incluye las referencias literales de los masters que permite consultar el perfil, incluso si una referencia repetida no tiene clave normalizada en la base. Se revisan también las capturas sin guardar; los distintivos válidos (.1, .2, .DMR, .PFA y .CS seguido de números) se conservan como referencias distintas. No se altera el Excel, el identificador financiero ni el saldo de ninguna provisión. Las referencias históricas y las BU no contempladas en la nomenclatura vigente se señalan para revisar, sin bloquear la carga.
+
+Al elegir **Actualizar todos desde Excel** se puede pulsar **Cancelar actualización**. Si está leyendo un archivo, se cancela la solicitud de vista previa y ya no se confirma ese master; la lectura del servidor puede finalizar en segundo plano. Si ya está confirmando la actualización, se permite que esa transacción termine y no se inicia el siguiente master. Las actualizaciones completadas se conservan y los masters cancelados pueden reintentarse.

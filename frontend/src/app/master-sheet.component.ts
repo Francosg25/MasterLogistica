@@ -25,6 +25,7 @@ import { ColumnResizeHandleComponent } from "./column-resize-handle.component";
 import { CELL_FILL_PREFIX, masterOptions, masterValue, shipmentValues } from "./master-layout";
 import { MasterField, MasterLayout } from "./types";
 import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
+import { auditReferences, ReferenceEntry, ReferenceIssue } from "./reference-audit";
 import { WorkbookSheetRow } from "./master-workbook";
 
 type Column = MasterField;
@@ -92,6 +93,64 @@ export class MasterSheetComponent implements OnDestroy {
   suppliers = input<Supplier[]>([]);
   businessUnits = input<string[]>([]);
   masterName = input("");
+  referenceEntries = input<ReferenceEntry[]>([]);
+  referenceColumn = input("reference_raw");
+  readonly showReferenceIssues = signal(false);
+  readonly referenceIssueMode = signal<"all" | "duplicate" | "format">("all");
+  private readonly baseReferenceEntries = computed(() => {
+    const entries = new Map(this.referenceEntries().map(entry => [entry.id, entry]));
+    const key = this.referenceColumn();
+    for (const row of this.sourceRows()) {
+      const original = entries.get(row.id);
+      const reference = "values" in row ? row.values[key] ?? "" : masterValue(row, key);
+      entries.set(row.id, {
+        ...original, id: row.id,
+        owner_id: "values" in row ? original?.owner_id ?? "" : row.owner_id,
+        master: original?.master ?? this.masterName(),
+        reference, sec: "values" in row ? original?.sec : masterValue(row, "master.sec"),
+        row: "values" in row ? row.row : original?.row,
+      });
+    }
+    return entries;
+  });
+  private readonly savedReferenceIssues = computed(() => auditReferences(this.baseReferenceEntries().values()));
+  readonly referenceIssues = computed(() => {
+    const key = this.referenceColumn();
+    const drafts = this.drafts();
+    const changed = Object.entries(drafts).filter(([, patch]) => Object.hasOwn(patch, key));
+    if (!changed.length) return this.savedReferenceIssues();
+    const entries = new Map(this.baseReferenceEntries());
+    for (const [id, patch] of changed) {
+      const original = entries.get(id);
+      entries.set(id, {
+        ...original, id, owner_id: original?.owner_id ?? this.createOwner(),
+        master: original?.master ?? this.masterName(), reference: patch[key] ?? "",
+        sec: patch["master.sec"] ?? original?.sec,
+      });
+    }
+    return auditReferences(entries.values());
+  });
+  readonly referenceCounts = computed(() => {
+    const issues = this.referenceIssues();
+    const rows = [...this.sourceRows(), ...this.slots().filter(row => this.drafts()[row.id])];
+    let total = 0, duplicates = 0, formats = 0;
+    for (const row of rows) {
+      const issue = issues.get(row.id);
+      if (!issue) continue;
+      total++;
+      if (issue.duplicate) duplicates++;
+      if (issue.format.length) formats++;
+    }
+    return { total, duplicates, formats };
+  });
+  toggleReferenceIssues(): void {
+    if (this.saving() || !this.commit()) return;
+    this.referenceIssueMode.set("all");
+    this.showReferenceIssues.update(value => !value);
+  }
+  setReferenceIssueMode(value: string): void {
+    if (!this.saving() && this.commit() && (value === "all" || value === "duplicate" || value === "format")) this.referenceIssueMode.set(value);
+  }
   opened = output<Shipment>();
   activity = output<Shipment>();
   updated = output<Shipment>();
@@ -113,7 +172,12 @@ export class MasterSheetComponent implements OnDestroy {
   issues = signal<Record<string, string>>({});
   private readonly blocked = signal<ReadonlySet<string>>(new Set());
   readonly savedRows = computed(() => {
-    const rows = this.sourceRows();
+    const mode = this.referenceIssueMode();
+    const matches = (issue: ReferenceIssue | undefined) =>
+      !!issue && (mode === "all" || (mode === "duplicate" ? issue.duplicate : issue.format.length > 0));
+    const rows = this.showReferenceIssues()
+      ? this.sourceRows().filter(row => matches(this.savedReferenceIssues().get(row.id)) || matches(this.referenceIssues().get(row.id)) || !!this.drafts()[row.id])
+      : this.sourceRows();
     const selected = this.columnFilters();
     const filters = this.columns().flatMap(column => {
       const values = selected[column.key];
@@ -132,6 +196,11 @@ export class MasterSheetComponent implements OnDestroy {
     return this.savedRows().length + count;
   });
   readonly currentRow = computed(() => this.rows()[this.active().row]);
+  readonly activeReferenceIssue = computed(() => {
+    const row = this.currentRow();
+    return row && this.activeColumn().key === this.referenceColumn()
+      ? this.referenceIssues().get(row.id) : undefined;
+  });
   isNew(row: SheetRow | undefined): row is NewRow { return !!row && "pending" in row; }
   private ensureSpace(index: number): boolean {
     if (!this.canAppend() || this.saving()) return index < this.rows().length;

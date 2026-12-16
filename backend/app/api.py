@@ -507,9 +507,53 @@ def master_sort(value, direction="asc"):
     return case((value.is_(None), 1), else_=0), order
 
 
+def master_reference_entries(session, user):
+    """Read literal reference cells, including noncanonical imported duplicates.
+
+    Scope follows the existing shipment permissions and is independent of the
+    selected master, search, sort, dates and column filters.
+    """
+    statement = owned(
+        select(
+            Shipment.id,
+            Shipment.owner_id,
+            User.display_name.label("master"),
+            Shipment.reference_raw,
+            Shipment.master_data["sec"].as_string().label("sec"),
+            Shipment.reference_sequence,
+            MASTER_EXCEL["excel_values"].label("excel_values"),
+            MASTER_EXCEL["filename"].as_string().label("filename"),
+            MASTER_EXCEL["sheet"].as_string().label("sheet"),
+            MASTER_EXCEL["row"].as_integer().label("row"),
+        ).join(User, User.id == Shipment.owner_id),
+        user,
+    )
+    entries = []
+    for item in session.execute(statement).mappings():
+        excel = item["excel_values"] or {}
+        raw = excel.get("reference_raw", item["reference_raw"])
+        if raw is None or not str(raw).strip():
+            continue
+        sec = excel.get("master.sec", item["sec"] or item["reference_sequence"])
+        entries.append(
+            {
+                "id": item["id"],
+                "owner_id": item["owner_id"],
+                "master": item["master"],
+                "reference": str(raw),
+                "sec": str(sec) if sec is not None else None,
+                "filename": item["filename"],
+                "sheet": item["sheet"],
+                "row": item["row"],
+            }
+        )
+    return entries
+
+
 @router.get("/masters/shipments", response_model=MasterSheetPage, tags=["Masters"])
 def master_shipments(
     session: DB,
+    user: Actor,
     limit: Limit = 50,
     offset: Offset = 0,
     sheet: bool = False,
@@ -564,6 +608,7 @@ def master_shipments(
             "offset": 0,
             "pending_review": pending,
             "excel_sheets": list(sheets),
+            "reference_entries": master_reference_entries(session, user),
         }
     return page(session, statement, ShipmentRead, limit, offset)
 

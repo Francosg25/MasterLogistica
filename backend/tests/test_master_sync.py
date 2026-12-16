@@ -628,3 +628,54 @@ def test_upload_parts_acknowledge_retries_and_review_in_background(
     assert get(env, SHIPMENTS)["items"][0]["master_data"]["part_number"] == "NP-PARTES"
     uploads = env["app"].state.workbook_uploads
     assert not next(iter(uploads.entries.values())).path.exists()
+
+
+def test_reference_index_includes_repeated_source_rows_and_respects_master_access(
+    local_financial_environment,
+):
+    env = local_financial_environment
+    owner = str(env["users"]["one"]["id"])
+    other = str(env["users"]["two"]["id"])
+    confirm(
+        env,
+        preview(
+            env,
+            {
+                2: row(1),
+                3: row(2, D="  rm2-0042ai26-m23-mat  "),
+                4: row(3, D="REFERENCIA-ANTERIOR"),
+                5: row(4, D=""),
+            },
+        ),
+    )
+    response = env["client"].post(
+        f"{WORKBOOK}/preview",
+        params={"owner_id": other, "filename": "Otro master.xlsx"},
+        content=book({"Master template": {1: HEADER, 2: row(1)}}),
+        headers=env["headers"]("two"),
+    )
+    assert response.status_code == 200, response.text
+    confirm(env, response.json(), role="two")
+
+    result = get(
+        env, "/api/v1/masters/shipments", owner_id=owner, q="REFERENCIA-ANTERIOR", sheet=True
+    )
+    assert result["total"] == 1
+    entries = result["reference_entries"]
+    assert len(entries) == 3
+    assert {entry["owner_id"] for entry in entries} == {owner}
+    assert {entry["reference"] for entry in entries} == {
+        REFERENCE,
+        "  rm2-0042ai26-m23-mat  ",
+        "REFERENCIA-ANTERIOR",
+    }
+    assert {entry["row"] for entry in entries} == {2, 3, 4}
+    assert all(entry["filename"] == FILENAME for entry in entries)
+
+    result = get(env, "/api/v1/masters/shipments", role="manager", owner_id=owner, sheet=True)
+    assert len(result["reference_entries"]) == 4
+    assert {entry["owner_id"] for entry in result["reference_entries"]} == {owner, other}
+    assert (
+        len([entry for entry in result["reference_entries"] if entry["reference"] == REFERENCE])
+        == 2
+    )

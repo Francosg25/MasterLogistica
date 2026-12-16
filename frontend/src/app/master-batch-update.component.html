@@ -3,10 +3,14 @@
     <div>
       <h2 id="batch-update-title">Actualizar todos desde Excel</h2>
       <p role="status">
-        {{ busy() ? 'Actualizando masters…' : updated() + ' de ' + configured() + ' masters actualizados' }}
+        {{ busy() ? (stopRequested() ? 'Cancelando… esperando que termine el guardado actual, si existe.' : 'Actualizando masters…') : (stopRequested() ? 'Actualización cancelada · ' : '') + updated() + ' de ' + configured() + ' masters actualizados' }}
       </p>
     </div>
-    <button class="button secondary" type="button" (click)="close()" [disabled]="busy()">Cerrar</button>
+    @if (busy()) {
+      <button class="button secondary" type="button" (click)="cancelUpdate()" [disabled]="stopRequested()">Cancelar actualización</button>
+    } @else {
+      <button class="button secondary" type="button" (click)="close()">Cerrar</button>
+    }
   </header>
   <ul aria-label="Resultado por master">
     @for (master of masters(); track master.owner.id) {
@@ -21,6 +25,10 @@
             @case ('waiting') { <span class="batch-muted">En espera</span> }
             @case ('reading') { <span class="batch-updating"><span class="spinner" aria-hidden="true"></span> Leyendo Excel…</span> }
             @case ('saving') { <span class="batch-updating"><span class="spinner" aria-hidden="true"></span> Guardando cambios…</span> }
+            @case ('cancelled') {
+              <span class="batch-muted">No actualizado (cancelado)</span>
+              <button class="button subtle" type="button" [disabled]="busy()" (click)="update([master.owner])">Reintentar</button>
+            }
             @case ('unconfigured') { <span class="batch-muted">Sin Excel asociado</span> }
             @case ('done') {
               <dl>

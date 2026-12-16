@@ -2,6 +2,7 @@ import { expect, test, Page } from "@playwright/test";
 import { demoCatalogs, demoShipments } from "../src/app/demo";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { auditReferences, referenceFormatIssues, ReferenceEntry } from "../src/app/reference-audit";
 import { WorkbookSheet } from "../src/app/master-workbook";
 
 const masterLayouts = JSON.parse(readFileSync(resolve(__dirname, "../public/master-layouts.json"), "utf8")).layouts;
@@ -136,6 +137,8 @@ async function mock(
     sourceWorkbook?: string;
     excelSheet?: WorkbookSheet;
     excelCells?: Shipment["excel_cells"][];
+    referenceEntries?: ReferenceEntry[];
+    allSourceWorkbooks?: boolean;
   } = {},
 ) {
   let rows = options.empty
@@ -213,7 +216,7 @@ async function mock(
             display_name:
               i === 0 ? "Analista de prueba" : `Integrante ${i + 1}`,
             analyst_code: options.profiles ? [3, 1, 5, 4, 2][i] : i + 1,
-            source_workbook: i === 0 ? options.sourceWorkbook : undefined,
+            source_workbook: i === 0 || options.allSourceWorkbooks ? options.sourceWorkbook : undefined,
           }),
         ),
       );
@@ -320,6 +323,7 @@ async function mock(
         offset,
         limit,
         pending_review: pendingSaved && url.searchParams.get("owner_id") === "owner-1" ? 1 : 0,
+        reference_entries: options.referenceEntries,
         excel_sheets: options.excelSheet && url.searchParams.get("owner_id") === "owner-1"
           ? [{ source_key: "source-1", filename: options.excelSheet.filename, sheet: options.excelSheet.sheet }]
           : [],
@@ -377,6 +381,7 @@ test("the Excel worksheet preserves original sheet order, hidden rows and duplic
   await expect(cell(page, 0, "D")).toHaveText("REF-ORIGINAL");
   await expect(cell(page, 3, "AA")).toHaveText("Nota sin encabezado");
   await expect(excel.getByText("REF-REPETIDA", { exact: true })).toHaveCount(2);
+  await expect(excel.locator("td.reference-duplicate-warning")).toHaveCount(2);
   await page.getByRole("button", { name: "Mostrar filas ocultas (1)", exact: true }).click();
   await expect(excel.getByRole("rowheader")).toHaveText(["2", "3", "5", "6", "9"]);
   await expect(cell(page, 0, "D")).toHaveText("REF-OCULTA");
@@ -1768,4 +1773,104 @@ test("column fit, today shortcut and draft clearing work without saving", async 
   await page.keyboard.press("Delete");
   await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
   expect(requests.filter(r => r.path === "/shipments")).toHaveLength(0);
+});
+
+test("reference audit follows the official nomenclature and distinguishes movements", () => {
+  const base = "RM3-0001SI26-M23-MAT";
+  for (const value of [base, base + ".1", base + ".DMR", base + ".PFA", base + ".CS1280", "CR8-0002F426-M00-CTM"]) {
+    expect(referenceFormatIssues(value)).toEqual([]);
+  }
+  for (const value of ["PAQUETERIA", "RM3-1SI26-M23-MAT", "RM3-0001XX26-M23-MAT", "RM3-0001SI26-M99-MAT", "RM3-0001SI26-M23", base + ".ARRASTRE", "DR9-0001SI26-M23-MAT"]) {
+    expect(referenceFormatIssues(value).length).toBeGreaterThan(0);
+  }
+  const entries = [base, base.toLowerCase(), base.replace("0001", "1"), base + ".1", base + ".DMR", ""]
+    .map((reference, i) => ({ id: String(i), owner_id: "owner-1", master: "DENI", reference, row: i + 2 }));
+  const audit = auditReferences(entries);
+  expect([...audit.keys()]).toEqual(["0", "1", "2"]);
+  expect(audit.get("0")?.duplicate).toBe(true);
+  expect(audit.get("1")?.format).not.toEqual([]);
+});
+
+test("the master indicates unusual references and duplicates across masters and filters them", async ({ page }) => {
+  const ref = "RM3-0001SI26-M23-MAT";
+  await mock(page, {
+    role: "MANAGER", profiles: true, collapsed: true, count: 5,
+    excelCells: [
+      { reference_raw: ref }, { reference_raw: ref + ".1" },
+      { reference_raw: "PAQUETERIA" }, { reference_raw: ref + ".DMR" },
+      { reference_raw: "FG4-0002LE26-M01-MAT" },
+    ],
+    referenceEntries: [{ id: "other", owner_id: "owner-2", master: "MAG", reference: ref, sec: "45", row: 46 }],
+  });
+  const first = cell(page, 0, "reference_raw");
+  await expect(first).toHaveClass(/reference-duplicate-warning/);
+  await expect(first).toHaveAttribute("title", /MAG · SEC 45, fila Excel 46/);
+  await expect(cell(page, 1, "reference_raw")).not.toHaveClass(/reference-format-warning/);
+  await expect(cell(page, 2, "reference_raw")).toHaveAttribute("title", /No sigue la estructura/);
+  await expect(cell(page, 3, "reference_raw")).not.toHaveClass(/reference-format-warning/);
+  await page.getByRole("button", { name: "Referencias por revisar (2)" }).click();
+  await expect(page.locator("tbody tr[aria-rowindex]")).toHaveCount(2);
+  await expect(cell(page, 1, "reference_raw")).toHaveText("PAQUETERIA");
+  await page.getByLabel("Tipo de alerta de referencia").selectOption("duplicate");
+  await expect(page.locator("tbody tr[aria-rowindex]")).toHaveCount(1);
+  await expect(cell(page, 0, "reference_raw")).toHaveText(ref);
+  await page.getByLabel("Tipo de alerta de referencia").selectOption("format");
+  await expect(cell(page, 0, "reference_raw")).toHaveText("PAQUETERIA");
+  await page.getByRole("button", { name: "Mostrar todas", exact: true }).click();
+  await expect(page.locator("tbody tr[aria-rowindex]")).toHaveCount(5);
+});
+
+test("reference alerts react to manual edits and undo", async ({ page }) => {
+  const one = "RM3-0001SI26-M23-MAT", two = "RM3-0002SI26-M23-MAT";
+  await mock(page, { profiles: true, collapsed: true, count: 2, excelCells: [{ reference_raw: one }, { reference_raw: two }] });
+  await expect(page.getByRole("button", { name: "Referencias sin alertas" })).toBeVisible();
+  await pasteCells(page, 1, "reference_raw", one);
+  await expect(cell(page, 0, "reference_raw")).toHaveClass(/reference-duplicate-warning/);
+  await expect(page.getByRole("button", { name: "Referencias por revisar (2)" })).toBeVisible();
+  await page.getByRole("button", { name: "Deshacer", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Referencias sin alertas" })).toBeVisible();
+});
+
+test("batch update can stop during preview without confirming or processing the next master", async ({ page }) => {
+  const requests = await mock(page, { role: "SUPER_ADMIN", profiles: true, empty: true, masterImport: true, collapsed: true, sourceWorkbook: "Master.xlsx", allSourceWorkbooks: true });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/masters/import/workbook/source-preview?*", async route => {
+    await gate;
+    await route.fallback().catch(() => {});
+  });
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Inicio", exact: true }).click();
+  const preview = page.waitForRequest(req => req.url().includes("/source-preview"));
+  await page.getByRole("button", { name: "Actualizar todos desde Excel", exact: true }).click();
+  await preview;
+  const dialog = page.getByRole("dialog", { name: "Actualizar todos desde Excel" });
+  await dialog.getByRole("button", { name: "Cancelar actualización" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Actualización cancelada · 0 de 5 masters actualizados");
+  await expect(dialog.getByText("No actualizado (cancelado)")).toHaveCount(5);
+  release();
+  await dialog.getByRole("button", { name: "Cerrar" }).click();
+  expect(requests.filter(req => req.path.endsWith("/confirm"))).toHaveLength(0);
+});
+
+test("batch cancellation waits for the current confirmation and preserves completed work", async ({ page }) => {
+  const requests = await mock(page, { role: "SUPER_ADMIN", profiles: true, empty: true, masterImport: true, collapsed: true, sourceWorkbook: "Master.xlsx", allSourceWorkbooks: true });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/masters/import/workbook/confirm", async route => {
+    await gate;
+    await route.fallback();
+  });
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Inicio", exact: true }).click();
+  const confirmation = page.waitForRequest(req => req.url().endsWith("/workbook/confirm"));
+  await page.getByRole("button", { name: "Actualizar todos desde Excel", exact: true }).click();
+  await confirmation;
+  const dialog = page.getByRole("dialog", { name: "Actualizar todos desde Excel" });
+  await expect(dialog.getByText("Guardando cambios…")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancelar actualización" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Cancelando");
+  await expect(dialog.getByText("No actualizado (cancelado)")).toHaveCount(4);
+  release();
+  await expect(dialog.getByRole("status")).toHaveText("Actualización cancelada · 1 de 5 masters actualizados");
+  expect(requests.filter(req => req.path.endsWith("/source-preview"))).toHaveLength(1);
+  expect(requests.filter(req => req.path.endsWith("/confirm"))).toHaveLength(1);
 });

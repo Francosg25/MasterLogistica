@@ -271,9 +271,21 @@ class MasterWorkbookSheet(Schema):
     sheet: str
 
 
+class MasterReferenceEntry(Schema):
+    id: UUID
+    owner_id: UUID
+    master: str
+    reference: Annotated[str, StringConstraints(strip_whitespace=False)]
+    sec: str | None = None
+    filename: str | None = None
+    sheet: str | None = None
+    row: int | None = None
+
+
 class MasterSheetPage(Page[ShipmentRead]):
     pending_review: int = 0
     excel_sheets: list[MasterWorkbookSheet] = Field(default_factory=list)
+    reference_entries: list[MasterReferenceEntry] = Field(default_factory=list)
 
 
 class ShipmentExcelCell(Schema):
