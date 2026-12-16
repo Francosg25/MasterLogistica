@@ -329,8 +329,8 @@ def lock_invoice_for_movement(session, invoice_id):
     return row
 
 
-def invoice_line_reference():
-    registered = (
+def registered_invoice_reference():
+    return (
         select(func.min(func.nullif(func.trim(InvoiceLineIdentifier.raw_value), "")))
         .where(
             InvoiceLineIdentifier.invoice_line_id == InvoiceLine.id,
@@ -339,7 +339,12 @@ def invoice_line_reference():
         .correlate(InvoiceLine)
         .scalar_subquery()
     )
-    return func.coalesce(func.nullif(func.trim(Shipment.reference_raw), ""), registered)
+
+
+def invoice_line_reference():
+    return func.coalesce(
+        func.nullif(func.trim(Shipment.reference_raw), ""), registered_invoice_reference()
+    )
 
 
 def invoice_snapshot(session, row):

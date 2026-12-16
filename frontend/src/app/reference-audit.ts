@@ -22,7 +22,7 @@ const processes = new Set(["RM", "AF", "FG", "CR", "FA"]);
 const operations = new Set(["AE", "AI", "SE", "SI", "LI", "LE", "PI", "PE", "VI", "VE", "A3", "F4", "F5", "R1"]);
 const units = new Set(["M00", "M01", "M19", "M20", "M23", "M45", "M46", "M65"]);
 const departments = new Set(["PRJ", "MAT", "QUA", "MAI", "HUM", "FIX", "RAW", "CTM", "SCR"]);
-const shape = /^([A-Z]{2})([0-9])-([0-9]+)([A-Z0-9]{2})([0-9]{2})-([A-Z0-9]+)(?:-([A-Z]{3}))?(.*)$/;
+const shape = /^([A-Z]{2})([0-9])-([0-9]+)([A-Z0-9]{2})([0-9]{2})-([A-Z0-9]+(?:[-/,]M[0-9]{2})*)(?:-([A-Z]{3}))?(.*)$/;
 const suffix = /^(?:\.[1-9][0-9]*)?(?:\.(?:DMR|PFA|CS[0-9]+))?$/;
 const clean = (value: string) => value.normalize("NFKC").replace(/\s/gu, "").toUpperCase();
 
@@ -30,7 +30,8 @@ export function referenceFormatIssues(value: string): string[] {
   if (!value.trim()) return [];
   const normalized = clean(value);
   const issues: string[] = [];
-  if (normalized !== value) issues.push("Usa mayúsculas y elimina espacios o caracteres no estándar.");
+  const permittedSpacing = value.replace(/(M[0-9]{2})\s*([-/,])\s*(?=M[0-9]{2})/g, "$1$2");
+  if (normalized !== permittedSpacing) issues.push("Usa mayúsculas y elimina espacios o caracteres no estándar.");
   const parts = shape.exec(normalized);
   if (!parts) return [...issues, "No sigue la estructura RM3-0001SI26-M23-MAT."];
   const [, process, analyst, sequence, operation, , unit, department, ending] = parts;
@@ -38,7 +39,11 @@ export function referenceFormatIssues(value: string): string[] {
   if (!/^[1-8]$/.test(analyst)) issues.push("Número de analista no asignado en el catálogo vigente.");
   if (sequence.length !== 4 || !/[1-9]/.test(sequence)) issues.push("El consecutivo debe tener cuatro dígitos y ser mayor a cero.");
   if (!operations.has(operation)) issues.push("Modalidad no reconocida: " + operation + ".");
-  if (!units.has(unit)) issues.push("BU no incluida en la nomenclatura vigente: " + unit + ".");
+  const members = unit.split(/[-/,]/);
+  for (const member of members) {
+    if (!units.has(member)) issues.push("BU no incluida en la nomenclatura vigente: " + member + ".");
+  }
+  if (new Set(members).size !== members.length) issues.push("La BU está repetida dentro de la referencia.");
   if (!department || !departments.has(department)) issues.push(department ? "Departamento no reconocido: " + department + "." : "Falta el departamento usuario.");
   if (!suffix.test(ending)) issues.push("Distintivo no reconocido. Se admite .1, .2…, .DMR, .PFA o .CS seguido de números.");
   return issues;
@@ -51,7 +56,7 @@ export function referenceDuplicateKey(value: string): string {
   // Preserve BU, department and all movement/distinction suffixes.
   if (!parts || !suffix.test(parts[8])) return normalized;
   const [, process, analyst, sequence, operation, year, unit, department, ending] = parts;
-  return process + analyst + "-" + sequence.replace(/^0+(?=\d)/, "") + operation + year + "-" + unit + (department ? "-" + department : "") + ending;
+  return process + analyst + "-" + sequence.replace(/^0+(?=\d)/, "") + operation + year + "-" + [...new Set(unit.split(/[-/,]/))].sort().join("/") + (department ? "-" + department : "") + ending;
 }
 
 function location(entry: ReferenceEntry): string {

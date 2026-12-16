@@ -1784,10 +1784,10 @@ test("column fit, today shortcut and draft clearing work without saving", async 
 
 test("reference audit follows the official nomenclature and distinguishes movements", () => {
   const base = "RM3-0001SI26-M23-MAT";
-  for (const value of [base, base + ".1", base + ".DMR", base + ".PFA", base + ".CS1280", "CR8-0002F426-M00-CTM"]) {
+  for (const value of [base, base + ".1", base + ".DMR", base + ".PFA", base + ".CS1280", "CR8-0002F426-M00-CTM", "RM1-0040LI26-M19-M46-MAT.1", "RM1-0041LI26-M19 / M45 /M23-MAT.1"]) {
     expect(referenceFormatIssues(value)).toEqual([]);
   }
-  for (const value of ["PAQUETERIA", "RM3-1SI26-M23-MAT", "RM3-0001XX26-M23-MAT", "RM3-0001SI26-M99-MAT", "RM3-0001SI26-M23", base + ".ARRASTRE", "DR9-0001SI26-M23-MAT"]) {
+  for (const value of ["PAQUETERIA", "RM3-1SI26-M23-MAT", "RM3-0001XX26-M23-MAT", "RM3-0001SI26-M99-MAT", "RM3-0001SI26-M23", base + ".ARRASTRE", "DR9-0001SI26-M23-MAT", "RM1-0040LI26-M19/M99-MAT.1"]) {
     expect(referenceFormatIssues(value).length).toBeGreaterThan(0);
   }
   const entries = [base, base.toLowerCase(), base.replace("0001", "1"), base + ".1", base + ".DMR", ""]
@@ -1796,6 +1796,11 @@ test("reference audit follows the official nomenclature and distinguishes moveme
   expect([...audit.keys()]).toEqual(["0", "1", "2"]);
   expect(audit.get("0")?.duplicate).toBe(true);
   expect(audit.get("1")?.format).not.toEqual([]);
+  const shared = ["RM1-0040LI26-M19-M46-MAT.1", "RM1-0040LI26-M46 / M19-MAT.1", "RM1-0040LI26-M19-MAT.1"];
+  const sharedAudit = auditReferences(shared.map((reference, i) => ({ id: String(i), owner_id: "owner-1", master: "DENI", reference })));
+  expect([...sharedAudit.keys()]).toEqual(["0", "1"]);
+  expect(sharedAudit.get("0")?.format).toEqual([]);
+  expect(sharedAudit.get("1")?.duplicate).toBe(true);
 });
 
 test("reference warnings are exclusive to Inicio and the sheets remain uncluttered", async ({ page }) => {

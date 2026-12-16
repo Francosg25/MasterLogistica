@@ -22,6 +22,7 @@ from sqlalchemy import (
     union_all,
 )
 
+from app.analytics_units import UNASSIGNED, expand_units, split_money
 from app.api import DB, Actor, owned
 from app.auth import consolidated
 from app.finance import (
@@ -41,6 +42,7 @@ from app.finance import (
     invoice_line_reference,
     invoice_order,
     invoice_snapshot,
+    registered_invoice_reference,
     reporting_supplier,
 )
 from app.models import Invoice, InvoiceLine, Provision, ReconciliationLog, Shipment, Supplier
@@ -49,7 +51,6 @@ from app.references import EXCEL_OPERATIONS, OPERATIONS, canonical_operation
 from app.storage_types import QueryText
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["Analytics"])
-UNASSIGNED = "__unassigned__"
 FINANCE_ROLES = {"FINANCE", "MANAGER", "SUPER_ADMIN"}
 ZERO = Decimal("0")
 InvoiceBreakdown = Literal[
@@ -156,9 +157,11 @@ def grouped(session, facts, by, measures):
     return result
 
 
-def operations(session, user, start, stop, unit, operation, scope, company, reference):
+def operations(session, user, start, stop, unit, operation, scope, company, reference, units):
     facts = owned(
         select(
+            Shipment.id.label("shipment_id"),
+            Shipment.reference_raw.label("master_reference"),
             unit.label("business_unit"),
             operation.label("operation"),
             Shipment.status.label("status"),
@@ -177,11 +180,23 @@ def operations(session, user, start, stop, unit, operation, scope, company, refe
     if reference:
         facts = facts.add_columns(func.trim(Shipment.reference_raw).label("reference"))
         groups += ("reference",)
+    expanded = expand_units(
+        session,
+        facts.cte("operation_source"),
+        "shipment_id",
+        ("master_reference",),
+        "operation_units",
+    )
+    selected = (
+        select(expanded)
+        .where(*master_filters(expanded.c.business_unit, None, units, None))
+        .cte("operation_facts")
+    )
     return grouped(
         session,
-        facts.cte("operation_facts"),
+        selected,
         groups,
-        [func.count().label("operations")],
+        [func.count(selected.c.shipment_id.distinct()).label("operations")],
     )
 
 
@@ -201,6 +216,8 @@ def selected_invoice_lines(start, end, currency, unit, operation, scope, company
             InvoiceLine.id.label("line_id"),
             Invoice.id.label("invoice_id"),
             func.coalesce(line_reference, UNASSIGNED).label("reference"),
+            Shipment.reference_raw.label("master_reference"),
+            registered_invoice_reference().label("invoice_reference"),
             unit.label("business_unit"),
             operation.label("operation"),
             month_key(Invoice.accounting_period).label("month"),
@@ -232,27 +249,63 @@ def selected_invoice_lines(start, end, currency, unit, operation, scope, company
     return lines
 
 
-def invoice_facts(selected, end):
+def allocate_invoice_lines(session, lines, unit_filters, expose_unit=False):
+    expanded = expand_units(
+        session,
+        lines.cte("invoice_source"),
+        "line_id",
+        ("invoice_reference", "master_reference"),
+        "invoice_units",
+    )
+    selected = select(
+        *(column for column in expanded.c if column.key != "billed"),
+        split_money(session, expanded.c.billed, expanded.c.bu_position, expanded.c.bu_parts).label(
+            "billed"
+        ),
+    )
+    for values in unit_filters:
+        selected = selected.where(*master_filters(expanded.c.business_unit, None, values, None))
+    if expose_unit:
+        selected = selected.add_columns(expanded.c.business_unit.label("filter_value"))
+    return selected.cte("selected_invoice_lines")
+
+
+def invoice_facts(session, selected, end):
+    selected_ids = select(selected.c.line_id).distinct().subquery()
     allocations = (
         select(
             Allocation.invoice_line_id,
             func.sum(Allocation.invoice_allocated_amount).label("amount"),
         )
-        .join(selected, selected.c.line_id == Allocation.invoice_line_id)
+        .join(selected_ids, selected_ids.c.line_id == Allocation.invoice_line_id)
         .where(Allocation.period_month <= end)
         .group_by(Allocation.invoice_line_id)
         .subquery()
     )
     return (
-        select(selected, func.coalesce(allocations.c.amount, 0).label("applied"))
+        select(
+            selected,
+            split_money(
+                session,
+                func.coalesce(allocations.c.amount, 0),
+                selected.c.bu_position,
+                selected.c.bu_parts,
+            ).label("applied"),
+        )
         .outerjoin(allocations, allocations.c.invoice_line_id == selected.c.line_id)
         .cte("invoice_facts")
     )
 
 
-def provision_balance(session, user, end, currency, scope, company):
+def provision_balance(session, user, end, currency, scope, company, units):
+    unit, _ = dimensions()
     selected = finance_scope(
-        select(Provision.id, Provision.total_amount.label("total"))
+        select(
+            Provision.id,
+            Provision.total_amount.label("total"),
+            unit.label("business_unit"),
+            Shipment.reference_raw.label("master_reference"),
+        )
         .join(Shipment)
         .where(
             Provision.currency == currency,
@@ -280,6 +333,34 @@ def provision_balance(session, user, end, currency, scope, company):
     # SQLite uses floating point for Numeric expressions. Round to the ledger's
     # four decimals before classifying a fully applied provision on either engine.
     remaining = func.round(balance, 4)
+    if units:
+        balances = (
+            select(eligible, balance.label("balance"), used.label("used"))
+            .outerjoin(released, released.c.provision_id == eligible.c.id)
+            .cte("provision_balances")
+        )
+        expanded = expand_units(session, balances, "id", ("master_reference",), "provision_units")
+        positive = expanded.c.balance > 0
+        share = split_money(
+            session,
+            case((positive, expanded.c.balance), else_=literal(0)),
+            expanded.c.bu_position,
+            expanded.c.bu_parts,
+        )
+        return dict(
+            session.execute(
+                select(
+                    func.coalesce(func.sum(share), 0).label("balance"),
+                    func.count(case((positive, expanded.c.id)).distinct()).label("live"),
+                    func.count(
+                        case((positive & (expanded.c.used > 0), expanded.c.id)).distinct()
+                    ).label("partial"),
+                    func.count(case((~positive, expanded.c.id)).distinct()).label("settled"),
+                ).where(*master_filters(expanded.c.business_unit, None, units, None))
+            )
+            .mappings()
+            .one()
+        )
     return dict(
         session.execute(
             select(
@@ -318,7 +399,7 @@ def analytics_overview(
         raise HTTPException(422, "Selecciona un periodo de hasta 12 meses consecutivos.")
     check_period(from_month, to_month)
     unit, operation = dimensions()
-    scope = master_filters(unit, operation, business_unit, operation_code)
+    scope = master_filters(unit, operation, None, operation_code)
     reference = reference.strip()
     shipment_scope = (
         [*scope, Shipment.reference_raw.icontains(reference, autoescape=True)]
@@ -327,14 +408,25 @@ def analytics_overview(
     )
     stop = move_month(to_month, 1)
     operational = operations(
-        session, user, from_month, stop, unit, operation, shipment_scope, company, reference
+        session,
+        user,
+        from_month,
+        stop,
+        unit,
+        operation,
+        shipment_scope,
+        company,
+        reference,
+        business_unit,
     )
     financial = {}
     if with_invoices:
         lines = selected_invoice_lines(
             from_month, to_month, currency, unit, operation, scope, company, reference
         )
-        facts = invoice_facts(lines.cte("selected_invoice_lines"), to_month)
+        facts = invoice_facts(
+            session, allocate_invoice_lines(session, lines, [business_unit]), to_month
+        )
         financial = grouped(
             session,
             facts,
@@ -382,7 +474,7 @@ def analytics_overview(
             "provisions_scope": "all" if with_invoices else "own",
             "summary": line("total", ""),
             "provisions": provision_balance(
-                session, user, to_month, currency, shipment_scope, company
+                session, user, to_month, currency, shipment_scope, company, business_unit
             ),
             "trend": trend,
             "breakdowns": detail,
@@ -422,7 +514,8 @@ def analytics_invoice_page(session, query, columns):
     if bool(query.category) != bool(query.category_key):
         raise HTTPException(422, "Selecciona una categoría y un valor del desglose.")
     unit, operation = dimensions()
-    scope = master_filters(unit, operation, query.business_unit, query.operation_code)
+    scope = master_filters(unit, operation, None, query.operation_code)
+    unit_filters = [query.business_unit]
     lines = selected_invoice_lines(
         query.from_month,
         query.to_month,
@@ -433,7 +526,9 @@ def analytics_invoice_page(session, query, columns):
         query.company or query.company_code,
         query.reference.strip(),
     )
-    if query.category:
+    if query.category == "business_unit":
+        unit_filters.append([query.category_key])
+    elif query.category:
         lines = lines.where(lines.selected_columns[query.category] == query.category_key)
     if query.status:
         lines = lines.where(Invoice.status == query.status)
@@ -454,14 +549,18 @@ def analytics_invoice_page(session, query, columns):
     for field, values in columns.filters.items():
         if not values or field == key:
             continue
-        if field in INVOICE_AMOUNTS:
+        if field == "business_unit":
+            unit_filters.append(values)
+        elif field in INVOICE_AMOUNTS:
             amount_filters[field] = values
         else:
             value = analytics_column_value(session, lines, field)
             lines = lines.where(invoice_column_matches(session, value, values))
-    if key and key not in INVOICE_AMOUNTS:
+    if key and key not in INVOICE_AMOUNTS and key != "business_unit":
         lines = lines.add_columns(analytics_column_value(session, lines, key).label("filter_value"))
-    selected = lines.cte("selected_invoice_lines")
+    selected = allocate_invoice_lines(
+        session, lines, unit_filters, expose_unit=key == "business_unit"
+    )
     if key and key not in INVOICE_AMOUNTS and not amount_filters:
         return invoice_column_options(session, select(selected.c.filter_value), key)
 
@@ -516,15 +615,26 @@ def analytics_invoice_page(session, query, columns):
 
 
 def invoice_selection_totals(session, selected, end):
-    facts = invoice_facts(selected, end)
-    subtotals = (
+    facts = invoice_facts(session, selected, end)
+    # One line ID per actual invoice line, even if several BU slices were selected.
+    lines = (
         select(
             facts.c.invoice_id,
-            func.sum(facts.c.billed).label("net_amount"),
-            func.sum(facts.c.applied).label("applied_amount"),
-            func.aggregate_strings(cast(facts.c.line_id, String), ",").label("line_ids"),
+            facts.c.line_id,
+            func.sum(facts.c.billed).label("billed"),
+            func.sum(facts.c.applied).label("applied"),
         )
-        .group_by(facts.c.invoice_id)
+        .group_by(facts.c.invoice_id, facts.c.line_id)
+        .subquery()
+    )
+    subtotals = (
+        select(
+            lines.c.invoice_id,
+            func.sum(lines.c.billed).label("net_amount"),
+            func.sum(lines.c.applied).label("applied_amount"),
+            func.aggregate_strings(cast(lines.c.line_id, QueryText), ",").label("line_ids"),
+        )
+        .group_by(lines.c.invoice_id)
         .subquery()
     )
     net, applied = subtotals.c.net_amount, subtotals.c.applied_amount

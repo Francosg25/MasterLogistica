@@ -605,6 +605,9 @@
                     <div class="invoice-detail">
                       <h3>Referencias de {{ row.invoice_number }}</h3>
                       @if (row.selection) { <p><strong>Importe total de la factura</strong> {{ money(row.net_amount) }} {{ row.currency }}</p> }
+                      @if (row.selection && columnFilters()['business_unit']?.length) {
+                        <p class="hint">La selección incluye únicamente la parte correspondiente a las BU filtradas. Los importes por referencia de abajo son los originales de la factura.</p>
+                      }
                       @if (row.amount_basis === 'USD_AMOUNT') {<p>Base de conciliación: USD AMOUNT completo. Importes originales conservados en el registro de importación.</p><p>{{ row.source_data?.filename }} · {{ row.source_data?.sheet }} · Filas {{ row.source_data?.row_numbers?.join(', ') }}</p>}
                       @for (line of row.lines; track line.id) {
                         <p>

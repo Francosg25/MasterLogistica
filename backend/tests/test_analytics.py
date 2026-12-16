@@ -3,10 +3,11 @@ from decimal import Decimal
 from uuid import UUID
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import analytics
-from app.models import InvoiceLine, Shipment, Supplier
+from app.models import InvoiceLine, InvoiceLineIdentifier, Shipment, Supplier
 from tests.test_finance import api, invoice, provision
 from tests.test_integration import create_shipment
 from tests.test_integration import database as database
@@ -346,3 +347,146 @@ def test_pending_report_retains_legacy_reference_with_permission_scope(local_fin
     path = "/report?month=2026-10-01&q=" + shipment["reference_raw"]
     assert api(env, "get", path)["pending_invoices"][0]["reference"] == shipment["reference_raw"]
     assert not api(env, "get", path, role="one")["pending_invoices"]
+
+
+def shared_bu_case(env):
+    # A single real operation/line can belong to several BUs. Mimic imported
+    # references whose stored BU is just one of the members or a placeholder.
+    first = create_shipment(
+        env, company_code="MXG", business_unit="M19", ship_date="2027-02-05", reference_year=2027
+    )
+    second = create_shipment(
+        env, company_code="MXG", business_unit="M00", ship_date="2027-02-06", reference_year=2027
+    )
+    third = create_shipment(
+        env, company_code="MXG", business_unit="M19", ship_date="2027-02-07", reference_year=2027
+    )
+    provision(env, first, "1200", month="2027-02-01")
+    provision(env, second, "50", month="2027-02-01")
+    registered = invoice(
+        env,
+        first,
+        company_code="MXG",
+        number="BU-SHARED-TEST",
+        month="2027-02-01",
+        issue_date="2027-02-10",
+        lines=[
+            {"reference": row["reference_raw"], "charge_code": "FREIGHT", "net_amount": amount}
+            for row, amount in [(first, "1000"), (second, "100"), (third, "75")]
+        ],
+    )
+    refs = [
+        "RM1-0040LI27-M19-M46-MAT.1",
+        "RM1-0041LI27-M19 / M45 /M23-MAT.1",
+        "RM1-0042LI27-M19-MAT.1",
+    ]
+    with Session(env["admin_engine"]) as session, session.begin():
+        for row, ref in zip([first, second, third], refs, strict=True):
+            shipment = session.get(Shipment, UUID(row["id"]))
+            shipment.reference_raw = ref
+
+    period = {"start": "2027-02-01", "end": "2027-02-01"}
+    details_period = {"from_month": period["start"], "to_month": period["end"]}
+    data = overview(env, **period, reference="RM1-004")
+    assert data["summary"]["operations"] == 3
+    assert data["summary"]["billing"]["invoices"] == 1
+    assert Decimal(data["summary"]["billing"]["billed"]) == 1175
+    assert Decimal(data["summary"]["billing"]["applied"]) == 1050
+    assert Decimal(data["provisions"]["balance"]) == 200
+    units = by(data, "business_unit")
+    expected = {"M19": "608.3334", "M23": "33.3333", "M45": "33.3333", "M46": "500"}
+    assert set(units) == set(expected)
+    assert sum(Decimal(unit["billing"]["billed"]) for unit in units.values()) == 1175
+    assert sum(Decimal(unit["billing"]["applied"]) for unit in units.values()) == 1050
+    assert units["M19"]["operations"] == 3
+    assert (
+        units["M23"]["operations"] == units["M45"]["operations"] == units["M46"]["operations"] == 1
+    )
+    for unit, amount in expected.items():
+        billing = units[unit]["billing"]
+        assert Decimal(billing["billed"]) == Decimal(amount)
+        for filters in (
+            {"category": "business_unit", "category_key": unit},
+            {"columns": {"filters": {"business_unit": [unit]}}},
+        ):
+            details = invoice_details(env, **details_period, **filters)
+            assert details["total"] == 1
+            row = details["items"][0]
+            assert row["id"] == registered["id"]
+            assert Decimal(row["selection"]["net_amount"]) == Decimal(amount)
+            assert Decimal(row["selection"]["applied_amount"]) == Decimal(billing["applied"])
+        filtered = overview(env, **period, business_unit=unit, reference="RM1-004")
+        assert Decimal(filtered["summary"]["billing"]["billed"]) == Decimal(amount)
+        assert Decimal(filtered["provisions"]["balance"]) == (100 if unit in {"M19", "M46"} else 0)
+
+    options = invoice_details(env, **details_period, columns={"values_for": "business_unit"})
+    assert {item["value"] for item in options["values"]} == set(expected)
+    all_units = invoice_details(env, **details_period, business_unit=list(expected))
+    selection = all_units["items"][0]["selection"]
+    assert Decimal(selection["net_amount"]) == 1175
+    assert Decimal(selection["applied_amount"]) == 1050
+    assert len(selection["line_ids"]) == len(set(selection["line_ids"])) == 3
+    combined = overview(env, **period, business_unit=["M19", "M46"], reference="RM1-004")
+    assert combined["summary"]["operations"] == 3
+    assert Decimal(combined["summary"]["billing"]["billed"]) == Decimal("1108.3334")
+    assert combined["provisions"]["live"] == combined["provisions"]["partial"] == 1
+    assert Decimal(combined["provisions"]["balance"]) == 200
+    amount_options = invoice_details(
+        env,
+        **details_period,
+        columns={
+            "filters": {"business_unit": ["M45"]},
+            "values_for": "net_amount",
+        },
+    )
+    assert Decimal(amount_options["values"][0]["display"]) == Decimal("33.3333")
+    assert (
+        invoice_details(
+            env,
+            **details_period,
+            columns={
+                "filters": {
+                    "business_unit": ["M45"],
+                    "net_amount": [amount_options["values"][0]["value"]],
+                }
+            },
+        )["total"]
+        == 1
+    )
+
+
+def test_shared_invoice_without_linked_master_uses_original_reference(local_financial_environment):
+    env = local_financial_environment
+    shipment = create_shipment(env, company_code="MXG", business_unit="M00")
+    registered = invoice(env, shipment, company_code="MXG", amount="100.0001")
+    line_id = UUID(registered["lines"][0]["id"])
+    reference = "RM1-0041LI26-M19 / M45 /M23-MAT.1"
+    with Session(env["admin_engine"]) as session, session.begin():
+        session.get(InvoiceLine, line_id).shipment_id = None
+        identifier = session.scalar(
+            select(InvoiceLineIdentifier).where(
+                InvoiceLineIdentifier.invoice_line_id == line_id,
+                InvoiceLineIdentifier.kind == "REFERENCE",
+            )
+        )
+        identifier.raw_value = reference
+    data = overview(env, reference=reference)
+    assert data["summary"]["billing"]["invoices"] == 1
+    assert Decimal(data["summary"]["billing"]["billed"]) == Decimal("100.0001")
+    units = by(data, "business_unit")
+    assert set(units) == {"M19", "M23", "M45"}
+    assert Decimal(units["M19"]["billing"]["billed"]) == Decimal("33.3334")
+    assert Decimal(units["M23"]["billing"]["billed"]) == Decimal("33.3334")
+    assert Decimal(units["M45"]["billing"]["billed"]) == Decimal("33.3333")
+    detail = invoice_details(env, category="business_unit", category_key="M45")
+    assert Decimal(detail["items"][0]["selection"]["net_amount"]) == Decimal("33.3333")
+    assert detail["items"][0]["lines"][0]["reference"] == reference
+
+
+def test_shared_bu_allocation_is_exact_and_filters_the_same_slices(local_financial_environment):
+    shared_bu_case(local_financial_environment)
+
+
+@pytest.mark.integration
+def test_shared_bu_allocation_on_postgresql(environment):
+    shared_bu_case(environment)

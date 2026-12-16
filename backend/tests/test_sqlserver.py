@@ -19,7 +19,7 @@ from app.finance import lock_shipments
 from app.main import create_app
 from app.models import Supplier, User
 from app.runtime import check_database, check_pair
-from tests.test_analytics import split_invoice_case
+from tests.test_analytics import shared_bu_case, split_invoice_case
 from tests.test_finance import api, invoice, provision
 from tests.test_integration import create_shipment
 from tests.test_simple_consolidation import (
@@ -96,6 +96,7 @@ def test_sqlserver_production_workflows(settings, rsa_key, token_factory):
             }
             assert client.get("/health/ready").json() == {"status": "ready"}
             split_invoice_case(env)
+            shared_bu_case(env)
             consolidate_case(env)
 
             # Monthly cutoff, exact decimal values and transactions competing for the same provision.

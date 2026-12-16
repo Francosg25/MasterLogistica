@@ -1,6 +1,7 @@
 import { test, expect, Page } from "@playwright/test";
 import { demoCatalogs, demoOwners, masterDemoShipments } from "../src/app/demo";
 import { ReferenceEntry } from "../src/app/reference-audit";
+import { demoAnalytics, demoAnalyticsInvoices, metricBusinessUnits } from "../src/app/analytics-demo";
 import { demoReport, demoInvoices } from "../src/app/finance-demo";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -498,6 +499,33 @@ test("metrics filter menus stay inside a narrow viewport", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });
 
+test("metrics demo splits shared BU and preserves the original invoice", () => {
+  const reference = "RM1-0041LI26-M19 / M45 /M23-MAT.1";
+  expect(metricBusinessUnits("M00", reference)).toEqual(["M19", "M23", "M45"]);
+  expect(metricBusinessUnits("M19", "RM1-0040LI26-M19-M46-M19-MAT.1")).toEqual(["M19", "M46"]);
+  const invoice = demoInvoices[0];
+  const line = invoice.lines[0];
+  const original = { ...line };
+  try {
+    Object.assign(line, { reference, net_amount: "100", applied_amount: "50" });
+    const query = { from_month: "2026-10", to_month: "2026-10", currency: "USD" as const,
+      company: "", reference, business_unit: [], operation_code: [] };
+    const data = demoAnalytics(query);
+    expect(data.summary.billing).toMatchObject({ billed: "100.0000", applied: "50.0000", invoices: 1 });
+    expect(Object.fromEntries(data.breakdowns.business_unit.map(row => [row.key, row.billing?.billed]))).toEqual({
+      M19: "33.3334", M23: "33.3333", M45: "33.3333",
+    });
+    const filtered = demoAnalytics({ ...query, business_unit: ["M23", "M45"] });
+    expect(filtered.summary.billing).toMatchObject({ billed: "66.6666", applied: "33.3333", invoices: 1 });
+    const rows = demoAnalyticsInvoices({ ...query, business_unit: "", operation_code: "", company_code: "" },
+      { business_unit: ["M19", "M23", "M45"] }).rows;
+    expect(rows[0].selection).toMatchObject({ net_amount: "100.0000", line_ids: [line.id] });
+    expect(line.net_amount).toBe("100");
+  } finally {
+    Object.assign(line, original);
+  }
+});
+
 test("home shows per-master alert counters and a color-coded reference review dialog", async ({ page }) => {
   const deni = demoOwners.find(o => o.display_name === "DENI")!;
   const mag = demoOwners.find(o => o.display_name === "MAG")!;
@@ -507,6 +535,8 @@ test("home shows per-master alert counters and a color-coded reference review di
     { id: "deni-2", owner_id: deni.id, master: deni.display_name, reference: valid.toLowerCase(), sec: "11", row: 12 },
     { id: "deni-3", owner_id: deni.id, master: deni.display_name, reference: "RM3-0002XX26-M23-MAT", sec: "12", row: 13 },
     { id: "deni-4", owner_id: deni.id, master: deni.display_name, reference: valid + ".1", sec: "13", row: 14 },
+    { id: "deni-5", owner_id: deni.id, master: deni.display_name, reference: "RM1-0040LI26-M19-M46-MAT.1", sec: "14", row: 15 },
+    { id: "deni-6", owner_id: deni.id, master: deni.display_name, reference: "RM1-0041LI26-M19 / M45 /M23-MAT.1", sec: "15", row: 16 },
     { id: "mag-1", owner_id: mag.id, master: mag.display_name, reference: valid, sec: "3", row: 5 },
     { id: "mag-2", owner_id: mag.id, master: mag.display_name, reference: "RM1-0003XX26-M23-MAT", sec: "4", row: 6 },
   ];
