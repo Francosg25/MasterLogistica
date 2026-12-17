@@ -98,6 +98,16 @@ def account_case(env):
     assert result["counts"]["DUPLICATE"] == 2
     group = next(g for g in result["groups"] if g["invoice_number"] == "SHARED-ACCOUNT")
     assert group["account_update_count"] == 3
+    assert group["account_recovery_status"] == "READY"
+    assert result["account_summary"] == {
+        "distinct_accounts": 2,
+        "assigned_rows": 2,
+        "unassigned_rows": 1,
+        "recoverable_invoices": 1,
+        "recoverable_lines": 3,
+        "review_invoices": 0,
+        "complete_invoices": 0,
+    }
     assert len(group["rows"]) == 3
     assert [r["account_code"] for r in group["rows"]] == ["67110002", "67110002", "67130000"]
     # A changed total cannot enrich historical lines.
@@ -110,14 +120,27 @@ def account_case(env):
         payload(accounts_workbook(changed, ["67110002", "67130000", ""])),
     )
     assert all(g["account_update_count"] == 0 for g in mismatch["groups"])
+    assert mismatch["account_summary"]["review_invoices"] == 1
+    # A different source month must not prevent safe metadata-only recovery;
+    # no existing accounting period is moved.
+    corrected_month = [list(row) for row in rows]
+    for row in corrected_month:
+        row[6] = "NOVIEMBRE"
+    updated_file = payload(accounts_workbook(corrected_month, ["67110002", "67130000", ""]))
+    shifted = api(env, "post", "/import/preview", {**updated_file, "use_source_period": True})
+    assert shifted["account_summary"]["recoverable_lines"] == 3
     assert api(
-        env, "post", "/import/accounts/confirm", {**current, "selected": [group["key"]]}
+        env,
+        "post",
+        "/import/accounts/confirm",
+        {**updated_file, "use_source_period": True, "account_keys": [group["key"]]},
     ) == {"updated": 1, "lines": 3}
     after = {row["id"]: row for row in api(env, "get", "/invoices")["items"]}
     assert set(before) == set(after)
     for id_, prior in before.items():
         assert after[id_]["net_amount"] == prior["net_amount"]
         assert after[id_]["row_version"] == prior["row_version"]
+        assert after[id_]["accounting_period"] == prior["accounting_period"]
         assert [line["id"] for line in after[id_]["lines"]] == [
             line["id"] for line in prior["lines"]
         ]

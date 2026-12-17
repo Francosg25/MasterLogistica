@@ -74,6 +74,8 @@ class ImportRequest(Schema):
     company_map: Annotated[dict[str, str], Field(max_length=100)] = {}
     supplier_map: Annotated[dict[str, UUID], Field(max_length=1000)] = {}
     selected: Annotated[list[str], Field(max_length=100)] = []
+    # Account-only recovery can process the entire reviewed workbook in one pass.
+    account_keys: Annotated[list[str], Field(max_length=20000)] = []
 
 
 def reference_key(value):
@@ -130,27 +132,28 @@ def allocate_shared_rows(rows, issues):
     return expanded
 
 
-def recover_accounts(invoice, booked, preview_rows, period):
+def recover_accounts(invoice, booked, preview_rows):
     """Recover metadata only when every booked line agrees with the source.
 
     Never replace an existing account or infer a split for an older invoice.
     Lines with the same financial signature must have the same account.
+    The accounting period can differ from the source month: enrichment never
+    changes it. None indicates a mismatch; an empty list means already assigned.
     """
     if (
         not invoice
         or invoice.currency != "USD"
         or (invoice.source_data or {}).get("amount_basis") != "USD_AMOUNT"
-        or invoice.accounting_period != period
         or len(booked) != len(preview_rows)
     ):
-        return []
+        return None
     incoming, stored = defaultdict(list), defaultdict(list)
     for row in preview_rows:
         if row["issue_date"] != invoice.issue_date.isoformat():
-            return []
+            return None
         match = row["reference_match"]
         if match["status"] != "MATCHED" or row["usd_amount"] is None:
-            return []
+            return None
         signature = (
             match["shipment_id"],
             row["charge_code"],
@@ -162,16 +165,16 @@ def recover_accounts(invoice, booked, preview_rows, period):
         signature = (str(line.shipment_id), line.charge_code, line.net_amount, line.tax_amount)
         stored[signature].append((line.id, account))
     if incoming.keys() != stored.keys():
-        return []
+        return None
     updates = []
     for signature, accounts in incoming.items():
         lines = stored[signature]
         if len(accounts) != len(lines) or len(set(accounts)) != 1:
-            return []
+            return None
         account = accounts[0]
         for line_id, current in lines:
             if current and account != current:
-                return []
+                return None
             if account and not current:
                 updates.append((line_id, account))
     return updates
@@ -358,18 +361,11 @@ def prepare(data, session, request):
             )
         previous = existing.get((company, supplier_id, number))
         duplicate = previous is not None
-        if (
-            duplicate
-            and not issues
-            and not outside
-            and any(r["account_code"] for r in preview_rows)
-        ):
-            period = (
-                date(int(year[1]), next(iter(source_months)), 1)
-                if data.use_source_period
-                else data.period_month
-            )
-            recovery[key] = (previous, period)
+        has_account = any(r["account_code"] for r in preview_rows)
+        if duplicate and not issues and has_account:
+            # Recording originally used the selected accounting month. The Excel
+            # month need not match it for a metadata-only recovery.
+            recovery[key] = previous
         if not issues and not duplicate and not outside:
             try:
                 payloads[key] = InvoiceCreate(
@@ -413,6 +409,7 @@ def prepare(data, session, request):
                 ),
                 evidence=rows,
                 account_update_count=0,
+                account_recovery_status="REVIEW" if duplicate and has_account else None,
                 account_updates=[],
                 previous_invoice_id=previous.id if previous else None,
             )
@@ -431,7 +428,7 @@ def prepare(data, session, request):
             )
     # Load only relevant existing invoice lines, in bounded queries (SQL Server
     # limits the number of parameters). New imports do not scan historical lines.
-    ids = list({invoice.id for invoice, _ in recovery.values()})
+    ids = list({invoice.id for invoice in recovery.values()})
     booked = defaultdict(list)
     for offset in range(0, len(ids), 500):
         for line, account in session.execute(
@@ -442,10 +439,12 @@ def prepare(data, session, request):
             booked[line.invoice_id].append((line, account))
     for group in groups:
         if group["key"] in recovery:
-            previous, period = recovery[group["key"]]
-            updates = recover_accounts(previous, booked[previous.id], group["rows"], period)
-            group["account_updates"] = updates
-            group["account_update_count"] = len(updates)
+            previous = recovery[group["key"]]
+            updates = recover_accounts(previous, booked[previous.id], group["rows"])
+            if updates is not None:
+                group["account_updates"] = updates
+                group["account_update_count"] = len(updates)
+                group["account_recovery_status"] = "READY" if updates else "COMPLETE"
     return parsed, groups, payloads
 
 
@@ -466,6 +465,15 @@ def preview(data: ImportRequest, session: DB, user: FinanceWriter, request: Requ
         sha256=parsed["sha256"],
         row_count=len(parsed["rows"]),
         invoice_count=len(groups),
+        account_summary=dict(
+            distinct_accounts=len({r["account_code"] for r in parsed["rows"] if r["account_code"]}),
+            assigned_rows=sum(bool(r["account_code"]) for r in parsed["rows"]),
+            unassigned_rows=sum(not r["account_code"] for r in parsed["rows"]),
+            recoverable_invoices=sum(g["account_recovery_status"] == "READY" for g in groups),
+            recoverable_lines=sum(g["account_update_count"] for g in groups),
+            review_invoices=sum(g["account_recovery_status"] == "REVIEW" for g in groups),
+            complete_invoices=sum(g["account_recovery_status"] == "COMPLETE" for g in groups),
+        ),
         reference_counts=reference_counts,
         available_periods=[
             dict(
@@ -573,11 +581,13 @@ def confirm(data: ImportRequest, session: DB, user: FinanceWriter, request: Requ
 @router.post("/accounts/confirm")
 def confirm_accounts(data: ImportRequest, session: DB, user: FinanceWriter, request: Request):
     """Explicitly restore missing accounts without modifying invoice amounts or periods."""
-    if not data.selected or len(set(data.selected)) != len(data.selected):
-        raise HTTPException(422, "Selecciona de 1 a 100 facturas distintas por lote")
+    keys = data.account_keys or data.selected
+    selected = set(keys)
+    if (data.selected and data.account_keys) or not keys or len(selected) != len(keys):
+        raise HTTPException(422, "Selecciona facturas distintas para recuperar sus cuentas")
     parsed, groups, _ = prepare(data, session, request)
-    candidates = [g for g in groups if g["key"] in set(data.selected)]
-    if len(candidates) != len(data.selected) or any(not g["account_updates"] for g in candidates):
+    candidates = [g for g in groups if g["key"] in selected]
+    if len(candidates) != len(selected) or any(not g["account_updates"] for g in candidates):
         raise HTTPException(
             409,
             "Las cuentas cambiaron o no coinciden con las líneas registradas. Actualiza la revisión.",

@@ -11,13 +11,14 @@ interface ImportRow { row: number; reference: string; charge_code: string; accou
 interface ImportGroup {
   key: string; invoice_number: string; supplier_name: string; source_supplier: string;
   source_company: string; company: string; status: string; usd_amount: string; issues: string[];
-  source_periods?: string[]; supplier_action?: string; account_update_count?: number;
+  source_periods?: string[]; supplier_action?: string; account_update_count?: number; account_recovery_status?: "READY" | "COMPLETE" | "REVIEW" | null;
   rows: ImportRow[];
 }
 interface Preview {
   sheet: string; row_count: number; invoice_count: number; counts: Record<string, number>;
   companies: string[]; suppliers: string[]; groups: ImportGroup[];
   reference_counts?: Record<string, number>;
+  account_summary?: { distinct_accounts: number; assigned_rows: number; unassigned_rows: number; recoverable_invoices: number; recoverable_lines: number; review_invoices: number; complete_invoices: number };
   available_periods?: { period_month: string; row_count: number; invoice_count: number }[];
 }
 
@@ -71,6 +72,7 @@ export class InvoiceImportComponent {
   found = computed(() => this.preview()?.groups.filter(group => this.groupFound(group)) ?? []);
   ready = computed(() => this.preview()?.groups.filter(group => group.status === "READY").sort((a, b) => (a.source_periods?.[0] ?? "").localeCompare(b.source_periods?.[0] ?? "") || a.key.localeCompare(b.key)) ?? []);
   accountsReady = computed(() => this.preview()?.groups.filter(group => !!group.account_update_count) ?? []);
+  accountLinesReady = computed(() => this.accountsReady().reduce((sum, group) => sum + (group.account_update_count ?? 0), 0));
   pendingInvoices = computed(() => this.preview()?.groups.filter(group => group.status === "REVIEW") ?? []);
   matchesFilter(group: ImportGroup, filter: string): boolean {
     if (filter === "FOUND") return this.groupFound(group) && group.status !== "DUPLICATE";
@@ -172,7 +174,7 @@ export class InvoiceImportComponent {
     try {
       const result = await this.api.request<Preview>("/finance/import/preview", "POST", this.payload());
       this.preview.set(result);
-      if (firstAnalysis) this.filter.set(this.count("FOUND") ? "FOUND" : this.count("DUPLICATE") ? "DUPLICATE" : "UNMATCHED");
+      if (firstAnalysis) this.filter.set(this.accountsReady().length ? "DUPLICATE" : this.count("FOUND") ? "FOUND" : this.count("DUPLICATE") ? "DUPLICATE" : "UNMATCHED");
       this.stale.set(false);
       this.offset.set(0);
     } catch (e) { this.error.set(this.message(e)); }
@@ -212,12 +214,10 @@ export class InvoiceImportComponent {
     let count = 0;
     let failure = "";
     try {
-      for (let i = 0; i < keys.length; i += 100) {
-        const result = await this.api.request<{ updated: number }>("/finance/import/accounts/confirm", "POST", this.payload(keys.slice(i, i + 100)));
-        count += result.updated;
-        this.notice.set(`Recuperando cuentas de ${count} de ${keys.length} facturas…`);
-      }
-      this.notice.set(`Cuentas recuperadas en ${count} facturas, sin alterar importes ni periodos.`);
+      this.notice.set(`Recuperando cuentas de ${keys.length} ${keys.length === 1 ? "factura" : "facturas"}…`);
+      const result = await this.api.request<{ updated: number; lines: number }>("/finance/import/accounts/confirm", "POST", { ...this.payload(), account_keys: keys });
+      count = result.updated;
+      this.notice.set(`Cuentas recuperadas en ${count} ${count === 1 ? "factura" : "facturas"}, sin alterar importes ni periodos.`);
     } catch (e) {
       failure = `${count} facturas actualizadas. ${this.message(e)}`;
       this.notice.set("");
@@ -225,6 +225,7 @@ export class InvoiceImportComponent {
       this.setBusy(false);
       if (count) this.imported.emit(this.month);
       await this.analyze();
+      if (!failure && !this.stale() && !this.ready().length && !this.pendingInvoices().length && !this.accountsReady().length) this.pending = false;
       if (failure) this.error.set(failure);
     }
   }

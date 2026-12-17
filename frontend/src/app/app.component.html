@@ -60,7 +60,7 @@
       @if (section() === 'analytics' || (section() === 'invoices' && invoiceSelection())) {
         <div [hidden]="section() !== 'analytics'">
           @defer (on immediate) {
-            <logistics-analytics [catalogs]="catalog()!" [demo]="demo()" (reportOpened)="openMonthlyReport($event)" (invoicesOpened)="openAnalyticsInvoices($event)" />
+            <logistics-analytics [catalogs]="catalog()!" [demo]="demo()" [canRecoverAccounts]="user()?.role === 'FINANCE' || user()?.role === 'SUPER_ADMIN'" (accountImportOpened)="changeSection('consolidate')" (reportOpened)="openMonthlyReport($event)" (invoicesOpened)="openAnalyticsInvoices($event)" />
           } @loading (after 150ms) {
             <p class="table-loading" role="status">Abriendo métricas…</p>
           } @error {

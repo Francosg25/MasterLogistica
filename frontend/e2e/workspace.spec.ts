@@ -627,14 +627,19 @@ test("home counters refresh after a linked Excel update", async ({ page }) => {
   await expect(page.getByRole("dialog",{name:"Avisos de DENI"})).toContainText("REFERENCIA EXTRAÑA");
 });
 
-test("metrics defaults to inbound/outbound and opens the account-specific invoice view", async ({ page }) => {
+test("metrics keeps flow last and opens the account-specific invoice view", async ({ page }) => {
   await setup(page);
   await setupMetrics(page);
   await page.route("**/api/v1/analytics/invoices/query?*", route => route.fulfill({
     json: { items: [demoInvoices[0]], total: 1, limit: 20, offset: 0 },
   }));
   await navigate(page, "Métricas");
-  await expect(page.getByRole("button", { name: "Por flujo", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const categories = page.getByRole("group", { name: "Desglosar por" });
+  const flowButton = page.getByRole("button", { name: "Por flujo", exact: true });
+  await expect(page.getByRole("button", { name: "Por BU", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(categories.getByRole("button").last()).toHaveText("Por flujo");
+  await flowButton.click();
+  await expect(flowButton).toHaveAttribute("aria-pressed", "true");
   const flow = page.getByRole("region", { name: "Tabla de desglose" });
   await expect(flow).toContainText("INBOUND (IMPO)");
   await expect(flow).toContainText("OUTBOUND (EXPO)");
@@ -647,4 +652,47 @@ test("metrics defaults to inbound/outbound and opens the account-specific invoic
   await accounts.getByRole("button", { name: "Ver facturas de cuenta 67110002" }).click();
   expect((await invoices).postDataJSON()).toEqual({ filters: { account_code: ["67110002"] } });
   await expect(page.getByRole("group", { name: "Filtros activos" })).toContainText("Cuenta contable 67110002");
+});
+
+test("metrics links to AE recovery for invoices that were already consolidated", async ({ page }) => {
+  await setup(page);
+  await setupMetrics(page);
+  let recovered = false;
+  await page.route("**/api/v1/finance/import/preview", route => route.fulfill({
+    json: {
+      sheet: "CONSOLIDADO 2026", row_count: 1, invoice_count: 1,
+      counts: { READY: 0, REVIEW: 0, DUPLICATE: 1, OUTSIDE: 0 },
+      companies: ["MXG"], suppliers: ["DEMO"],
+      account_summary: {
+        distinct_accounts: 1, assigned_rows: 1, unassigned_rows: 0,
+        recoverable_invoices: recovered ? 0 : 1, recoverable_lines: recovered ? 0 : 1,
+        review_invoices: 0, complete_invoices: recovered ? 1 : 0,
+      },
+      groups: [{
+        key: "old-invoice", invoice_number: "OLD-1", supplier_name: "Demo", source_supplier: "DEMO",
+        source_company: "MXG", company: "MXG", status: "DUPLICATE", usd_amount: "100", issues: [],
+        account_update_count: recovered ? 0 : 1, account_recovery_status: recovered ? "COMPLETE" : "READY",
+        source_periods: ["2026-10-01"],
+        rows: [{ row: 2, reference: row.reference_raw, charge_code: "FREIGHT", account_code: "67110002",
+          usd_amount: "100", issue_date: "2026-10-01", reference_match: { status: "MATCHED" } }],
+      }],
+    },
+  }));
+  await page.route("**/api/v1/finance/import/accounts/confirm", route => {
+    expect(route.request().postDataJSON().account_keys).toEqual(["old-invoice"]);
+    recovered = true;
+    return route.fulfill({ json: { updated: 1, lines: 1 } });
+  });
+  await navigate(page, "Métricas");
+  await page.getByRole("button", { name: "Actualizar cuentas desde Excel" }).click();
+  await expect(page.getByRole("heading", { name: "Consolidar facturas", exact: true })).toBeVisible();
+  await page.getByLabel("Archivo consolidado (.xlsx)").setInputFiles({
+    name: "consolidado.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from("synthetic upload; parser tested on backend"),
+  });
+  await expect(page.getByLabel("Revisión de cuentas contables")).toContainText("1 cuenta en el Excel");
+  await expect(page.getByRole("button", { name: "Consolidar 0 facturas" })).toBeDisabled();
+  await page.getByRole("button", { name: "Recuperar cuentas AE (1)" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Cuentas recuperadas en 1 factura" })).toBeVisible();
+  await expect(page.getByLabel("Revisión de cuentas contables")).toContainText("ya tiene sus cuentas registradas");
 });

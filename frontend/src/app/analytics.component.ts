@@ -11,12 +11,12 @@ import { SortDirection, SortHeaderComponent } from "./sort-header.component";
 import { Catalogs, OPERATIONS, STATUS } from "./types";
 
 const fields = [
-  { id: "direction", title: "Por flujo" },
   { id: "business_unit", title: "Por BU" },
   { id: "operation", title: "Por operación" },
   { id: "reference", title: "Por referencia" },
   { id: "concept", title: "Por concepto" },
   { id: "supplier", title: "Por proveedor" },
+  { id: "direction", title: "Por flujo" },
 ] satisfies { id: Breakdown; title: string }[];
 const dimensionTitles: Record<Breakdown, string> = {
   business_unit: "Unidad de negocio", operation: "Tipo de operación", reference: "Referencia",
@@ -47,6 +47,8 @@ const defaults: AnalyticsQuery = {
 export class AnalyticsComponent implements OnInit, OnDestroy {
   @Input({ required: true }) catalogs!: Catalogs;
   @Input() demo = false;
+  @Input() canRecoverAccounts = false;
+  @Output() accountImportOpened = new EventEmitter<void>();
   @Output() reportOpened = new EventEmitter<string>();
   @Output() invoicesOpened = new EventEmitter<InvoiceSelection>();
 
@@ -63,7 +65,7 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   readonly data = signal<AnalyticsOverview | null>(null);
   readonly loading = signal(true);
   readonly error = signal("");
-  readonly dimension = signal<Breakdown>("direction");
+  readonly dimension = signal<Breakdown>("business_unit");
   readonly view = signal<"billing" | "operations">("billing");
   readonly sort = signal<"billing" | "operations">("billing");
   readonly sortDirection = signal<SortDirection>("desc");
@@ -248,7 +250,7 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
       const { from_month, to_month, reference } = this.applied();
       this.filters.patchValue({ from_month, to_month, reference });
       if (referenceChanged && reference) this.selectDimension("reference");
-      if (!this.tabs().some(tab => tab.id === this.dimension())) this.selectDimension("direction");
+      if (!this.tabs().some(tab => tab.id === this.dimension())) this.selectDimension("business_unit");
       this.showAllAccounts.set(false);
       this.clearTableFilters();
       this.selectedMonth.set("");

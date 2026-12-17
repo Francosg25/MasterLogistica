@@ -312,7 +312,12 @@
               @if (accounts().length > 5) {
                 <button class="button secondary" type="button" [attr.aria-expanded]="showAllAccounts()" (click)="showAllAccounts.update(toggleAccountRows)">{{ showAllAccounts() ? 'Mostrar menos' : 'Ver las ' + count(accounts().length) + ' cuentas' }}</button>
               }
-              @if (unassignedAccount()) { <p>Para completar cuentas históricas, vuelve a cargar el consolidado en Facturas y utiliza Recuperar cuentas AE.</p> }
+              @if (unassignedAccount()) {
+                <p>Las facturas sin cuenta conservan su importe. Si se importaron antes de registrar ACCOUNT (AE), carga el consolidado original para completar las cuentas sin duplicar facturas.</p>
+                @if (canRecoverAccounts && !demo) {
+                  <button class="button secondary" type="button" (click)="accountImportOpened.emit()"><app-icon name="upload" /> Actualizar cuentas desde Excel</button>
+                }
+              }
             </footer>
           } @else { <p class="trend-empty">Sin facturas en la selección.</p> }
         </section>
