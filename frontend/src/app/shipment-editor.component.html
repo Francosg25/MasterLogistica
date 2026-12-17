@@ -101,12 +101,14 @@
                       } @else if (field.max === 10000) {
                         <textarea [formControl]="fieldControl(field)" [attr.aria-label]="field.label" [attr.maxlength]="field.max" rows="2"></textarea>
                       } @else if (field.kind === 'unit' || field.kind === 'choice' || field.kind === 'operation') {
-                        <select [formControl]="fieldControl(field)" [attr.aria-label]="field.label" [attr.aria-required]="fieldRequired(field)">
+                        <select [formControl]="fieldControl(field)" [attr.aria-label]="field.label" [attr.aria-required]="fieldRequired(field)"
+                          (change)="field.kind === 'operation' && suggestDirection($any($event.target).value)">
                           <option value="">{{ fieldRequired(field) ? 'Selecciona una opción' : 'Sin asignar' }}</option>
                           @for (option of fieldOptions(field); track option.value) { <option [value]="option.value">{{ option.label }}</option> }
                         </select>
                       } @else {
-                        <input [formControl]="fieldControl(field)" [type]="field.kind === 'date' ? 'date' : 'text'" [attr.aria-label]="field.label" [attr.aria-required]="fieldRequired(field)" [attr.list]="fieldList(field)" [attr.maxlength]="field.max ?? null" [placeholder]="field.key === 'reference_raw' && !shipment() ? 'Automática si lo dejas vacío' : ''" />
+                        <input [formControl]="fieldControl(field)" [type]="field.kind === 'date' ? 'date' : 'text'" [attr.aria-label]="field.label" [attr.aria-required]="fieldRequired(field)" [attr.list]="fieldList(field)" [attr.maxlength]="field.max ?? null" [placeholder]="field.key === 'reference_raw' && !shipment() ? 'Automática si lo dejas vacío' : ''"
+                          (input)="field.key === 'reference_raw' && suggestReference($any($event.target).value)" />
                       }
                       @if (submitted && fieldControl(field).invalid) { <small class="field-error">Revisa {{ field.label }}{{ fieldRequired(field) ? ': campo obligatorio' : '' }}.</small> }
                     </label>

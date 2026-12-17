@@ -16,13 +16,13 @@ import {
   viewChild,
 } from "@angular/core";
 import { ApiError, ApiService } from "./api.service";
-import { missingFields, NewRow, newRowDefaults, RowPatch } from "./master-new-row";
-import { Shipment, STATUS, Supplier, OPERATIONS, masterOperationValue, masterStatusValue, supplierValues } from "./types";
+import { missingFields, NewRow, newRowDefaults, operationDirection, RowPatch } from "./master-new-row";
+import { Shipment, STATUS, Supplier, OPERATIONS, MASTER_TYPES, masterOperationValue, masterStatusValue, supplierValues } from "./types";
 import { MasterPracticeService } from "./master-practice.service";
 import { IconComponent } from "./icon.component";
 import { ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { ColumnResizeHandleComponent } from "./column-resize-handle.component";
-import { CELL_FILL_PREFIX, masterOptions, masterValue, shipmentValues } from "./master-layout";
+import { CELL_FILL_PREFIX, defaultOwner, masterOptions, masterValue, shipmentValues } from "./master-layout";
 import { MasterField, MasterLayout } from "./types";
 import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
 import { WorkbookSheetRow } from "./master-workbook";
@@ -33,6 +33,10 @@ type SheetRow = SavedRow | NewRow;
 const SPARE_ROWS = 3;
 const GROW_BY = 20;
 const MAX_NEW_ROWS = 10000;
+const ROW_LINKS = [
+  ["reference_raw", "Reference"], ["company_code", "Empresa"],
+  ["business_unit", "BU"], ["operation_code", "TYPE"],
+] as const;
 type Changes = Record<string, Record<string, string | null>>;
 interface Position {
   row: number;
@@ -92,6 +96,7 @@ export class MasterSheetComponent implements OnDestroy {
   suppliers = input<Supplier[]>([]);
   businessUnits = input<string[]>([]);
   masterName = input("");
+  readonly owner = computed(() => defaultOwner(this.layout(), this.masterName()));
   opened = output<Shipment>();
   activity = output<Shipment>();
   updated = output<Shipment>();
@@ -419,6 +424,19 @@ export class MasterSheetComponent implements OnDestroy {
     const row = this.rows()[this.active().row];
     return row ? this.display(row, this.activeColumn()) : "";
   });
+  readonly rowLinks = computed(() => {
+    const row = this.currentRow();
+    if (!row || this.workbookView() || !this.layout()) return [];
+    const pending = this.isNew(row) && !!this.drafts()[row.id];
+    return ROW_LINKS.flatMap(([key, label]) => {
+      const col = this.columns().findIndex(column => column.key === key);
+      if (col < 0) return [];
+      const value = this.display(row, this.columns()[col]);
+      const missing = pending && !value && key !== "reference_raw";
+      const address = this.letter(col) + (this.active().row + 1);
+      return [{ key, col, label, value, missing, address }];
+    });
+  });
   readonly activeFill = computed(() => {
     const row = this.rows()[this.active().row];
     return row ? this.cellFill(row, this.activeColumn()) : null;
@@ -449,9 +467,11 @@ export class MasterSheetComponent implements OnDestroy {
     const patch = this.drafts()[row.id];
     if (patch && column.key in patch) return String(patch[column.key] ?? "");
     if (this.isNew(row) && patch) {
-      if (column.key === "master.owner") return this.masterName();
-      if (column.key === "business_unit" || column.key === "operation_code")
-        return newRowDefaults(patch, this.businessUnits())[column.key] ?? "";
+      if (column.key === "master.owner") return this.owner();
+      if (column.key === "business_unit" || column.key === "operation_code" || column.key === "master.io") {
+        const defaults = newRowDefaults(patch, this.businessUnits());
+        return column.key === "master.io" ? operationDirection(patch["operation_code"] ?? defaults["operation_code"] ?? "") : defaults[column.key] ?? "";
+      }
     }
     return this.storedValue(row, column);
   }
@@ -462,7 +482,7 @@ export class MasterSheetComponent implements OnDestroy {
       const name = column.key === "carrier_broker_id" ? row.carrier_broker_name : row.shipping_line_name;
       return String(row[column.key as keyof Shipment] || name || "");
     }
-    return masterValue(row, column.key, this.masterName());
+    return masterValue(row, column.key, this.owner());
   }
   isExcelValue(row: SheetRow, column: Column): boolean {
     return !this.isNew(row) && !("values" in row) && !!row.excel_cells && Object.hasOwn(row.excel_cells, column.key);
@@ -474,7 +494,11 @@ export class MasterSheetComponent implements OnDestroy {
   private formatValue(value: string, column: Column, literal: boolean): string {
     if (!literal) {
       if (column.kind === "status") return STATUS[value] ?? value;
-      if (column.key === "operation_code") return OPERATIONS[masterOperationValue(value)] ?? value;
+      if (column.key === "operation_code") {
+        const code = masterOperationValue(value);
+        if (this.layout() && Object.hasOwn(MASTER_TYPES, code)) return MASTER_TYPES[code];
+        return OPERATIONS[code] ?? value;
+      }
       if (column.kind === "supplier") return this.supplierNames().get(value) ?? value;
     }
     if (column.kind === "date" || column.key === "master.customs_appointment") {
@@ -568,6 +592,7 @@ export class MasterSheetComponent implements OnDestroy {
   }
   pick(row: number, col: number, extend = false): void {
     if (!this.columns()[col] || !this.commit() || !this.ensureSpace(row) || !this.rows()[row]) return;
+    if (!this.isActive(row, col)) this.notice.set("");
     this.active.set({ row, col });
     if (!extend) this.anchor.set({ row, col });
     this.focus();
@@ -763,10 +788,9 @@ export class MasterSheetComponent implements OnDestroy {
     else if (control?.type === "text") control.setSelectionRange(control.value.length, control.value.length);
   }
   columnOptions(column: Column): { value: string; label: string }[] {
-    return masterOptions(column, this.businessUnits());
+    return masterOptions(column, this.businessUnits(), !!this.layout());
   }
   currentOption(column: Column): string | null {
-    if (column.kind === "operation" || column.key === "company_code") return null;
     return this.editValue && !this.columnOptions(column).some(option => option.value === this.editValue) ? this.editValue : null;
   }
   private normalize(raw: string, column: Column): string | null {
@@ -887,6 +911,7 @@ export class MasterSheetComponent implements OnDestroy {
     if (!cell) return true;
     const record = this.rows()[cell.row], column = this.columns()[cell.col];
     if (this.editValue === this.value(record, column) ||
+        (column.kind === "operation" && this.editValue === masterOperationValue(this.value(record, column))) ||
         (!this.columnOptions(column).length && this.editValue === this.display(record, column))) {
       this.editing.set(null);
       return true;
@@ -1232,7 +1257,7 @@ export class MasterSheetComponent implements OnDestroy {
           col: start.col + width - 1,
         });
         this.notice.set(
-          `${cells.length} celdas pegadas. Pendientes de guardar.`,
+          cells.length === 1 ? "1 celda pegada. Pendiente de guardar." : `${cells.length} celdas pegadas. Pendientes de guardar.`,
         );
         this.focus();
       }
@@ -1355,6 +1380,7 @@ export class MasterSheetComponent implements OnDestroy {
     for (const slot of additions) {
       const patch = drafts[slot.id];
       const values = { ...newRowDefaults(patch, this.businessUnits()), ...patch };
+      if (this.owner() !== this.masterName() && !("master.owner" in patch)) values["master.owner"] = this.owner();
       const missing = missingFields(values);
       if (missing.length || this.blocked().has(slot.id)) {
         const index = this.rows().indexOf(slot);

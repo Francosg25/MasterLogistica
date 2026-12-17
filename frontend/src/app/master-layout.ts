@@ -1,10 +1,19 @@
-import { Catalogs, MasterData, MasterField, MasterLayout, OPERATIONS, Owner, Shipment, ShipmentValues } from "./types";
+import { Catalogs, MasterData, MasterField, MasterLayout, MASTER_TYPES, OPERATIONS, Owner, Shipment, ShipmentValues } from "./types";
 
 export const CELL_FILL_PREFIX = "cell_fills.";
 
-export function masterOptions(field: MasterField, businessUnits: string[] = []): { value: string; label: string }[] {
+export function defaultOwner(layout: MasterLayout | null, name: string): string {
+  // A custom account can use the same column layout as a named master.
+  return layout?.owner_name && layout.code === name.trim().toUpperCase() ? layout.owner_name : name;
+}
+
+export function operationLabel(code: string, excel: boolean): string {
+  return excel && Object.hasOwn(MASTER_TYPES, code) ? MASTER_TYPES[code] : `${code} · ${OPERATIONS[code] || code}`;
+}
+
+export function masterOptions(field: MasterField, businessUnits: string[] = [], excel = false): { value: string; label: string }[] {
   if (field.kind === "unit") return businessUnits.map(value => ({ value, label: value }));
-  if (field.kind === "operation") return Object.entries(OPERATIONS).map(([value, label]) => ({ value, label: `${value} · ${label}` }));
+  if (field.kind === "operation") return Object.keys(OPERATIONS).map(value => ({ value, label: operationLabel(value, excel) }));
   return field.options ?? [];
 }
 

@@ -31,7 +31,7 @@
       readOnly()
         ? "Solo lectura"
         : dirtyCount()
-          ? cellCount() + " celdas sin guardar"
+          ? (cellCount() === 1 ? "1 celda sin guardar" : cellCount() + " celdas sin guardar")
           : "Sin cambios pendientes"
     }}</span>
   </div>
@@ -139,6 +139,20 @@
           <span>Máx. <strong>{{ selectionNumber.format(stats.max) }}</strong></span>
         }
       </span>
+    } @else if (rowLinks().length) {
+      <div class="sheet-row-links" role="group" aria-label="Ir a una columna de la fila actual">
+        @for (link of rowLinks(); track link.key) {
+          <button type="button" [class.missing]="link.missing" [disabled]="saving()"
+            [attr.aria-current]="active().col === link.col ? 'true' : null"
+            [attr.aria-label]="'Ir a ' + link.label + ' · ' + link.address + (link.value ? ' · ' + link.value : link.missing ? ' · pendiente' : '')"
+            [title]="link.label + ' · ' + link.address + (link.value ? ' · ' + link.value : link.missing ? ' · Falta completar' : '')"
+            (click)="pick(active().row, link.col)">
+            <span>{{ link.label }}</span>
+            @if (link.value) { <strong>{{ link.value }}</strong> }
+            @else if (link.missing) { <strong>Elegir</strong> }
+          </button>
+        }
+      </div>
     }
   }
   @if (goToError()) {
@@ -280,15 +294,16 @@
                   <select
                     class="cell-input"
                     [attr.aria-label]="'Editar ' + column.label"
-                    [value]="editValue"
                     (click)="$event.stopPropagation()"
                     (change)="editValue = $any($event.target).value"
                     (keydown)="editorKey($event)"
                     (blur)="commit()"
                   >
-                    <option value="">Sin asignar</option>
-                    @if (currentOption(column); as current) { <option [value]="current">{{ current }} (actual)</option> }
-                    @for (option of columnOptions(column); track option.value) { <option [value]="option.value">{{ option.label }}</option> }
+                    <option value="" [selected]="!editValue">Sin asignar</option>
+                    @if (currentOption(column); as current) { <option [value]="current" [selected]="true">{{ current }} (actual)</option> }
+                    @for (option of columnOptions(column); track option.value) {
+                      <option [value]="option.value" [selected]="option.value === editValue">{{ option.label }}</option>
+                    }
                   </select>
                 } @else {
                   <input
@@ -307,7 +322,13 @@
                   />
                 }
               } @else if (isNew(row) && !value(row, column)) {
-                @if (column.key === 'reference_raw' && (r === usedLength() || active().row === r)) {
+                @if (column.kind === 'sequence' && (drafts()[row.id] || active().row === r)) {
+                  <span class="new-row-hint" title="El sistema asignará el SEC al guardar">Al guardar</span>
+                } @else if (column.key === 'master.owner' && !drafts()[row.id] && active().row === r) {
+                  <span class="new-row-hint">{{ owner() }}</span>
+                } @else if (drafts()[row.id] && (column.key === 'company_code' || column.key === 'business_unit' || column.key === 'operation_code')) {
+                  <span class="new-row-hint missing">Elegir</span>
+                } @else if (column.key === 'reference_raw' && (r === usedLength() || active().row === r)) {
                   <span class="new-row-hint">{{ drafts()[row.id] ? 'Referencia automática' : 'Escribe o pega aquí' }}</span>
                 }
               } @else if (column.key === 'reference_raw' && !isNew(row)) {

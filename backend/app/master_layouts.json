@@ -4,6 +4,7 @@
     "DENI": {
       "code": "DENI",
       "label": "DENI",
+      "owner_name": "Denisse",
       "fields": [
         {
           "key": "master.sec",
@@ -550,6 +551,7 @@
     "MAG": {
       "code": "MAG",
       "label": "MAG",
+      "owner_name": "Magnolia",
       "fields": [
         {
           "key": "master.sec",
@@ -906,6 +908,7 @@
     "NAT": {
       "code": "NAT",
       "label": "NAT",
+      "owner_name": "Natalia",
       "fields": [
         {
           "key": "master.sec",
@@ -1282,6 +1285,7 @@
     "ANDREA": {
       "code": "ANDREA",
       "label": "ANDREA",
+      "owner_name": "Andrea",
       "fields": [
         {
           "key": "master.sec",
@@ -1788,6 +1792,7 @@
     "ALEXA": {
       "code": "ALEXA",
       "label": "ALEXA",
+      "owner_name": "Alexa",
       "fields": [
         {
           "key": "master.sec",

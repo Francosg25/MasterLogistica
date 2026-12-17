@@ -15,7 +15,7 @@ import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
 import { IconComponent, IconName } from "./icon.component";
 import { AnalyticsComponent } from "./analytics.component";
 import { InvoiceSelection } from "./analytics.types";
-import { masterValue, ownerLayout } from "./master-layout";
+import { masterValue, operationLabel, ownerLayout } from "./master-layout";
 import { MasterBatchUpdateComponent } from "./master-batch-update.component";
 import { MasterPendingRowsComponent } from "./master-pending-rows.component";
 import { MasterWorkbookSheetComponent } from "./master-workbook-sheet.component";
@@ -35,7 +35,6 @@ import {
   Catalogs,
   canonicalCatalogs,
   Identifier,
-  OPERATIONS,
   Owner,
   Page,
   Shipment,
@@ -214,7 +213,7 @@ export class AppComponent implements OnInit {
     await this.apply();
   }
   status = STATUS;
-  operations = OPERATIONS;
+  readonly operationLabel = operationLabel;
   get statusCodes(): string[] { return [...new Set([...Object.keys(STATUS), ...this.catalog()?.shipment_statuses ?? [], ...Object.keys(this.summary()?.by_status ?? {}).filter(Boolean)])]; }
   canWrite = computed(
     () =>

@@ -96,8 +96,8 @@ test("local responsible masters keep mixed operations separate and save exact pr
     await dialog.getByRole("button", { name: "Cerrar detalle" }).click();
   }
   await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(2);
-  await expect(page.locator("tbody")).toContainText("Aéreo · Importación");
-  await expect(page.locator("tbody")).toContainText("Marítimo · Importación");
+  await expect(page.locator("tbody")).toContainText("AIR IMPO");
+  await expect(page.locator("tbody")).toContainText("SEA IMPO");
   await page.screenshot({ path: "test-results/local/masters-by-owner.png", fullPage: true });
   await navigation.getByRole("button", { name: "Provisiones", exact: true }).click();
   await page.getByLabel("Mes").fill("2026-10");
@@ -217,7 +217,7 @@ test("manual master capture survives a new browser and preserves catalog links w
   await reopened.goto("http://127.0.0.1:4200/");
   await reopened.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
   await reopened.getByLabel("Responsable del master", { exact: true }).selectOption(owner);
-  for (const [field, value] of Object.entries(values)) await expect(reopened.locator(`td[data-row="0"][data-field="${field}"]`)).toHaveText(field === "operation_code" ? "Terrestre · Importación" : value);
+  for (const [field, value] of Object.entries(values)) await expect(reopened.locator(`td[data-row="0"][data-field="${field}"]`)).toHaveText(field === "operation_code" ? "LAND IMPO" : value);
   await reopened.locator('td[data-row="0"][data-field="carrier_broker_id"]').dblclick();
   await reopened.getByLabel("Editar Carrier / Broker", { exact: true }).fill("Proveedor local de ejemplo");
   await reopened.keyboard.press("Enter");
@@ -662,9 +662,16 @@ test("inline rows persist with real SEC, inferred fields and generated reference
     await page.keyboard.type(ref);
     await page.keyboard.press("Enter");
     const draft = page.locator(".new-sheet-row.row-pending");
+    const analyst = ["Magnolia", "Alexa", "Denisse", "Andrea", "Natalia"][i];
+    await expect(draft.locator('[data-field="master.owner"]')).toHaveText(analyst);
+    await expect(draft.locator('[data-field="master.sec"]')).toHaveText("Al guardar");
+    await expect(draft.locator('[data-field="master.io"]')).toHaveText("O");
     await expect(draft.locator('[data-field="business_unit"]')).toHaveText("M19");
-    await expect(draft.locator('[data-field="operation_code"]')).toContainText("Exportación");
-    await draft.locator('[data-field="company_code"]').dblclick();
+    await expect(draft.locator('[data-field="operation_code"]')).toHaveText("LAND EXPO");
+    await draft.locator('[data-field="reference_raw"]').click();
+    await page.getByRole("button", {name: /Ir a Empresa .*pendiente/}).click();
+    await expect(draft.locator('[data-field="company_code"]')).toBeFocused();
+    await page.keyboard.press("F2");
     await page.locator(".cell-input").selectOption("MXT");
     await page.keyboard.press("Enter");
     if (name === "DENI") await page.screenshot({path:"test-results/local/inline-deni.png"});
@@ -672,6 +679,8 @@ test("inline rows persist with real SEC, inferred fields and generated reference
     await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
     const row = page.locator("tbody tr").filter({hasText:ref});
     await expect(row.locator('[data-field="master.sec"]')).toHaveText(/^\d+$/);
+    await expect(row.locator('[data-field="master.owner"]')).toHaveText(analyst);
+    await expect(row.locator('[data-field="operation_code"]')).toHaveText("LAND EXPO");
     await expect(row.locator('[data-field="company_code"]')).toHaveText("MXT");
   }
   await page.getByRole("button", {name: /Nueva fila/}).click();
@@ -693,4 +702,32 @@ test("inline rows persist with real SEC, inferred fields and generated reference
   await owner.selectOption({label: "NAT"});
   await expect(page.locator("tbody")).toContainText("FG5-0067LE26-M19-MAT");
   await expect(page.locator('tbody tr:not(.new-sheet-row) td[data-field="reference_raw"]').last()).toHaveText(/RM5-\d+SI25-M01/);
+});
+
+test("the new shipment form suggests the same values as the sheet and respects overrides", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
+  await page.getByLabel("Responsable del master", {exact: true}).selectOption({label: "MAG"});
+  await page.getByRole("button", { name: "Nuevo embarque" }).click();
+  const dialog = page.getByRole("dialog");
+  const field = (label: string) => dialog.getByLabel(label, {exact:true});
+  await expect(field("Owner")).toHaveValue("Magnolia");
+  await field("Reference").fill("RM1-0042LI26-M19-MAT.2");
+  await expect(field("BU")).toHaveValue("M19");
+  await expect(field("TYPE").locator("option:checked")).toHaveText("LAND IMPO");
+  await expect(field("I/O")).toHaveValue("I");
+  await expect(field("MXG MXT")).toHaveValue("");
+  await field("BU").selectOption("M20");
+  await field("TYPE").selectOption({label:"AIR EXPO"});
+  await expect(field("I/O")).toHaveValue("O");
+  await field("Reference").fill("RM-A-160-SI26-M46-L");
+  await expect(field("BU")).toHaveValue("M20");
+  await expect(field("TYPE")).toHaveValue("AE");
+  await field("MXG MXT").selectOption("MXT");
+  const created = page.waitForResponse(r => r.url().endsWith("/shipments") && r.request().method() === "POST");
+  await page.getByRole("button", {name:"Crear embarque", exact:true}).click();
+  expect(await (await created).json()).toMatchObject({
+    reference_raw:"RM-A-160-SI26-M46-L", master_data:{owner:"Magnolia"},
+    company_code:"MXT", business_unit:"M20", operation_code:"AE", direction:"O",
+  });
 });

@@ -11,7 +11,8 @@ import {
   signal,
 } from "@angular/core";
 import { FormBuilder, FormControl, FormRecord, ReactiveFormsModule, Validators } from "@angular/forms";
-import { masterOptions, masterValue } from "./master-layout";
+import { defaultOwner, masterOptions, masterValue } from "./master-layout";
+import { newRowDefaults, operationDirection } from "./master-new-row";
 import { ApiService } from "./api.service";
 import {
   Catalogs,
@@ -45,6 +46,7 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
   suppliers = input<Supplier[]>([]);
   shipment = input<Shipment | null>(null);
   layout = input<MasterLayout | null>(null);
+  readonly owner = computed(() => defaultOwner(this.layout(), this.masterOwnerName()));
   identifiers = input<Identifier[]>([]);
   readOnly = input(false);
   busy = input(false);
@@ -137,7 +139,7 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
       this.form.patchValue({ company_code: "", operation_code: "" });
     for (const field of this.layout()?.fields ?? []) {
       if (!field.key.startsWith("master.")) continue;
-      const initial = row ? masterValue(row, field.key, this.masterOwnerName()) : field.key === "master.owner" ? this.masterOwnerName() : "";
+      const initial = row ? masterValue(row, field.key, this.owner()) : field.key === "master.owner" ? this.owner() : "";
       this.profileControls.addControl(field.key.slice(7), new FormControl(initial, {
         nonNullable: true, validators: [Validators.maxLength(field.max ?? 10000)],
       }));
@@ -182,8 +184,7 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
     return ({ operation: "shipment-operation-options", status: "shipment-status-options", supplier: "shipment-supplier-options" } as Record<string, string>)[field.kind] ?? null;
   }
   fieldOptions(field: MasterField): { value: string; label: string }[] {
-    const options = masterOptions(field, this.unitCodes());
-    if (field.kind === "operation" || field.key === "company_code") return options;
+    const options = masterOptions(field, this.unitCodes(), !!this.layout());
     const value = this.fieldControl(field).value;
     return value && !options.some(option => option.value === value) ? [{ value, label: `${value} (actual)` }, ...options] : options;
   }
@@ -193,10 +194,28 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
   get operationOptions(): { value: string; label: string }[] {
     return this.fieldOptions({ key: "operation_code", label: "Tipo de operación", kind: "operation", width: 210 });
   }
+  suggestReference(value: string): void {
+    if (this.shipment()) return;
+    const fields = this.form.controls;
+    const defaults = newRowDefaults({
+      reference_raw: value, ship_date: fields.ship_date.value,
+      "master.year": this.profileControls.controls["year"]?.value,
+    }, this.unitCodes());
+    for (const key of ["process_code", "operation_code", "business_unit", "department_code"] as const) {
+      if (fields[key].pristine) fields[key].setValue(defaults[key] ?? "");
+    }
+    const year = defaults["reference_year"];
+    if (fields.reference_year.pristine && year && /^20\d{2}$/.test(year)) fields.reference_year.setValue(Number(year));
+    this.suggestDirection(fields.operation_code.value);
+  }
+  suggestDirection(code: string): void {
+    const io = this.profileControls.controls["io"];
+    if (!this.shipment() && io?.pristine) io.setValue(operationDirection(code));
+  }
   acceptSaved(row: Shipment): void {
     this.form.patchValue({ reference_raw: row.reference_raw ?? "" });
     for (const field of this.layout()?.fields ?? []) {
-      if (field.key.startsWith("master.")) this.fieldControl(field).setValue(masterValue(row, field.key, this.masterOwnerName()));
+      if (field.key.startsWith("master.")) this.fieldControl(field).setValue(masterValue(row, field.key, this.owner()));
     }
     for (const key of ["process_code", "operation_code", "business_unit", "department_code", "reference_year"] as const) {
       this.form.controls[key].removeValidators(Validators.required);
@@ -295,6 +314,8 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
       if (field.kind === "sequence") continue;
       const control = this.fieldControl(field);
       if (this.shipment() && !control.dirty) continue;
+      // The API derives direction from TYPE. Only persist a manual override.
+      if (field.key === "master.io" && control.pristine) continue;
       let value: string | null = control.value.trim() || null;
       if (field.key.startsWith("master.")) {
         if (this.shipment() || value !== null) master[field.key.slice(7)] = value;

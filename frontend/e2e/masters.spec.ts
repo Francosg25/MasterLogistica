@@ -965,7 +965,7 @@ test("partial save preserves failed rows and prevents retrying a stale version",
   await expect(cell(page, 1, "sender")).toHaveText("Proveedor B");
   await page.getByRole("button", { name: "Guardar cambios" }).click();
   await expect(page.locator(".save-state")).toContainText(
-    "1 celdas sin guardar",
+    "1 celda sin guardar",
   );
   expect(
     requests.filter(
@@ -1003,7 +1003,7 @@ test("pending edits survive scrolling, a canceled refresh and a canceled master 
   page.on("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("region", { name: "Hoja del master" }).evaluate(el => { el.scrollTop = el.scrollHeight; });
   await expect(cell(page, 54, "origin")).toBeInViewport();
-  await expect(page.locator(".save-state")).toHaveText("1 celdas sin guardar");
+  await expect(page.locator(".save-state")).toHaveText("1 celda sin guardar");
   await page.keyboard.press("Control+Home");
   await expect(cell(page, 0, "origin")).toHaveText("Cambio pendiente");
   await page.getByRole("button", { name: "Actualizar", exact: true }).click();
@@ -1495,7 +1495,7 @@ test("Excel shortcuts fill, undo, redo, find and select a row or column", async 
   await page.keyboard.press("Shift+ArrowDown");
   await page.keyboard.press("Control+d");
   await expect(second).toHaveText(await top.innerText());
-  await expect(page.locator(".save-state")).toHaveText("1 celdas sin guardar");
+  await expect(page.locator(".save-state")).toHaveText("1 celda sin guardar");
   await page.keyboard.press("Control+z");
   await expect(second).toHaveText(previous);
   await page.keyboard.press("Control+y");
@@ -1678,7 +1678,8 @@ test("content bar edits, validates, cancels and submits the active cell", async 
   const requests = await mock(page, { collapsed: true });
   await cell(page, 0, "origin").click();
   const bar = page.getByLabel("Contenido de celda");
-  const previous = await bar.inputValue();
+  const previous = await cell(page, 0, "origin").innerText();
+  await expect(bar).toHaveValue(previous);
   await bar.fill("Temporal");
   await bar.press("Escape");
   await expect(bar).toHaveValue(previous);
@@ -1737,10 +1738,12 @@ test("pasting beyond spare rows creates space, preserves SEC and omits blanks fr
   await mock(page, { profiles: true, collapsed: true, empty: true });
   await pasteCells(page, 0, "master.sec", Array.from({length: 35}, (_, i) => `99\tAna\tREF-${i}`).join("\n"));
   await expect(cell(page, 34, "reference_raw")).toHaveText("REF-34");
-  await expect(cell(page, 34, "master.sec")).toHaveText("");
+  await expect(cell(page, 34, "master.sec")).toHaveText("Al guardar");
   await expect(page.locator(".sheet-total")).toHaveText("0 operaciones");
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", {name:"Exportar hoja CSV"}).click()]);
-  expect(readFileSync(await download.path(), "utf8").split("\r\n")).toHaveLength(36);
+  const csv = readFileSync(await download.path(), "utf8");
+  expect(csv.split("\r\n")).toHaveLength(36);
+  expect(csv).not.toMatch(/Al guardar|Elegir/);
 });
 
 test("inline partial saves retain rejected rows and only retry unsaved shipments", async ({page}) => {
@@ -1891,4 +1894,34 @@ test("batch cancellation waits for the current confirmation and preserves comple
   await expect(dialog.getByRole("status")).toHaveText("Actualización cancelada · 1 de 5 masters actualizados");
   expect(requests.filter(req => req.path.endsWith("/source-preview"))).toHaveLength(1);
   expect(requests.filter(req => req.path.endsWith("/confirm"))).toHaveLength(1);
+});
+
+test("TYPE and Owner preserve imported cells, accept Excel and Spanish names and export the visible labels", async ({page}) => {
+  const requests = await mock(page, {profiles: true, collapsed: true, count: 2,
+    excelCells: [{"master.owner": "Analista original", operation_code: "SEA IMPO"}, {}]});
+  await expect(cell(page, 0, "master.owner")).toHaveText("Analista original");
+  await expect(cell(page, 1, "master.owner")).toHaveText("Analista de prueba");
+  for (const index of [0, 1]) await expect(cell(page, index, "operation_code")).toHaveText("SEA IMPO");
+  await cell(page, 0, "operation_code").dblclick();
+  await expect(page.locator(".cell-input")).toHaveValue("SI");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await pasteCells(page, 2, "reference_raw", "RM-A-160-SI26-M46-L\nFG1-0018LE26-M01-MAT.1.PFA");
+  await expect(cell(page, 2, "business_unit")).toHaveText("M46");
+  await expect(cell(page, 2, "operation_code")).toHaveText("SEA IMPO");
+  await expect(cell(page, 3, "operation_code")).toHaveText("LAND EXPO");
+  await pasteCells(page, 2, "company_code", "MXG\tM19\tAIR IMPO\nMXT\tM01\tMarítimo · Exportación");
+  await expect(cell(page, 2, "business_unit")).toHaveText("M19");
+  await expect(cell(page, 2, "operation_code")).toHaveText("AIR IMPO");
+  await expect(cell(page, 3, "operation_code")).toHaveText("SEA EXPO");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", {name:"Exportar hoja CSV"}).click()]);
+  const csv = readFileSync(await download.path(), "utf8");
+  expect(csv).toContain(",MXG,M19,AIR IMPO,");
+  expect(csv).toContain(",MXT,M01,SEA EXPO,");
+  await page.getByRole("button", {name:/Guardar cambios/}).click();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  expect(requests.filter(req => req.method === "POST" && req.path === "/shipments").map(req => req.body)).toMatchObject([
+    {reference_raw: "RM-A-160-SI26-M46-L", business_unit: "M19", operation_code: "AI", reference_year: 2026},
+    {reference_raw: "FG1-0018LE26-M01-MAT.1.PFA", business_unit: "M01", operation_code: "SE", department_code: "MAT"},
+  ]);
 });

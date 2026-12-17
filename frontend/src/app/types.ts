@@ -114,7 +114,7 @@ export interface MasterField {
   section?: string;
   required?: boolean;
 }
-export interface MasterLayout { code: string; label: string; fields: MasterField[]; }
+export interface MasterLayout { code: string; label: string; owner_name?: string; fields: MasterField[]; }
 export type MasterData = Record<string, string | null>;
 export type ShipmentValues = Record<string, string | null | MasterData>;
 export const STATUS: Record<string, string> = Object.assign(Object.create(null), {
@@ -165,11 +165,16 @@ export const DEPARTMENTS: Record<string, string> = {
   SCR: "Scrap",
 };
 
-// Preserve historical labels on read; new capture uses the operation catalog.
+// TYPE labels used by the five logistics workbooks. Keep distinct catalog
+// codes for courier, virtual and customs operations without a workbook label.
+export const MASTER_TYPES: Readonly<Record<string, string>> = {
+  LI: "LAND IMPO", LE: "LAND EXPO", AI: "AIR IMPO", AE: "AIR EXPO",
+  SI: "SEA IMPO", SE: "SEA EXPO",
+};
+const excelCodes = new Map(Object.entries(MASTER_TYPES).map(([code, label]) => [label.replace(/\s+/g, ""), code]));
 export function masterOperationValue(value: string): string {
   const text = value.trim();
-  const excelCodes: Record<string, string> = { LANDIMPO: "LI", LANDEXPO: "LE", AIRIMPO: "AI", AIREXPO: "AE", SEAIMPO: "SI", SEAEXPO: "SE" };
-  const excel = excelCodes[text.replace(/\s+/g, "").toUpperCase()];
+  const excel = excelCodes.get(text.replace(/\s+/g, "").toUpperCase());
   if (excel) return excel;
   return Object.keys(OPERATIONS).find(code => code.toLowerCase() === text.toLowerCase() || OPERATIONS[code].toLowerCase() === text.toLowerCase()) ?? text;
 }

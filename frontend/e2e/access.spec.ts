@@ -142,7 +142,7 @@ test("practice retains unsaved cells when browser storage cannot confirm the wri
   });
   await page.getByRole("button", { name: "Guardar cambios", exact: false }).click();
   await expect(page.getByRole("alert")).toContainText("No se pudo guardar en este navegador");
-  await expect(page.locator(".save-state")).toContainText("1 celdas sin guardar");
+  await expect(page.locator(".save-state")).toContainText("1 celda sin guardar");
   await expect(page.locator('td[data-row="0"][data-field="origin"]')).toHaveText("Conservar este cambio");
 });
 

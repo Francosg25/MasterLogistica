@@ -210,7 +210,7 @@
                   <label>Dirección<select aria-label="Dirección del orden" formControlName="sort_direction">
                     <option value="asc">Ascendente</option><option value="desc">Descendente</option>
                   </select></label>
-                  <label>Tipo de operación<select aria-label="Tipo de operación" formControlName="operation_code"><option value="">Todas las operaciones</option>@for (code of catalog()!.operation_codes; track code) {<option [value]="code">{{ code }} · {{ operations[code] || code }}</option>}</select></label>
+                  <label>Tipo de operación<select aria-label="Tipo de operación" formControlName="operation_code"><option value="">Todas las operaciones</option>@for (code of catalog()!.operation_codes; track code) {<option [value]="code">{{ operationLabel(code, !!masterLayout()) }}</option>}</select></label>
                   <label
                     >Business unit<select
                       aria-label="Business unit"
