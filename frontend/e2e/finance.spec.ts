@@ -938,6 +938,38 @@ test("known Excel references are ready in their source month without a month sel
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });
 
+test("shared invoice preview shows each equal allocation and confirms only one invoice", async ({ page }) => {
+  await setup(page);
+  let selected: string[] = [];
+  await page.route("**/api/v1/finance/import/*", route => {
+    if (route.request().url().endsWith("/confirm")) {
+      selected = route.request().postDataJSON().selected;
+      return route.fulfill({ status: 201, json: { imported: 1 } });
+    }
+    return route.fulfill({ json: {
+      sheet: "CONSOLIDADO 2026", row_count: 1, invoice_count: 1,
+      counts: { READY: selected.length ? 0 : 1, REVIEW: 0, DUPLICATE: selected.length ? 1 : 0, OUTSIDE: 0 },
+      companies: ["DEMO"], suppliers: ["TRANSPORTES DEMO"],
+      groups: [{ key: "shared", invoice_number: "SHARED-TEST", company: "DEMO", supplier_name: "Transportes Demo", source_supplier: "TRANSPORTES DEMO", source_company: "DEMO", status: selected.length ? "DUPLICATE" : "READY", usd_amount: "100.0001", issues: [], source_periods: ["2026-10-01"], rows: [
+        { row: 2, reference: "SYNTHETIC-FIRST", charge_code: "FREIGHT", usd_amount: "50.0001", allocation_index: 1, allocation_count: 2, reference_match: { status: "MATCHED" } },
+        { row: 2, reference: "SYNTHETIC-SECOND", charge_code: "FREIGHT", usd_amount: "50.0000", allocation_index: 2, allocation_count: 2, reference_match: { status: "MATCHED" } },
+      ] }],
+    } });
+  });
+  await section(page, "Facturas");
+  await page.getByRole("button", { name: "Cargar Excel", exact: true }).click();
+  await page.getByLabel("Archivo consolidado (.xlsx)").setInputFiles({ name: "shared.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from("synthetic preview") });
+  const row = page.locator(".import-table tbody tr");
+  await expect(row).toHaveCount(1);
+  await expect(row.locator(".import-reference")).toHaveCount(2);
+  await expect(row.locator(".import-reference").first()).toContainText("Reparto equitativo 1/2 · 50.0001 USD");
+  await expect(row.locator(".import-reference").last()).toContainText("Reparto equitativo 2/2 · 50.00 USD");
+  await expect(row.locator("td.number")).toHaveText("100.0001");
+  await page.getByRole("button", { name: "Consolidar 1 factura", exact: true }).click();
+  await expect(page.locator(".import-panel .success")).toContainText("1 factura consolidada");
+  expect(selected).toEqual(["shared"]);
+});
+
 test("unmatched invoices are visible without a catalog of irrelevant supplier mappings", async ({ page }) => {
   await setup(page);
   await page.route("**/api/v1/finance/import/preview", route => route.fulfill({ json: {

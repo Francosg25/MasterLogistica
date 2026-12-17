@@ -28,7 +28,7 @@ from app.finance import (
     register_invoice,
 )
 from app.finance_schemas import InvoiceCreate, SettlementFx
-from app.invoice_excel import normalized, read_consolidated
+from app.invoice_excel import MONEY, normalized, read_consolidated
 from app.models import Invoice, Shipment, ShipmentIdentifier, Supplier, User
 from app.references import normalize_identifier, normalize_reference
 from app.schemas import Schema
@@ -70,6 +70,56 @@ class ImportRequest(Schema):
 
 def reference_key(value):
     return normalize_reference(value)
+
+
+def allocate_shared_rows(rows, issues):
+    """Expand explicit // lists, retaining each source row and its original amount."""
+    line_count = sum(row["reference"].count("//") + 1 for row in rows)
+    if line_count > 100:
+        issues.append("La factura supera 100 movimientos")
+        return rows
+
+    expanded = []
+    for row in rows:
+        if "//" not in row["reference"]:
+            expanded.append(row)
+            continue
+        parts = [part.strip() for part in row["reference"].split("//")]
+        if not all(parts):
+            issues.append(
+                f"Fila {row['row']}: hay una referencia vacía en la lista separada por //"
+            )
+            expanded.append(row)
+            continue
+
+        # Work in integer units of 0.0001 USD: allocation conserves the exact
+        # rounded source amount, with at most one unit of difference per line.
+        shares = [None] * len(parts)
+        if row["usd_amount"] is not None and Decimal(row["usd_amount"]) > 0:
+            units = int(Decimal(row["usd_amount"]) / MONEY)
+            base, remainder = divmod(units, len(parts))
+            shares = [str((base + (i < remainder)) * MONEY) for i in range(len(parts))]
+            if base == 0:
+                issues.append(
+                    f"Fila {row['row']}: importe insuficiente para repartir entre todas las referencias"
+                )
+
+        # Preserve the entire original cell and financial evidence once, rather
+        # than duplicating the invoice's source total for every generated line.
+        row["equal_allocations"] = [
+            dict(reference=part, usd_amount=share)
+            for part, share in zip(parts, shares, strict=True)
+        ]
+        for index, allocation in enumerate(row["equal_allocations"], 1):
+            expanded.append(
+                {
+                    **row,
+                    **allocation,
+                    "allocation_index": index,
+                    "allocation_count": len(parts),
+                }
+            )
+    return expanded
 
 
 def prepare(data, session, request):
@@ -174,10 +224,12 @@ def prepare(data, session, request):
             issues.append("Vincula el proveedor con un proveedor activo del catálogo")
         if len({r["issue_date"] for r in rows}) != 1:
             issues.append("La factura tiene fechas distintas entre sus movimientos")
-        if len(rows) > 100:
-            issues.append("La factura supera 100 movimientos")
         lines, preview_rows = [], []
-        for row in rows:
+        seen_allocations = defaultdict(set)
+        for row in allocate_shared_rows(rows, issues):
+            shared = "allocation_count" in row
+            location = f"Fila {row['row']}"
+            context = f"{row['reference']}: " if shared else ""
             ref = reference_key(row["reference"])
             matches = by_ref.get((company, ref), set())
             candidates = matches or by_any_company.get(ref, set())
@@ -194,18 +246,24 @@ def prepare(data, session, request):
             if len(matches) != 1:
                 if detection["status"] == "OTHER_COMPANY":
                     issues.append(
-                        f"Fila {row['row']}: la referencia está registrada en {detection['company']}; el Excel indica {company}. Revisa la empresa"
+                        f"{location}: {context}la referencia está registrada en {detection['company']}; el Excel indica {company}. Revisa la empresa"
                     )
                 else:
                     issues.append(
-                        f"Fila {row['row']}: referencia sin coincidencia única; corrige o registra su alias en el master"
+                        f"{location}: {context}referencia sin coincidencia única; corrige o registra su alias en el master"
                     )
                 reference = row["reference"]
             else:
                 shipment = by_shipment[next(iter(matches))]
                 reference = shipment.reference_raw
+                if shared:
+                    if shipment.id in seen_allocations[row["row"]]:
+                        issues.append(
+                            f"{location}: {context}referencia repetida dentro del mismo reparto; revisa la lista"
+                        )
+                    seen_allocations[row["row"]].add(shipment.id)
                 if shipment.status == "CANCELLED":
-                    issues.append(f"Fila {row['row']}: el embarque está cancelado")
+                    issues.append(f"{location}: {context}el embarque está cancelado")
             month = MONTHS.get(normalized(row["source"].get("MOUTH")))
             preview_rows.append(
                 dict(
@@ -216,6 +274,14 @@ def prepare(data, session, request):
                     issue_date=row["issue_date"],
                     source_period=f"{year[1]}-{month:02d}-01" if year and month else None,
                     reference_match=detection,
+                    **(
+                        {
+                            "allocation_index": row["allocation_index"],
+                            "allocation_count": row["allocation_count"],
+                        }
+                        if shared
+                        else {}
+                    ),
                 )
             )
             lines.append(
@@ -224,7 +290,12 @@ def prepare(data, session, request):
                     charge_code=row["charge_code"],
                     net_amount=row["usd_amount"] or "0",
                     tax_amount="0",
-                    description=f"USD AMOUNT completo · {parsed['sheet']} · fila {row['row']}",
+                    description=(
+                        f"Reparto equitativo {row['allocation_index']}/{row['allocation_count']} de USD AMOUNT"
+                        if shared
+                        else "USD AMOUNT completo"
+                    )
+                    + f" · {parsed['sheet']} · fila {row['row']}",
                 )
             )
         duplicate = (company, supplier_id, number) in existing
@@ -289,14 +360,14 @@ def prepare(data, session, request):
 @router.post("/preview")
 def preview(data: ImportRequest, session: DB, user: FinanceWriter, request: Request):
     parsed, groups, _ = prepare(data, session, request)
-    periods = defaultdict(lambda: {"row_count": 0, "invoices": set()})
+    periods = defaultdict(lambda: {"rows": set(), "invoices": set()})
     reference_counts = {key: 0 for key in ("MATCHED", "OTHER_COMPANY", "NOT_FOUND", "AMBIGUOUS")}
     for group in groups:
         for row in group["rows"]:
             reference_counts[row["reference_match"]["status"]] += 1
             if row["source_period"]:
                 period = periods[row["source_period"]]
-                period["row_count"] += 1
+                period["rows"].add(row["row"])
                 period["invoices"].add(group["key"])
     return dict(
         sheet=parsed["sheet"],
@@ -306,7 +377,7 @@ def preview(data: ImportRequest, session: DB, user: FinanceWriter, request: Requ
         reference_counts=reference_counts,
         available_periods=[
             dict(
-                period_month=key, row_count=value["row_count"], invoice_count=len(value["invoices"])
+                period_month=key, row_count=len(value["rows"]), invoice_count=len(value["invoices"])
             )
             for key, value in sorted(periods.items())
         ],

@@ -2,12 +2,14 @@
 
 import io
 import zipfile
+from decimal import Decimal
 from xml.sax.saxutils import escape
 
+import pytest
 from sqlalchemy.orm import Session
 
 from app.models import ShipmentIdentifier
-from tests.test_finance import api
+from tests.test_finance import api, balances, provision
 from tests.test_integration import create_shipment
 from tests.test_invoice_import import payload, workbook
 from tests.test_local import local_financial_environment as local_financial_environment
@@ -245,3 +247,105 @@ def test_uses_reference_in_g_even_when_helper_f_contains_another_value(local_fin
         ),
     )
     assert missing["reference_counts"]["NOT_FOUND"] == 1
+
+
+def test_shared_invoice_equal_split_keeps_a_separate_invoice_for_the_same_reference(
+    local_financial_environment,
+):
+    e = local_financial_environment
+    references = [f"SYNTHETIC-SHARED-{i}" for i in range(5)]
+    shipments = [create_shipment(e, reference_raw=reference) for reference in references]
+    for shipment in shipments:
+        provision(e, shipment, amount="100")
+
+    single = invoice_row(references[0], "OCTUBRE", number="INDIVIDUAL")
+    single[9] = "30"
+    shared = invoice_row(" // ".join(references), "OCTUBRE", number="SHARED")
+    shared[9] = "100.0002"
+    data = payload(workbook(rows=[single, shared]))
+    result = api(e, "post", "/import/preview", data)
+    assert result["counts"]["READY"] == 2
+    assert result["invoice_count"] == result["row_count"] == 2
+    assert result["reference_counts"]["MATCHED"] == 6
+    assert result["available_periods"] == [
+        dict(period_month="2026-10-01", row_count=2, invoice_count=2)
+    ]
+    groups = {group["invoice_number"]: group for group in result["groups"]}
+    group = groups["SHARED"]
+    shares = [Decimal("20.0001")] * 2 + [Decimal("20.0000")] * 3
+    assert [row["reference"] for row in group["rows"]] == references
+    assert [Decimal(row["usd_amount"]) for row in group["rows"]] == shares
+    assert [row["allocation_index"] for row in group["rows"]] == list(range(1, 6))
+    assert all(row["allocation_count"] == 5 and row["row"] == 3 for row in group["rows"])
+    assert Decimal(group["usd_amount"]) == sum(shares) == Decimal("100.0002")
+    assert Decimal(groups["INDIVIDUAL"]["usd_amount"]) == 30
+    assert (
+        api(
+            e,
+            "post",
+            "/import/confirm",
+            {**data, "selected": [g["key"] for g in groups.values()]},
+            expected=201,
+        )["imported"]
+        == 2
+    )
+
+    invoices = {row["invoice_number"]: row for row in api(e, "get", "/invoices")["items"]}
+    stored = invoices["SHARED"]
+    assert Decimal(stored["net_amount"]) == Decimal("100.0002")
+    assert Decimal(stored["applied_amount"]) == Decimal("100.0002")
+    assert {line["shipment_id"]: Decimal(line["net_amount"]) for line in stored["lines"]} == {
+        s["id"]: share for s, share in zip(shipments, shares, strict=True)
+    }
+    evidence = stored["source_data"]
+    assert evidence["row_numbers"] == [3] and len(evidence["rows"]) == 1
+    source = evidence["rows"][0]
+    assert source["reference"] == shared[3] and source["usd_amount"] == "100.0002"
+    assert [Decimal(row["usd_amount"]) for row in source["equal_allocations"]] == shares
+    assert Decimal(invoices["INDIVIDUAL"]["applied_amount"]) == 30
+    balance = {row["reference"]: Decimal(row["closing_amount"]) for row in balances(e)["items"]}
+    assert balance[references[0]] == Decimal("49.9999")
+    assert sum(balance.values()) == Decimal("369.9998")
+    assert api(e, "post", "/import/preview", data)["counts"]["DUPLICATE"] == 2
+
+
+@pytest.mark.parametrize(
+    "case,reason",
+    [
+        ("missing", "sin coincidencia única"),
+        ("repeated", "referencia repetida"),
+        ("alias", "referencia repetida"),
+        ("empty", "referencia vacía"),
+        ("tiny", "importe insuficiente"),
+        ("limit", "supera 100 movimientos"),
+    ],
+)
+def test_unsafe_shared_invoice_requires_review(local_financial_environment, case, reason):
+    e = local_financial_environment
+    first = create_shipment(e, reference_raw="SYNTHETIC-FIRST")
+    second = create_shipment(e, reference_raw="SYNTHETIC-SECOND")
+    a, b = first["reference_raw"], second["reference_raw"]
+    if case == "alias":
+        response = e["client"].patch(
+            "/api/v1/shipments/" + first["id"],
+            headers=e["headers"]("one"),
+            json={"expected_version": 1, "reference_raw": "SYNTHETIC-RENAMED"},
+        )
+        assert response.status_code == 200
+    parts = {
+        "missing": [a, "SYNTHETIC-UNKNOWN"],
+        "repeated": [a, a.lower()],
+        "alias": [a, "SYNTHETIC-RENAMED"],
+        "empty": [a, b, ""],
+        "tiny": [a, b],
+        "limit": [a] * 101,
+    }[case]
+    row = invoice_row("//".join(parts), "OCTUBRE")
+    row[9] = "0.0001" if case == "tiny" else "500"
+    data = payload(workbook(rows=[row]))
+    preview = api(e, "post", "/import/preview", data)
+    assert preview["counts"]["REVIEW"] == 1
+    group = preview["groups"][0]
+    assert any(reason in issue for issue in group["issues"])
+    api(e, "post", "/import/confirm", {**data, "selected": [group["key"]]}, expected=409)
+    assert api(e, "get", "/invoices")["total"] == 0

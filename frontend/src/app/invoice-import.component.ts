@@ -7,7 +7,7 @@ import { IconComponent } from "./icon.component";
 import { Supplier } from "./types";
 
 interface ReferenceMatch { status: string; shipment_id?: string; reference?: string; company?: string; owner_name?: string; }
-interface ImportRow { row: number; reference: string; charge_code: string; usd_amount: string | null; issue_date: string | null; source_period?: string | null; reference_match?: ReferenceMatch; }
+interface ImportRow { row: number; reference: string; charge_code: string; usd_amount: string | null; issue_date: string | null; source_period?: string | null; reference_match?: ReferenceMatch; allocation_index?: number; allocation_count?: number; }
 interface ImportGroup {
   key: string; invoice_number: string; supplier_name: string; source_supplier: string;
   source_company: string; company: string; status: string; usd_amount: string; issues: string[];

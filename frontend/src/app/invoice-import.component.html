@@ -58,10 +58,13 @@
       @for (group of visible(); track group.key) {
         <tr>
           <td>
-            @for (row of group.rows; track row.row) {
+            @for (row of group.rows; track row.row + ':' + (row.allocation_index ?? 0)) {
               <div class="import-reference">
                 <strong>{{ row.reference || 'Sin referencia' }}</strong>
                 <small>Fila {{ row.row }} · {{ conceptLabel(row.charge_code) }}</small>
+                @if (row.allocation_count) {
+                  <small>Reparto equitativo {{ row.allocation_index }}/{{ row.allocation_count }} · {{ money(row.usd_amount) }} USD</small>
+                }
                 @if (row.reference_match; as match) {
                   <small class="import-match" [class.import-match-found]="match.status === 'MATCHED'">{{ matchLabel(row) }}</small>
                 }
