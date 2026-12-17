@@ -654,10 +654,9 @@ test("metrics keeps flow last and opens the account-specific invoice view", asyn
   await expect(page.getByRole("group", { name: "Filtros activos" })).toContainText("Cuenta contable 67110002");
 });
 
-test("metrics links to AE recovery for invoices that were already consolidated", async ({ page }) => {
+test("metrics and invoice imports do not offer recovery of historical AE accounts", async ({ page }) => {
   await setup(page);
   await setupMetrics(page);
-  let recovered = false;
   await page.route("**/api/v1/finance/import/preview", route => route.fulfill({
     json: {
       sheet: "CONSOLIDADO 2026", row_count: 1, invoice_count: 1,
@@ -665,26 +664,26 @@ test("metrics links to AE recovery for invoices that were already consolidated",
       companies: ["MXG"], suppliers: ["DEMO"],
       account_summary: {
         distinct_accounts: 1, assigned_rows: 1, unassigned_rows: 0,
-        recoverable_invoices: recovered ? 0 : 1, recoverable_lines: recovered ? 0 : 1,
-        review_invoices: 0, complete_invoices: recovered ? 1 : 0,
+        recoverable_invoices: 1, recoverable_lines: 1,
+        review_invoices: 0, complete_invoices: 0,
       },
       groups: [{
         key: "old-invoice", invoice_number: "OLD-1", supplier_name: "Demo", source_supplier: "DEMO",
         source_company: "MXG", company: "MXG", status: "DUPLICATE", usd_amount: "100", issues: [],
-        account_update_count: recovered ? 0 : 1, account_recovery_status: recovered ? "COMPLETE" : "READY",
+        account_update_count: 1, account_recovery_status: "READY",
         source_periods: ["2026-10-01"],
         rows: [{ row: 2, reference: row.reference_raw, charge_code: "FREIGHT", account_code: "67110002",
           usd_amount: "100", issue_date: "2026-10-01", reference_match: { status: "MATCHED" } }],
       }],
     },
   }));
-  await page.route("**/api/v1/finance/import/accounts/confirm", route => {
-    expect(route.request().postDataJSON().account_keys).toEqual(["old-invoice"]);
-    recovered = true;
-    return route.fulfill({ json: { updated: 1, lines: 1 } });
+  await page.route("**/api/v1/finance/import/accounts/confirm", () => {
+    throw new Error("Historical account recovery must not be called by the UI");
   });
   await navigate(page, "Métricas");
-  await page.getByRole("button", { name: "Actualizar cuentas desde Excel" }).click();
+  await expect(page.getByRole("region", { name: "Cuentas contables", exact: true })).toContainText("Sin cuenta asignada");
+  await expect(page.getByRole("button", { name: /Actualizar cuentas desde Excel/ })).toHaveCount(0);
+  await navigate(page, "Consolidar");
   await expect(page.getByRole("heading", { name: "Consolidar facturas", exact: true })).toBeVisible();
   await page.getByLabel("Archivo consolidado (.xlsx)").setInputFiles({
     name: "consolidado.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -692,7 +691,7 @@ test("metrics links to AE recovery for invoices that were already consolidated",
   });
   await expect(page.getByLabel("Revisión de cuentas contables")).toContainText("1 cuenta en el Excel");
   await expect(page.getByRole("button", { name: "Consolidar 0 facturas" })).toBeDisabled();
-  await page.getByRole("button", { name: "Recuperar cuentas AE (1)" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Cuentas recuperadas en 1 factura" })).toBeVisible();
-  await expect(page.getByLabel("Revisión de cuentas contables")).toContainText("ya tiene sus cuentas registradas");
+  await expect(page.getByRole("button", { name: /Recuperar cuentas AE/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Ya registradas 1", exact: true })).toBeVisible();
+  await expect(page.getByText("Cuenta 67110002", { exact: false })).toBeVisible();
 });

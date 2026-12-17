@@ -47,8 +47,6 @@ const defaults: AnalyticsQuery = {
 export class AnalyticsComponent implements OnInit, OnDestroy {
   @Input({ required: true }) catalogs!: Catalogs;
   @Input() demo = false;
-  @Input() canRecoverAccounts = false;
-  @Output() accountImportOpened = new EventEmitter<void>();
   @Output() reportOpened = new EventEmitter<string>();
   @Output() invoicesOpened = new EventEmitter<InvoiceSelection>();
 

@@ -308,17 +308,11 @@
                 <tfoot><tr><th scope="row">Total de la selección</th><td class="metric-number">{{ money(metric(d.summary, 'billing')) }}</td><td>{{ metric(d.summary, 'billing') > 0 ? '100 %' : '—' }}</td><td class="metric-number">{{ count(d.summary.billing?.invoices ?? 0) }}</td></tr></tfoot>
               </table>
             </div>
-            <footer class="account-footer">
-              @if (accounts().length > 5) {
+            @if (accounts().length > 5) {
+              <footer class="account-footer">
                 <button class="button secondary" type="button" [attr.aria-expanded]="showAllAccounts()" (click)="showAllAccounts.update(toggleAccountRows)">{{ showAllAccounts() ? 'Mostrar menos' : 'Ver las ' + count(accounts().length) + ' cuentas' }}</button>
-              }
-              @if (unassignedAccount()) {
-                <p>Las facturas sin cuenta conservan su importe. Si se importaron antes de registrar ACCOUNT (AE), carga el consolidado original para completar las cuentas sin duplicar facturas.</p>
-                @if (canRecoverAccounts && !demo) {
-                  <button class="button secondary" type="button" (click)="accountImportOpened.emit()"><app-icon name="upload" /> Actualizar cuentas desde Excel</button>
-                }
-              }
-            </footer>
+              </footer>
+            }
           } @else { <p class="trend-empty">Sin facturas en la selección.</p> }
         </section>
       }

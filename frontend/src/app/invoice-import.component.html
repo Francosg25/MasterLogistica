@@ -38,22 +38,12 @@
         <div class="import-review-summary">
           <strong>ACCOUNT (AE): {{ accounts.distinct_accounts }} {{ accounts.distinct_accounts === 1 ? 'cuenta' : 'cuentas' }} en el Excel</strong>
           <small>{{ accounts.assigned_rows }} filas con número · {{ accounts.unassigned_rows }} sin número</small>
-          @if (accountsReady().length) {
-            <small>{{ accountsReady().length }} {{ accountsReady().length === 1 ? 'factura ya registrada' : 'facturas ya registradas' }} · {{ accountLinesReady() }} {{ accountLinesReady() === 1 ? 'movimiento listo' : 'movimientos listos' }} para actualizar sin duplicar importes.</small>
-          } @else if (accounts.complete_invoices) {
-            <small>{{ accounts.complete_invoices }} {{ accounts.complete_invoices === 1 ? 'factura coincidente ya tiene sus cuentas registradas' : 'facturas coincidentes ya tienen sus cuentas registradas' }}.</small>
-          } @else if (!accounts.distinct_accounts) {
+          @if (!accounts.distinct_accounts) {
             <small>No se encontraron números de cuenta en la columna AE de la hoja consolidada.</small>
           } @else {
             <small>Las cuentas se registrarán al consolidar las facturas nuevas con coincidencia.</small>
           }
-          @if (accounts.review_invoices) {
-            <small>{{ accounts.review_invoices }} facturas registradas requieren revisión; no se cambian cuentas ni importe si sus movimientos no coinciden.</small>
-          }
         </div>
-        @if (accountsReady().length) {
-          <button class="button primary" type="button" [disabled]="busy() || stale()" (click)="recoverAccounts()">Recuperar cuentas AE ({{ accountsReady().length }})</button>
-        }
       </div>
     }
     <div class="import-review-bar">
@@ -64,9 +54,6 @@
         }
       </div>
       <div class="import-review-actions">
-        @if (!p.account_summary && accountsReady().length) {
-          <button class="button secondary" type="button" [disabled]="busy() || stale()" (click)="recoverAccounts()" title="Completa las cuentas faltantes sin duplicar ni cambiar importes">Recuperar cuentas AE ({{ accountsReady().length }})</button>
-        }
         @if (pendingInvoices().length) {
           <button class="button secondary" type="button" [disabled]="busy() || stale()" (click)="downloadPending()"
             title="Incluye las facturas por revisar y sin referencia de todo el archivo">
@@ -101,9 +88,6 @@
           <td>@for (period of group.source_periods || []; track period) {<span>{{ monthLabel(period) }}</span>}</td>
           <td class="number">{{ money(group.usd_amount) }}</td>
           <td><span class="finance-status" [attr.data-status]="group.status" [class.settled]="group.status === 'READY' || group.status === 'DUPLICATE'">{{ group.status === 'REVIEW' && !groupFound(group) ? 'Sin referencia' : labels[group.status] }}</span>
-            @if (group.account_recovery_status === 'READY') { <small>Cuenta AE lista para recuperar ({{ group.account_update_count }} movimientos)</small> }
-            @if (group.account_recovery_status === 'COMPLETE') { <small>Cuentas AE ya registradas</small> }
-            @if (group.account_recovery_status === 'REVIEW') { <small>Cuenta AE pendiente de verificar contra los movimientos registrados</small> }
             @for (issue of group.issues; track $index) {<p class="import-issue">{{ issue }}</p>}
             @if (showMappings(group)) {
               <details class="import-row-options"><summary>Ajustar proveedor o empresa</summary>
