@@ -271,3 +271,13 @@ analytics-month-picker { display: grid; gap: 4px; min-width: 0; }
   .analytics-filter-actions .button { min-height: 38px; }
   .analytics-table .share-cell > span { width: 30px; }
 }
+
+/* Compact account coverage, kept separate from the operational breakdown. */
+.account-panel { margin-top: 2px; }
+.account-summary { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 16px; color: var(--muted); font-size: 12px; text-align: right; }
+.account-summary strong { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
+.account-table tbody th { font-variant-numeric: tabular-nums; }
+.account-table .account-unassigned th { color: var(--muted); font-weight: 600; }
+.account-footer { padding: 8px 16px 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.account-footer p { margin: 0; font-size: 12px; color: var(--muted); }
+.account-footer:empty { display: none; }

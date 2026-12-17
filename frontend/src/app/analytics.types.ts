@@ -1,6 +1,15 @@
 export type Currency = "USD" | "MXN";
-export type Breakdown = "business_unit" | "operation" | "reference" | "concept" | "supplier" | "status";
+export type Breakdown = "business_unit" | "operation" | "reference" | "concept" | "supplier" | "status" | "direction" | "account";
 export const UNASSIGNED = "__unassigned__";
+export const DIRECTION_LABELS: Record<string, string> = {
+  INBOUND: "INBOUND (IMPO)", OUTBOUND: "OUTBOUND (EXPO)", [UNASSIGNED]: "Sin clasificación",
+};
+export function logisticsDirection(operation: string): string {
+  const code = operation.toUpperCase().replace(/\s+/g, "");
+  if (["AI", "SI", "LI", "PI", "VI", "AIRIMPO", "SEAIMPO", "LANDIMPO"].includes(code)) return "INBOUND";
+  if (["AE", "SE", "LE", "PE", "VE", "AIREXPO", "SEAEXPO", "LANDEXPO"].includes(code)) return "OUTBOUND";
+  return UNASSIGNED;
+}
 
 export interface Billing {
   billed: string;

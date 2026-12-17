@@ -49,6 +49,15 @@ def invoice_date(value, date1904=False):
     return result.isoformat()
 
 
+def account_number(value):
+    # Account numbers are identifiers, not amounts. Preserve leading zeroes.
+    # Free-text notes and empty cells have no assigned account.
+    value = str(value or "").strip()
+    if re.fullmatch(r"[0-9]{1,40}(?:\.0+)?", value):
+        return value.split(".")[0]
+    return None
+
+
 def read_consolidated(content):
     with open_workbook(content) as book:
         sheet = next((name for name in book.sheets if normalized(name) == "CONSOLIDADO 2026"), None)
@@ -66,6 +75,11 @@ def read_consolidated(content):
                 # First TYPE is the charge concept; the second is transport operation.
                 for col, value in values.items():
                     headers.setdefault(normalized(value), col)
+                # The consolidated format has two ACCOUNT headers (AE and AG).
+                # AE is the booked account; never substitute AG when AE is empty.
+                headers.pop("ACCOUNT", None)
+                if normalized(values.get("AE")) == "ACCOUNT":
+                    headers["ACCOUNT"] = "AE"
                 required = {
                     "MXT/MXG",
                     "SUPPLIER",
@@ -113,6 +127,7 @@ def read_consolidated(content):
                     invoice_number=str(get("INVOICE #") or "").strip(),
                     reference=str(get("REFERENCIA") or "").strip(),
                     charge_code=concept,
+                    account_code=account_number(get("ACCOUNT")),
                     usd_amount=str(amount) if amount is not None else None,
                     issue_date=issued,
                     errors=problems,
@@ -132,6 +147,7 @@ def read_consolidated(content):
                             "USD AMOUNT",
                             "PRO NUMBER/ TRACKING #",
                             "PEDIMENTO",
+                            "ACCOUNT",
                         )
                     },
                     usd_formula=formulas.get(headers["USD AMOUNT"]),

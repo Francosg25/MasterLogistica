@@ -41,6 +41,9 @@
         }
       </div>
       <div class="import-review-actions">
+        @if (accountsReady().length) {
+          <button class="button secondary" type="button" [disabled]="busy() || stale()" (click)="recoverAccounts()" title="Completa las cuentas faltantes sin duplicar ni cambiar importes">Recuperar cuentas AE ({{ accountsReady().length }})</button>
+        }
         @if (pendingInvoices().length) {
           <button class="button secondary" type="button" [disabled]="busy() || stale()" (click)="downloadPending()"
             title="Incluye las facturas por revisar y sin referencia de todo el archivo">
@@ -61,7 +64,7 @@
             @for (row of group.rows; track row.row + ':' + (row.allocation_index ?? 0)) {
               <div class="import-reference">
                 <strong>{{ row.reference || 'Sin referencia' }}</strong>
-                <small>Fila {{ row.row }} · {{ conceptLabel(row.charge_code) }}</small>
+                <small>Fila {{ row.row }} · {{ conceptLabel(row.charge_code) }} @if (row.account_code) { · Cuenta {{ row.account_code }} }</small>
                 @if (row.allocation_count) {
                   <small>Reparto equitativo {{ row.allocation_index }}/{{ row.allocation_count }} · {{ money(row.usd_amount) }} USD</small>
                 }

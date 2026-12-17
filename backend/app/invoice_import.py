@@ -29,7 +29,15 @@ from app.finance import (
 )
 from app.finance_schemas import InvoiceCreate, SettlementFx
 from app.invoice_excel import MONEY, normalized, read_consolidated
-from app.models import Invoice, Shipment, ShipmentIdentifier, Supplier, User
+from app.models import (
+    Invoice,
+    InvoiceLine,
+    InvoiceLineAccount,
+    Shipment,
+    ShipmentIdentifier,
+    Supplier,
+    User,
+)
 from app.references import normalize_identifier, normalize_reference
 from app.schemas import Schema
 
@@ -122,6 +130,53 @@ def allocate_shared_rows(rows, issues):
     return expanded
 
 
+def recover_accounts(invoice, booked, preview_rows, period):
+    """Recover metadata only when every booked line agrees with the source.
+
+    Never replace an existing account or infer a split for an older invoice.
+    Lines with the same financial signature must have the same account.
+    """
+    if (
+        not invoice
+        or invoice.currency != "USD"
+        or (invoice.source_data or {}).get("amount_basis") != "USD_AMOUNT"
+        or invoice.accounting_period != period
+        or len(booked) != len(preview_rows)
+    ):
+        return []
+    incoming, stored = defaultdict(list), defaultdict(list)
+    for row in preview_rows:
+        if row["issue_date"] != invoice.issue_date.isoformat():
+            return []
+        match = row["reference_match"]
+        if match["status"] != "MATCHED" or row["usd_amount"] is None:
+            return []
+        signature = (
+            match["shipment_id"],
+            row["charge_code"],
+            Decimal(row["usd_amount"]),
+            Decimal(0),
+        )
+        incoming[signature].append(row["account_code"])
+    for line, account in booked:
+        signature = (str(line.shipment_id), line.charge_code, line.net_amount, line.tax_amount)
+        stored[signature].append((line.id, account))
+    if incoming.keys() != stored.keys():
+        return []
+    updates = []
+    for signature, accounts in incoming.items():
+        lines = stored[signature]
+        if len(accounts) != len(lines) or len(set(accounts)) != 1:
+            return []
+        account = accounts[0]
+        for line_id, current in lines:
+            if current and account != current:
+                return []
+            if account and not current:
+                updates.append((line_id, account))
+    return updates
+
+
 def prepare(data, session, request):
     if data.period_month.day != 1:
         raise HTTPException(422, "Selecciona el mes contable de la importación")
@@ -160,9 +215,10 @@ def prepare(data, session, request):
             by_ref[(shipment.company_code, alias.normalized_value)].add(shipment.id)
             by_any_company[alias.normalized_value].add(shipment.id)
     existing = {
-        (i.company_code, str(i.supplier_id), i.invoice_number_normalized)
+        (i.company_code, str(i.supplier_id), i.invoice_number_normalized): i
         for i in session.scalars(select(Invoice))
     }
+    recovery = {}
     grouped = defaultdict(list)
     for row in parsed["rows"]:
         try:
@@ -270,6 +326,7 @@ def prepare(data, session, request):
                     row=row["row"],
                     reference=row["reference"],
                     charge_code=row["charge_code"],
+                    account_code=row["account_code"],
                     usd_amount=row["usd_amount"],
                     issue_date=row["issue_date"],
                     source_period=f"{year[1]}-{month:02d}-01" if year and month else None,
@@ -288,6 +345,7 @@ def prepare(data, session, request):
                 dict(
                     reference=reference,
                     charge_code=row["charge_code"],
+                    account_code=row["account_code"],
                     net_amount=row["usd_amount"] or "0",
                     tax_amount="0",
                     description=(
@@ -298,7 +356,20 @@ def prepare(data, session, request):
                     + f" · {parsed['sheet']} · fila {row['row']}",
                 )
             )
-        duplicate = (company, supplier_id, number) in existing
+        previous = existing.get((company, supplier_id, number))
+        duplicate = previous is not None
+        if (
+            duplicate
+            and not issues
+            and not outside
+            and any(r["account_code"] for r in preview_rows)
+        ):
+            period = (
+                date(int(year[1]), next(iter(source_months)), 1)
+                if data.use_source_period
+                else data.period_month
+            )
+            recovery[key] = (previous, period)
         if not issues and not duplicate and not outside:
             try:
                 payloads[key] = InvoiceCreate(
@@ -341,6 +412,9 @@ def prepare(data, session, request):
                     {r["source_period"] for r in preview_rows if r["source_period"]}
                 ),
                 evidence=rows,
+                account_update_count=0,
+                account_updates=[],
+                previous_invoice_id=previous.id if previous else None,
             )
         )
     # Include invalid/out-of-period groups: importing only the valid subset of one
@@ -351,9 +425,27 @@ def prepare(data, session, request):
             if group["status"] == "READY":
                 group["status"] = "REVIEW"
             payloads.pop(group["key"], None)
+            recovery.pop(group["key"], None)
             group["issues"].append(
                 "Dos grupos del Excel identifican la misma factura; unifica sus datos antes de importar"
             )
+    # Load only relevant existing invoice lines, in bounded queries (SQL Server
+    # limits the number of parameters). New imports do not scan historical lines.
+    ids = list({invoice.id for invoice, _ in recovery.values()})
+    booked = defaultdict(list)
+    for offset in range(0, len(ids), 500):
+        for line, account in session.execute(
+            select(InvoiceLine, InvoiceLineAccount.account_code)
+            .outerjoin(InvoiceLineAccount, InvoiceLineAccount.invoice_line_id == InvoiceLine.id)
+            .where(InvoiceLine.invoice_id.in_(ids[offset : offset + 500]))
+        ):
+            booked[line.invoice_id].append((line, account))
+    for group in groups:
+        if group["key"] in recovery:
+            previous, period = recovery[group["key"]]
+            updates = recover_accounts(previous, booked[previous.id], group["rows"], period)
+            group["account_updates"] = updates
+            group["account_update_count"] = len(updates)
     return parsed, groups, payloads
 
 
@@ -388,7 +480,12 @@ def preview(data: ImportRequest, session: DB, user: FinanceWriter, request: Requ
         companies=sorted({r["company"] for r in parsed["rows"]}),
         suppliers=sorted({normalized(r["supplier"]) for r in parsed["rows"]}),
         groups=[
-            {k: v for k, v in g.items() if k not in {"evidence", "new_supplier"}} for g in groups
+            {
+                k: v
+                for k, v in g.items()
+                if k not in {"evidence", "new_supplier", "account_updates", "previous_invoice_id"}
+            }
+            for g in groups
         ],
     )
 
@@ -471,3 +568,44 @@ def confirm(data: ImportRequest, session: DB, user: FinanceWriter, request: Requ
         session.rollback()
         raise
     return financial_json(dict(imported=len(created), invoices=created, amount_basis="USD_AMOUNT"))
+
+
+@router.post("/accounts/confirm")
+def confirm_accounts(data: ImportRequest, session: DB, user: FinanceWriter, request: Request):
+    """Explicitly restore missing accounts without modifying invoice amounts or periods."""
+    if not data.selected or len(set(data.selected)) != len(data.selected):
+        raise HTTPException(422, "Selecciona de 1 a 100 facturas distintas por lote")
+    parsed, groups, _ = prepare(data, session, request)
+    candidates = [g for g in groups if g["key"] in set(data.selected)]
+    if len(candidates) != len(data.selected) or any(not g["account_updates"] for g in candidates):
+        raise HTTPException(
+            409,
+            "Las cuentas cambiaron o no coinciden con las líneas registradas. Actualiza la revisión.",
+        )
+    count = 0
+    try:
+        for group in candidates:
+            for line_id, account in group["account_updates"]:
+                session.add(InvoiceLineAccount(invoice_line_id=line_id, account_code=account))
+                count += 1
+            audit_event(
+                session,
+                request,
+                user,
+                "INVOICE_ACCOUNTS_RECOVERED",
+                invoice_id=group["previous_invoice_id"],
+                after={
+                    "filename": data.filename,
+                    "sheet": parsed["sheet"],
+                    "sha256": parsed["sha256"],
+                    "accounts": [
+                        {"line_id": str(line_id), "account_code": account}
+                        for line_id, account in group["account_updates"]
+                    ],
+                },
+            )
+        commit(session)
+    except Exception:
+        session.rollback()
+        raise
+    return {"updated": len(candidates), "lines": count}

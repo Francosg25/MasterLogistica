@@ -45,7 +45,15 @@ from app.finance import (
     registered_invoice_reference,
     reporting_supplier,
 )
-from app.models import Invoice, InvoiceLine, Provision, ReconciliationLog, Shipment, Supplier
+from app.models import (
+    Invoice,
+    InvoiceLine,
+    InvoiceLineAccount,
+    Provision,
+    ReconciliationLog,
+    Shipment,
+    Supplier,
+)
 from app.models import ReconciliationAllocation as Allocation
 from app.references import EXCEL_OPERATIONS, OPERATIONS, canonical_operation
 from app.storage_types import QueryText
@@ -54,7 +62,14 @@ router = APIRouter(prefix="/api/v1/analytics", tags=["Analytics"])
 FINANCE_ROLES = {"FINANCE", "MANAGER", "SUPER_ADMIN"}
 ZERO = Decimal("0")
 InvoiceBreakdown = Literal[
-    "reference", "business_unit", "operation", "concept", "supplier", "status"
+    "reference",
+    "business_unit",
+    "operation",
+    "concept",
+    "supplier",
+    "status",
+    "direction",
+    "account",
 ]
 BusinessUnitValues = list[Annotated[str, Field(max_length=32)]]
 OperationCodeValues = list[Annotated[str, Field(max_length=100)]]
@@ -62,7 +77,7 @@ BusinessUnits = Annotated[BusinessUnitValues | None, Query(max_length=50)]
 OperationCodes = Annotated[OperationCodeValues | None, Query(max_length=50)]
 ReferenceSearch = Annotated[str, Query(max_length=200)]
 AnalyticsInvoiceColumn = Literal[
-    InvoiceColumn, "business_unit", "operation_code", "shipment_status"
+    InvoiceColumn, "business_unit", "operation_code", "shipment_status", "direction", "account_code"
 ]
 ANALYTICS_LINE_COLUMNS = {
     "reference": "reference",
@@ -71,6 +86,8 @@ ANALYTICS_LINE_COLUMNS = {
     "charge_code": "concept",
     "supplier_name": "supplier",
     "shipment_status": "status",
+    "direction": "direction",
+    "account_code": "account",
 }
 
 
@@ -157,6 +174,17 @@ def grouped(session, facts, by, measures):
     return result
 
 
+def direction_dimension(operation):
+    return case(
+        {
+            code: {"I": "INBOUND", "O": "OUTBOUND"}.get(direction, UNASSIGNED)
+            for code, (_, _, direction) in OPERATIONS.items()
+        },
+        value=operation,
+        else_=UNASSIGNED,
+    )
+
+
 def operations(session, user, start, stop, unit, operation, scope, company, reference, units):
     facts = owned(
         select(
@@ -164,6 +192,7 @@ def operations(session, user, start, stop, unit, operation, scope, company, refe
             Shipment.reference_raw.label("master_reference"),
             unit.label("business_unit"),
             operation.label("operation"),
+            direction_dimension(operation).label("direction"),
             Shipment.status.label("status"),
             month_key(Shipment.ship_date).label("month"),
         ).where(
@@ -176,7 +205,7 @@ def operations(session, user, start, stop, unit, operation, scope, company, refe
     )
     if company:
         facts = facts.where(Shipment.company_code == company)
-    groups = ("month", "business_unit", "operation", "status")
+    groups = ("month", "business_unit", "operation", "status", "direction")
     if reference:
         facts = facts.add_columns(func.trim(Shipment.reference_raw).label("reference"))
         groups += ("reference",)
@@ -220,6 +249,8 @@ def selected_invoice_lines(start, end, currency, unit, operation, scope, company
             registered_invoice_reference().label("invoice_reference"),
             unit.label("business_unit"),
             operation.label("operation"),
+            direction_dimension(operation).label("direction"),
+            func.coalesce(InvoiceLineAccount.account_code, UNASSIGNED).label("account"),
             month_key(Invoice.accounting_period).label("month"),
             func.coalesce(func.nullif(reporting_supplier(), ""), UNASSIGNED).label("supplier"),
             func.coalesce(func.nullif(Shipment.status, ""), UNASSIGNED).label("status"),
@@ -231,6 +262,7 @@ def selected_invoice_lines(start, end, currency, unit, operation, scope, company
         )
         .select_from(InvoiceLine)
         .join(Invoice, InvoiceLine.invoice_id == Invoice.id)
+        .outerjoin(InvoiceLineAccount, InvoiceLineAccount.invoice_line_id == InvoiceLine.id)
         .outerjoin(Shipment, Shipment.id == InvoiceLine.shipment_id)
         .join(Supplier, Supplier.id == Invoice.supplier_id)
         .where(
@@ -430,7 +462,17 @@ def analytics_overview(
         financial = grouped(
             session,
             facts,
-            ("month", "business_unit", "operation", "concept", "supplier", "status", "reference"),
+            (
+                "month",
+                "business_unit",
+                "operation",
+                "concept",
+                "supplier",
+                "status",
+                "reference",
+                "direction",
+                "account",
+            ),
             [
                 func.count(facts.c.invoice_id.distinct()).label("invoices"),
                 func.sum(facts.c.billed).label("billed"),
@@ -450,7 +492,16 @@ def analytics_overview(
         }
 
     detail = {}
-    for kind in ("business_unit", "operation", "concept", "supplier", "status", "reference"):
+    for kind in (
+        "business_unit",
+        "operation",
+        "concept",
+        "supplier",
+        "status",
+        "reference",
+        "direction",
+        "account",
+    ):
         keys = operational.get(kind, {}).keys() | financial.get(kind, {}).keys()
         detail[kind] = [line(kind, key) for key in sorted(keys)]
 

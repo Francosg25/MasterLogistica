@@ -33,6 +33,9 @@ class SettlementFx(Schema):
 class InvoiceLineCreate(Schema):
     reference: Annotated[str, Field(min_length=1, max_length=160)]
     charge_code: Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[A-Z0-9_-]+$")]
+    account_code: Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[0-9]+$")] | None = (
+        None
+    )
     description: Annotated[str, Field(max_length=1000)] = ""
     net_amount: Money
     tax_amount: Money = 0

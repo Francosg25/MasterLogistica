@@ -290,6 +290,8 @@ async function setupMetrics(page: Page, today = "2026-11-17T12:00:00") {
             ? [row("Agencia Norte", 0, +m23.billing.billed, +m23.billing.applied)]
             : [row("=Proveedor de prueba", 0, 450, 375), row("Agencia Norte", 0, 425), row("Carga Express", 0, 125)],
           status: [row("IN_TRANSIT", 10, 0)],
+          direction: [row("INBOUND", 7, +summary.billing.billed * .75), row("OUTBOUND", 3, +summary.billing.billed * .25)],
+          account: [row("67110002", 0, +summary.billing.billed * .6), row("67130000", 0, +summary.billing.billed * .3), row("__unassigned__", 0, +summary.billing.billed * .1)],
           reference: reference ? [{ ...m23, key: "RM-023-M23" }] : [],
         },
       },
@@ -399,6 +401,7 @@ test("metrics table filters values in its headers and toggles the controls with 
   await setup(page);
   await setupMetrics(page);
   await navigate(page, "Métricas");
+  await page.getByRole("button", { name: "Por BU", exact: true }).click();
   const table = page.getByRole("region", { name: "Tabla de desglose" });
   await table.getByRole("button", { name: "Filtrar Unidad de negocio", exact: true }).click();
   const unitFilter = table.getByRole("dialog", { name: "Filtrar Unidad de negocio" });
@@ -622,4 +625,26 @@ test("home counters refresh after a linked Excel update", async ({ page }) => {
   await expect(counter).toHaveClass(/has-format/);
   await counter.click();
   await expect(page.getByRole("dialog",{name:"Avisos de DENI"})).toContainText("REFERENCIA EXTRAÑA");
+});
+
+test("metrics defaults to inbound/outbound and opens the account-specific invoice view", async ({ page }) => {
+  await setup(page);
+  await setupMetrics(page);
+  await page.route("**/api/v1/analytics/invoices/query?*", route => route.fulfill({
+    json: { items: [demoInvoices[0]], total: 1, limit: 20, offset: 0 },
+  }));
+  await navigate(page, "Métricas");
+  await expect(page.getByRole("button", { name: "Por flujo", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const flow = page.getByRole("region", { name: "Tabla de desglose" });
+  await expect(flow).toContainText("INBOUND (IMPO)");
+  await expect(flow).toContainText("OUTBOUND (EXPO)");
+  const accounts = page.getByRole("region", { name: "Cuentas contables", exact: true });
+  await expect(accounts).toContainText("2 cuentas");
+  await expect(accounts).toContainText("90 %");
+  await expect(accounts.getByRole("row", { name: /67110002/ })).toContainText("600.00 USD");
+  await expect(accounts).toContainText("Sin cuenta asignada");
+  const invoices = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/analytics/invoices/query"));
+  await accounts.getByRole("button", { name: "Ver facturas de cuenta 67110002" }).click();
+  expect((await invoices).postDataJSON()).toEqual({ filters: { account_code: ["67110002"] } });
+  await expect(page.getByRole("group", { name: "Filtros activos" })).toContainText("Cuenta contable 67110002");
 });

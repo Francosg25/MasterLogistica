@@ -277,6 +277,46 @@
           }
         } @else { <p class="trend-empty">Este desglose no tiene registros con los filtros actuales.</p> }
       </section>
+      @if (canReadBilling()) {
+        <section class="analytics-panel account-panel" aria-labelledby="analytics-account-title">
+          <header class="analytics-panel-head">
+            <div>
+              <h2 id="analytics-account-title">Cuentas contables</h2>
+              <p>Facturación por cuenta · ACCOUNT (AE)</p>
+            </div>
+            <div class="account-summary">
+              <span><strong>{{ count(accounts().length) }}</strong> cuentas</span>
+              @if (metric(d.summary, 'billing') > 0) {
+                <span><strong>{{ percentage(accountCoverage()) }}</strong> del importe clasificado</span>
+              }
+            </div>
+          </header>
+          @if (accountRows().length) {
+            <div class="analytics-table-scroll" role="region" aria-label="Facturación por cuenta contable" tabindex="0">
+              <table class="analytics-table account-table">
+                <thead><tr><th scope="col">Cuenta contable</th><th scope="col" class="metric-number">Facturado ({{ d.currency }})</th><th scope="col">Participación del gasto</th><th scope="col" class="metric-number">Facturas</th></tr></thead>
+                <tbody>
+                  @for (row of accountRows(); track row.key) {
+                    <tr [class.account-unassigned]="row.key === '__unassigned__'">
+                      <th scope="row">{{ label('account', row.key) }}</th>
+                      <td class="metric-number">{{ money(metric(row, 'billing')) }}</td>
+                      <td><span class="share-cell"><span aria-hidden="true"><i [style.width.%]="share(metric(row, 'billing'), metric(d.summary, 'billing'))"></i></span>{{ percentage(share(metric(row, 'billing'), metric(d.summary, 'billing'))) }}</span></td>
+                      <td class="metric-number"><button class="text-action" type="button" (click)="openInvoices(row, 'account')" [attr.aria-label]="'Ver facturas de cuenta ' + label('account', row.key)">{{ count(row.billing?.invoices ?? 0) }} <app-icon name="arrow" /></button></td>
+                    </tr>
+                  }
+                </tbody>
+                <tfoot><tr><th scope="row">Total de la selección</th><td class="metric-number">{{ money(metric(d.summary, 'billing')) }}</td><td>{{ metric(d.summary, 'billing') > 0 ? '100 %' : '—' }}</td><td class="metric-number">{{ count(d.summary.billing?.invoices ?? 0) }}</td></tr></tfoot>
+              </table>
+            </div>
+            <footer class="account-footer">
+              @if (accounts().length > 5) {
+                <button class="button secondary" type="button" [attr.aria-expanded]="showAllAccounts()" (click)="showAllAccounts.update(toggleAccountRows)">{{ showAllAccounts() ? 'Mostrar menos' : 'Ver las ' + count(accounts().length) + ' cuentas' }}</button>
+              }
+              @if (unassignedAccount()) { <p>Para completar cuentas históricas, vuelve a cargar el consolidado en Facturas y utiliza Recuperar cuentas AE.</p> }
+            </footer>
+          } @else { <p class="trend-empty">Sin facturas en la selección.</p> }
+        </section>
+      }
     }
 
     <details class="analytics-method">
@@ -289,6 +329,8 @@
         }
         <li>El <strong>saldo de provisiones</strong> se calcula al cierre del mes final. Incluye saldos de meses anteriores y descuenta las aplicaciones registradas hasta ese cierre. Se excluyen los borradores y las cancelaciones efectivas.</li>
         <li>Las <strong>referencias con varias BU</strong> reparten la facturación, el importe aplicado y el saldo de provisiones en partes iguales entre sus BU. Las diferencias de redondeo se ajustan al cuarto decimal. Una operación o factura compartida puede contar en varias BU, pero solo una vez en el total general.</li>
+        <li>El <strong>flujo logístico</strong> clasifica las operaciones IMPO como INBOUND y las EXPO como OUTBOUND. Los servicios sin dirección definida se muestran por separado.</li>
+        @if (d.summary.billing) { <li>Las <strong>cuentas contables</strong> proceden de ACCOUNT en la columna AE del consolidado y se agrupan por línea de factura. Una factura puede incluir varias cuentas. Los números ausentes o sin confirmar permanecen sin asignar.</li> }
         <li>La <strong>participación</strong> divide el importe de la categoría entre lo facturado en la moneda seleccionada, o sus operaciones entre todas las operaciones de la selección. El filtro de moneda se aplica a facturación y provisiones.</li>
       </ul>
     </details>

@@ -69,6 +69,7 @@ export interface InvoiceRow extends InvoiceAmounts {
     id: string;
     reference: string | null;
     charge_code: string;
+    account_code?: string | null;
     net_amount: string;
     tax_amount: string;
     applied_amount: string;
@@ -136,6 +137,7 @@ export const FINANCE_STATUS: Record<string, string> = {
   REJECTED: "Rechazada",
 };
 export const EVENTS: Record<string, string> = {
+  INVOICE_ACCOUNTS_RECOVERED: "Cuentas contables recuperadas",
   SHIPMENT_CREATED: "Creó un embarque",
   SHIPMENT_UPDATED: "Modificó el master",
   IDENTIFIER_ADDED: "Agregó un documento",

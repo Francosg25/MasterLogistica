@@ -1,5 +1,5 @@
 import type { AnalyticsOverview, AnalyticsQuery, Breakdown, MetricRow } from "./analytics.types";
-import { UNASSIGNED } from "./analytics.types";
+import { UNASSIGNED, logisticsDirection } from "./analytics.types";
 import type { ColumnSelections } from "./column-value-filter.component";
 import { masterDemoShipments } from "./demo";
 import { demoInvoices, demoReport } from "./finance-demo";
@@ -56,7 +56,7 @@ function demoInvoiceLines(invoice: InvoiceRow, query: Omit<AnalyticsQuery, "curr
     const { units, operation, status } = referenceData(line.reference);
     return units.map((bu, i) => {
       const keys: Record<Breakdown, string> = {
-        business_unit: bu, operation, status, reference: line.reference || UNASSIGNED,
+        business_unit: bu, operation, status, direction: logisticsDirection(operation), account: line.account_code ?? UNASSIGNED, reference: line.reference || UNASSIGNED,
         concept: line.charge_code ? conceptLabel(line.charge_code) : UNASSIGNED,
         supplier: invoice.supplier_name || UNASSIGNED,
       };
@@ -67,7 +67,7 @@ function demoInvoiceLines(invoice: InvoiceRow, query: Omit<AnalyticsQuery, "curr
 
 const lineColumns: Partial<Record<string, Breakdown>> = {
   reference: "reference", business_unit: "business_unit", operation_code: "operation",
-  charge_code: "concept", supplier_name: "supplier", shipment_status: "status",
+  charge_code: "concept", supplier_name: "supplier", shipment_status: "status", direction: "direction", account_code: "account",
 };
 
 export function demoAnalyticsInvoices(applied: Record<string, string>, columns: ColumnSelections, valuesFor?: string) {
@@ -111,7 +111,7 @@ export function demoAnalytics(query: AnalyticsQuery): AnalyticsOverview {
   const from = query.from_month || "2026-01";
   const to = query.to_month || "2026-10";
   const groups: Record<Breakdown, Map<string, MetricRow>> = {
-    business_unit: new Map(), operation: new Map(), reference: new Map(), concept: new Map(), supplier: new Map(), status: new Map(),
+    business_unit: new Map(), operation: new Map(), reference: new Map(), concept: new Map(), supplier: new Map(), status: new Map(), direction: new Map(), account: new Map(),
   };
   const empty = (key = ""): MetricRow => ({key, operations: 0, billing: {billed: "0", applied: "0", invoices: 0}});
   const summary = empty();
@@ -132,7 +132,7 @@ export function demoAnalytics(query: AnalyticsQuery): AnalyticsOverview {
     if (!month || shipment.status === "CANCELLED" || (query.company && shipment.company_code !== query.company)) continue;
     const selectedUnits = units.filter(bu => matchesMaster(query, bu, operation, shipment.reference_raw));
     if (!selectedUnits.length) continue;
-    const affected = [summary, month, ...selectedUnits.map(bu => group("business_unit", bu)), group("operation", operation), group("status", shipment.status)];
+    const affected = [summary, month, ...selectedUnits.map(bu => group("business_unit", bu)), group("operation", operation), group("status", shipment.status), group("direction", logisticsDirection(operation))];
     if (query.reference && shipment.reference_raw) affected.push(group("reference", shipment.reference_raw));
     for (const row of affected) row.operations++;
   }
@@ -171,6 +171,6 @@ export function demoAnalytics(query: AnalyticsQuery): AnalyticsOverview {
     provisions: {balance: decimal(balance), live, partial, settled},
     breakdowns: {business_unit: [...groups.business_unit.values()], operation: [...groups.operation.values()],
       reference: [...groups.reference.values()], concept: [...groups.concept.values()],
-      supplier: [...groups.supplier.values()], status: [...groups.status.values()]},
+      supplier: [...groups.supplier.values()], status: [...groups.status.values()], direction: [...groups.direction.values()], account: [...groups.account.values()]},
   };
 }

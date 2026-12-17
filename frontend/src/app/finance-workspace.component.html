@@ -568,7 +568,7 @@
                   @for (line of row.lines; track line.id) {
                     @if (!row.selection || row.selection.line_ids.includes(line.id)) {
                       <button class="reference-link" [disabled]="!line.reference || (!demo && !line.shipment_id)" (click)="activity.set({id: line.shipment_id || line.id, reference: line.reference || ''})">{{ line.reference || '—' }}</button>
-                      <small>{{ conceptLabel(line.charge_code) }}</small>
+                      <small>{{ conceptLabel(line.charge_code) }} @if (line.account_code) { · Cuenta {{ line.account_code }} }</small>
                     }
                   }
                 </td>

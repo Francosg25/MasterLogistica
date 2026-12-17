@@ -36,6 +36,7 @@ from app.models import (
     AccountingPeriod,
     Invoice,
     InvoiceLine,
+    InvoiceLineAccount,
     InvoiceLineIdentifier,
     Provision,
     ReconciliationLog,
@@ -349,7 +350,8 @@ def invoice_line_reference():
 
 def invoice_snapshot(session, row):
     lines = session.execute(
-        select(InvoiceLine, invoice_line_reference())
+        select(InvoiceLine, invoice_line_reference(), InvoiceLineAccount.account_code)
+        .outerjoin(InvoiceLineAccount, InvoiceLineAccount.invoice_line_id == InvoiceLine.id)
         .outerjoin(Shipment, Shipment.id == InvoiceLine.shipment_id)
         .where(InvoiceLine.invoice_id == row.id)
         .order_by(InvoiceLine.line_no)
@@ -358,7 +360,7 @@ def invoice_snapshot(session, row):
     items = []
     fx = invoice_fx(row)
     fx_required = False
-    for line, reference in lines:
+    for line, reference, account_code in lines:
         consumed = applied(session, line.id)
         if not fx and consumed < line.net_amount and row.status not in {"CANCELLED", "REJECTED"}:
             fx_required = (
@@ -382,6 +384,7 @@ def invoice_snapshot(session, row):
                 reference=reference,
                 shipment_id=line.shipment_id,
                 charge_code=line.charge_code,
+                account_code=account_code,
                 net_amount=line.net_amount,
                 tax_amount=line.tax_amount,
                 applied_amount=consumed,
@@ -920,6 +923,8 @@ def register_invoice(data, session, user, request, *, source_data=None, persist=
         )
         session.add(line)
         session.flush()
+        if item.account_code:
+            session.add(InvoiceLineAccount(invoice_line_id=line.id, account_code=item.account_code))
         session.add(
             InvoiceLineIdentifier(
                 invoice_line_id=line.id,

@@ -7,11 +7,11 @@ import { IconComponent } from "./icon.component";
 import { Supplier } from "./types";
 
 interface ReferenceMatch { status: string; shipment_id?: string; reference?: string; company?: string; owner_name?: string; }
-interface ImportRow { row: number; reference: string; charge_code: string; usd_amount: string | null; issue_date: string | null; source_period?: string | null; reference_match?: ReferenceMatch; allocation_index?: number; allocation_count?: number; }
+interface ImportRow { row: number; reference: string; charge_code: string; account_code?: string | null; usd_amount: string | null; issue_date: string | null; source_period?: string | null; reference_match?: ReferenceMatch; allocation_index?: number; allocation_count?: number; }
 interface ImportGroup {
   key: string; invoice_number: string; supplier_name: string; source_supplier: string;
   source_company: string; company: string; status: string; usd_amount: string; issues: string[];
-  source_periods?: string[]; supplier_action?: string;
+  source_periods?: string[]; supplier_action?: string; account_update_count?: number;
   rows: ImportRow[];
 }
 interface Preview {
@@ -70,6 +70,7 @@ export class InvoiceImportComponent {
   groupFound(group: ImportGroup): boolean { return group.status === "READY" || group.rows.some(row => this.referenceFound(row)); }
   found = computed(() => this.preview()?.groups.filter(group => this.groupFound(group)) ?? []);
   ready = computed(() => this.preview()?.groups.filter(group => group.status === "READY").sort((a, b) => (a.source_periods?.[0] ?? "").localeCompare(b.source_periods?.[0] ?? "") || a.key.localeCompare(b.key)) ?? []);
+  accountsReady = computed(() => this.preview()?.groups.filter(group => !!group.account_update_count) ?? []);
   pendingInvoices = computed(() => this.preview()?.groups.filter(group => group.status === "REVIEW") ?? []);
   matchesFilter(group: ImportGroup, filter: string): boolean {
     if (filter === "FOUND") return this.groupFound(group) && group.status !== "DUPLICATE";
@@ -199,6 +200,30 @@ export class InvoiceImportComponent {
     } finally {
       this.setBusy(false);
       if (count) this.imported.emit(latestMonth);
+      await this.analyze();
+      if (failure) this.error.set(failure);
+    }
+  }
+  async recoverAccounts() {
+    if (this.busy() || this.stale()) return;
+    const keys = this.accountsReady().map(group => group.key);
+    if (!keys.length) return;
+    this.setBusy(true); this.error.set(""); this.notice.set("");
+    let count = 0;
+    let failure = "";
+    try {
+      for (let i = 0; i < keys.length; i += 100) {
+        const result = await this.api.request<{ updated: number }>("/finance/import/accounts/confirm", "POST", this.payload(keys.slice(i, i + 100)));
+        count += result.updated;
+        this.notice.set(`Recuperando cuentas de ${count} de ${keys.length} facturas…`);
+      }
+      this.notice.set(`Cuentas recuperadas en ${count} facturas, sin alterar importes ni periodos.`);
+    } catch (e) {
+      failure = `${count} facturas actualizadas. ${this.message(e)}`;
+      this.notice.set("");
+    } finally {
+      this.setBusy(false);
+      if (count) this.imported.emit(this.month);
       await this.analyze();
       if (failure) this.error.set(failure);
     }

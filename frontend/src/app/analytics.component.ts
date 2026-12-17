@@ -3,7 +3,7 @@ import { NgTemplateOutlet } from "@angular/common";
 import { Component, ElementRef, EventEmitter, Input, OnDestroy, OnInit, Output, ViewEncapsulation, computed, inject, signal } from "@angular/core";
 import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
 import { ApiService } from "./api.service";
-import { AnalyticsOverview, AnalyticsQuery, Breakdown, Currency, InvoiceSelection, MetricRow, UNASSIGNED, analyticsParams, validAnalyticsPeriod } from "./analytics.types";
+import { AnalyticsOverview, AnalyticsQuery, Breakdown, Currency, DIRECTION_LABELS, InvoiceSelection, MetricRow, UNASSIGNED, analyticsParams, validAnalyticsPeriod } from "./analytics.types";
 import { ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { AnalyticsMonthPickerComponent } from "./analytics-month-picker.component";
 import { IconComponent } from "./icon.component";
@@ -11,16 +11,16 @@ import { SortDirection, SortHeaderComponent } from "./sort-header.component";
 import { Catalogs, OPERATIONS, STATUS } from "./types";
 
 const fields = [
+  { id: "direction", title: "Por flujo" },
   { id: "business_unit", title: "Por BU" },
   { id: "operation", title: "Por operación" },
   { id: "reference", title: "Por referencia" },
   { id: "concept", title: "Por concepto" },
   { id: "supplier", title: "Por proveedor" },
-  { id: "status", title: "Por estado" },
 ] satisfies { id: Breakdown; title: string }[];
 const dimensionTitles: Record<Breakdown, string> = {
   business_unit: "Unidad de negocio", operation: "Tipo de operación", reference: "Referencia",
-  concept: "Concepto", supplier: "Proveedor", status: "Estado operativo",
+  concept: "Concepto", supplier: "Proveedor", status: "Estado operativo", direction: "Flujo logístico", account: "Cuenta contable",
 };
 const supplierMeasures = [
   { id: "billed", label: "Facturado" },
@@ -63,7 +63,7 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   readonly data = signal<AnalyticsOverview | null>(null);
   readonly loading = signal(true);
   readonly error = signal("");
-  readonly dimension = signal<Breakdown>("business_unit");
+  readonly dimension = signal<Breakdown>("direction");
   readonly view = signal<"billing" | "operations">("billing");
   readonly sort = signal<"billing" | "operations">("billing");
   readonly sortDirection = signal<SortDirection>("desc");
@@ -87,9 +87,21 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
   private readonly monthFormat = new Intl.DateTimeFormat("es-MX", {month: "long", year: "numeric", timeZone: "UTC"});
   private readonly shortMonth = new Intl.DateTimeFormat("es-MX", {month: "short", year: "2-digit", timeZone: "UTC"});
 
+  readonly showAllAccounts = signal(false);
+  readonly toggleAccountRows = (value: boolean) => !value;
+  readonly accounts = computed(() => this.ranking("account", "billing").filter(row => row.key !== UNASSIGNED));
+  readonly unassignedAccount = computed(() => this.data()?.breakdowns.account?.find(row => row.key === UNASSIGNED));
+  readonly accountRows = computed(() => [
+    ...(this.showAllAccounts() ? this.accounts() : this.accounts().slice(0, 5)),
+    ...(this.unassignedAccount() ? [this.unassignedAccount()!] : []),
+  ]);
+  readonly accountCoverage = computed(() => {
+    const total = this.metric(this.data()?.summary, "billing");
+    return this.share(total - this.metric(this.unassignedAccount(), "billing"), total);
+  });
   readonly canReadBilling = computed(() => !!this.data()?.summary.billing);
   readonly usesOperations = computed(() => this.dimension() === "reference"
-    ? !!this.appliedReference() : !["concept", "supplier"].includes(this.dimension()));
+    ? !!this.appliedReference() : !["concept", "supplier", "account"].includes(this.dimension()));
   readonly tabs = computed(() => fields.filter(tab =>
     this.canReadBilling() || (tab.id === "reference" ? !!this.appliedReference() : !["concept", "supplier"].includes(tab.id)),
   ));
@@ -236,7 +248,8 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
       const { from_month, to_month, reference } = this.applied();
       this.filters.patchValue({ from_month, to_month, reference });
       if (referenceChanged && reference) this.selectDimension("reference");
-      if (!this.tabs().some(tab => tab.id === this.dimension())) this.selectDimension("business_unit");
+      if (!this.tabs().some(tab => tab.id === this.dimension())) this.selectDimension("direction");
+      this.showAllAccounts.set(false);
       this.clearTableFilters();
       this.selectedMonth.set("");
     } catch (error) {
@@ -353,9 +366,11 @@ export class AnalyticsComponent implements OnInit, OnDestroy {
     if (key === UNASSIGNED) return ({
       business_unit: "Sin BU", operation: "Sin clasificar", concept: "Sin concepto",
       supplier: "Sin proveedor", status: "Sin estado", reference: "Sin referencia",
+      direction: "Sin clasificación", account: "Sin cuenta asignada",
     })[dimension];
     if (dimension === "operation") return this.operations[key] ?? key;
     if (dimension === "status") return STATUS[key] ?? key;
+    if (dimension === "direction") return DIRECTION_LABELS[key] ?? key;
     return key;
   }
   money(value: string | number, currency: Currency = this.data()?.currency ?? "USD") {

@@ -115,6 +115,7 @@ export const demoInvoices: InvoiceRow[] = demoReport.movements.map((m, i) => ({
   lines: [
     {
       id: "line-" + i,
+      account_code: i % 2 === 0 ? "10000001" : "10000002",
       reference: m.reference,
       charge_code: "FREIGHT",
       net_amount: m.amount,

@@ -417,6 +417,16 @@ class InvoiceLine(IdentityMixin, Base):
     )
 
 
+class InvoiceLineAccount(Base):
+    """Accounting dimension, separate from immutable financial amounts."""
+
+    __tablename__ = "invoice_line_accounts"
+    invoice_line_id: Mapped[UUID] = mapped_column(
+        ForeignKey("invoice_lines.id", ondelete="RESTRICT"), primary_key=True
+    )
+    account_code: Mapped[str] = mapped_column(Unicode(40), index=True)
+
+
 class InvoiceLineIdentifier(IdentityMixin, Base):
     __tablename__ = "invoice_line_identifiers"
     invoice_line_id: Mapped[UUID] = mapped_column(

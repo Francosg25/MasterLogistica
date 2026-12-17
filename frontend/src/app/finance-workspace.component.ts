@@ -18,7 +18,7 @@ import {
   ViewChild,
 } from "@angular/core";
 import { FormBuilder, ReactiveFormsModule, Validators } from "@angular/forms";
-import { Breakdown, InvoiceSelection, UNASSIGNED, validAnalyticsPeriod } from "./analytics.types";
+import { Breakdown, DIRECTION_LABELS, InvoiceSelection, UNASSIGNED, validAnalyticsPeriod } from "./analytics.types";
 import { ApiError, ApiService } from "./api.service";
 import { ColumnSelections, ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { InvoiceImportComponent } from "./invoice-import.component";
@@ -74,16 +74,18 @@ const statusColumn = { key: "status", label: "Estado" };
 const collator = new Intl.Collator("es-MX", { numeric: true, sensitivity: "base" });
 const breakdownFilter: Record<Breakdown, string> = {
   business_unit: "business_unit", operation: "operation_code", reference: "reference",
-  concept: "charge_code", supplier: "supplier_name", status: "shipment_status",
+  concept: "charge_code", supplier: "supplier_name", status: "shipment_status", direction: "direction", account: "account_code",
 };
 const referenceDimensions = [
   { value: "business_unit", label: "BU" },
   { value: "operation_code", label: "Tipo de operación" },
   { value: "shipment_status", label: "Estado operativo" },
+  { value: "direction", label: "Flujo logístico" },
+  { value: "account_code", label: "Cuenta contable" },
 ];
 const unassignedLabels: Record<string, string> = {
   business_unit: "Sin BU", operation_code: "Sin clasificar", reference: "Sin referencia",
-  charge_code: "Sin concepto", supplier_name: "Sin proveedor", shipment_status: "Sin estado",
+  charge_code: "Sin concepto", supplier_name: "Sin proveedor", shipment_status: "Sin estado", direction: "Sin clasificación", account_code: "Sin cuenta asignada",
 };
 
 @Component({
@@ -544,6 +546,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       return this.section === "invoices" && value === "UNDER_REVIEW" ? "Pendiente" : this.labels[value] ?? value;
     }
     if (key === "shipment_status") return STATUS[value] ?? value;
+    if (key === "direction") return DIRECTION_LABELS[value] ?? value;
     if (key === "charge_code") return conceptLabel(value);
     if (key === "operation_code") return this.operations[value] ? `${value} · ${this.operations[value]}` : value;
     if (key === "accounting_period") return value.slice(0, 7);
