@@ -737,10 +737,13 @@ export class AppComponent implements OnInit {
     const previous = this.selected();
     if (
       !previous &&
-      (!this.canCreate() || !String(data["operation_code"] ?? "").trim())
+      (!this.canCreate() || (
+        !String(data["reference_raw"] ?? "").trim() &&
+        (!String(data["operation_code"] ?? "").trim() || !String(data["business_unit"] ?? "").trim())
+      ))
     ) {
       this.editorError.set(
-        "Captura el tipo de operación para el nuevo embarque.",
+        "Captura TYPE y BU para generar la referencia automáticamente.",
       );
       this.saving.set(false);
       return;

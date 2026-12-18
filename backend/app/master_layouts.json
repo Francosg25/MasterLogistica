@@ -224,7 +224,7 @@
           "max": 32,
           "width": 210,
           "section": "Identificación",
-          "required": true,
+          "required": false,
           "options": [
             {
               "value": "MXG",
@@ -771,7 +771,7 @@
           "max": 32,
           "width": 210,
           "section": "Identificación",
-          "required": true,
+          "required": false,
           "options": [
             {
               "value": "MXG",
@@ -1128,7 +1128,7 @@
           "max": 32,
           "width": 210,
           "section": "Identificación",
-          "required": true,
+          "required": false,
           "options": [
             {
               "value": "MXG",
@@ -1505,7 +1505,7 @@
           "max": 32,
           "width": 210,
           "section": "Identificación",
-          "required": true,
+          "required": false,
           "options": [
             {
               "value": "MXG",
@@ -2012,7 +2012,7 @@
           "max": 32,
           "width": 210,
           "section": "Identificación",
-          "required": true,
+          "required": false,
           "options": [
             {
               "value": "MXG",
@@ -2319,7 +2319,7 @@
             }
           ],
           "max": 32,
-          "required": true
+          "required": false
         },
         {
           "key": "ship_date",

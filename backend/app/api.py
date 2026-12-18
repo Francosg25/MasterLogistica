@@ -521,6 +521,7 @@ def master_reference_entries(session, user):
             User.display_name.label("master"),
             Shipment.reference_raw,
             Shipment.master_data["sec"].as_string().label("sec"),
+            Shipment.master_data.label("master_data"),
             Shipment.reference_sequence,
             MASTER_EXCEL["excel_values"].label("excel_values"),
             MASTER_EXCEL["filename"].as_string().label("filename"),
@@ -535,7 +536,12 @@ def master_reference_entries(session, user):
         raw = excel.get("reference_raw", item["reference_raw"])
         if raw is None or not str(raw).strip():
             continue
-        sec = excel.get("master.sec", item["sec"] or item["reference_sequence"])
+        stored_master = item["master_data"] or {}
+        sec = (
+            excel["master.sec"]
+            if "master.sec" in excel
+            else stored_master.get("sec", item["reference_sequence"])
+        )
         entries.append(
             {
                 "id": item["id"],
@@ -697,13 +703,13 @@ def create_shipment(
         if owner is None or not owner.is_active or owner.analyst_code not in range(1, 9):
             raise HTTPException(422, "Selecciona un responsable activo del master")
     catalog = request.app.state.settings.business_units
-    if not catalog:
-        raise HTTPException(503, "An approved business unit catalog must be configured")
-    if data.business_unit not in catalog:
+    if data.business_unit is not None and data.business_unit not in catalog:
         raise HTTPException(422, "Business unit is not in the approved catalog")
     values = shipment_supplier_values(
         session, data.model_dump(exclude={"owner_id", "reference_raw", "parent_shipment_id"})
     )
+    if values["company_code"] is None:
+        values["company_code"] = ""
     try:
         values["master_data"] = merge_master_data(owner, {}, values["master_data"])
     except ValueError as error:
@@ -722,6 +728,8 @@ def create_shipment(
         if parent is not None:
             sequence = next_reference_sequence(session, owner)
         elif data.reference_raw is None:
+            if not data.operation_code or not data.business_unit:
+                raise HTTPException(422, "Para generar automáticamente la referencia, captura TYPE y BU.")
             reference, sequence = generate_reference(
                 session,
                 owner,
@@ -851,6 +859,8 @@ def patch_shipment(
     row = shipment_for(session, user, shipment_id)
     version_matches(row, data.expected_version)
     updates = data.model_dump(exclude_unset=True, exclude={"expected_version"})
+    if "company_code" in updates and updates["company_code"] is None:
+        updates["company_code"] = ""
     cell_fills = updates.pop("cell_fills", {})
     edited_fields = {*updates, *(f"master.{key}" for key in updates.get("master_data") or {})}
     for prefix in ("carrier_broker", "shipping_line"):

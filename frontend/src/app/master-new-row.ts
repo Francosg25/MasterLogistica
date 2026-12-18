@@ -7,8 +7,7 @@ export interface NewRow {
 
 export type RowPatch = Record<string, string | null>;
 
-// Use catalog codes found in the reference and the defaults from Nuevo embarque.
-// The company must be filled in the sheet.
+// Infer reference components where possible; auto-generated references still need TYPE and BU.
 export function newRowDefaults(patch: RowPatch, units: string[]): RowPatch {
   const ref = (patch["reference_raw"] ?? "").normalize("NFKC").replace(/\s+/g, "").toUpperCase();
   const process = /^([A-Z]{2})(?=[1-9/-])/.exec(ref)?.[1];
@@ -39,12 +38,10 @@ export function operationDirection(code: string): string {
   return "";
 }
 
-const requiredForCreation = [
-  ["company_code", "Empresa"], ["business_unit", "BU"], ["operation_code", "Operación"],
-  ["reference_year", "Año"],
-] as const;
-
 export function missingFields(values: RowPatch) {
-  return requiredForCreation.filter(([key]) => key === "reference_year"
+  const required = values["reference_raw"]?.trim()
+    ? [["reference_year", "Año"]] as const
+    : [["business_unit", "BU"], ["operation_code", "Operación"], ["reference_year", "Año"]] as const;
+  return required.filter(([key]) => key === "reference_year"
     ? !/^20\d{2}$/.test(values[key] ?? "") : !values[key]);
 }

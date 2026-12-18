@@ -79,9 +79,9 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
   private fb = new FormBuilder().nonNullable;
   form = this.fb.group({
     reference_raw: ["", Validators.maxLength(160)],
-    company_code: ["", [Validators.required, Validators.maxLength(32), Validators.pattern(/.*\S.*/)]],
+    company_code: ["", Validators.maxLength(32)],
     process_code: ["RM", Validators.required],
-    operation_code: ["LI", [Validators.required, Validators.maxLength(100)]],
+    operation_code: ["LI", Validators.maxLength(100)],
     reference_year: [
       new Date().getFullYear(),
       [
@@ -91,7 +91,7 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
         Validators.pattern(/^\d{4}$/),
       ],
     ],
-    business_unit: ["", Validators.required],
+    business_unit: [""],
     department_code: [""],
     status: ["DRAFT", Validators.maxLength(100)],
     ship_date: [""],
@@ -137,6 +137,7 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
       }
     } else
       this.form.patchValue({ company_code: "", operation_code: "" });
+    this.updateReferenceRequirements();
     for (const field of this.layout()?.fields ?? []) {
       if (!field.key.startsWith("master.")) continue;
       const initial = row ? masterValue(row, field.key, this.owner()) : field.key === "master.owner" ? this.owner() : "";
@@ -178,7 +179,12 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
     return (field.key.startsWith("master.") ? this.profileControls.get(field.key.slice(7)) : this.form.get(field.key)) as FormControl<string>;
   }
   fieldRequired(field: MasterField): boolean {
-    return !!field.required || (!this.shipment() && ["business_unit", "operation_code"].includes(field.key));
+    return !!field.required || this.autoReferenceFieldRequired(field.key);
+  }
+  autoReferenceFieldRequired(key: string): boolean {
+    return !this.shipment() &&
+      !this.form.controls.reference_raw.value.trim() &&
+      ["business_unit", "operation_code"].includes(key);
   }
   fieldList(field: MasterField): string | null {
     return ({ operation: "shipment-operation-options", status: "shipment-status-options", supplier: "shipment-supplier-options" } as Record<string, string>)[field.kind] ?? null;
@@ -207,6 +213,20 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
     const year = defaults["reference_year"];
     if (fields.reference_year.pristine && year && /^20\d{2}$/.test(year)) fields.reference_year.setValue(Number(year));
     this.suggestDirection(fields.operation_code.value);
+  }
+  referenceChanged(value: string): void {
+    this.suggestReference(value);
+    this.updateReferenceRequirements();
+  }
+  private updateReferenceRequirements(): void {
+    if (this.shipment()) return;
+    const automatic = !this.form.controls.reference_raw.value.trim();
+    const operation = this.form.controls.operation_code;
+    const unit = this.form.controls.business_unit;
+    operation.setValidators([Validators.maxLength(100), ...(automatic ? [Validators.required] : [])]);
+    unit.setValidators(automatic ? [Validators.required] : []);
+    operation.updateValueAndValidity({ emitEvent: false });
+    unit.updateValueAndValidity({ emitEvent: false });
   }
   suggestDirection(code: string): void {
     const io = this.profileControls.controls["io"];
@@ -294,11 +314,12 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
         if (data[key] === "") data[key] = null;
       data["expected_version"] = this.shipment()!.row_version;
     } else {
+      for (const key of ["business_unit", "operation_code", "department_code"])
+        if (data[key] === "") data[key] = null;
       for (const key of [
         "damaged_material",
         "expedited_status",
         "pfa_approval_code",
-        "reference_raw",
       ])
         delete data[key];
     }

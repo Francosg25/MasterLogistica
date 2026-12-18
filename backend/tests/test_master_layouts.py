@@ -211,6 +211,51 @@ def test_manual_reference_creation_keeps_aliases_and_automatic_counter(local_mas
     assert manual["operation_code"] == "Operación manual"
 
 
+def test_reference_fields_are_optional_and_sec_can_be_cleared(local_master):
+    _, _, client = local_master
+    row = create(
+        client,
+        reference_raw="REFERENCIA MANUAL SIN CLASIFICAR",
+        company_code=None,
+        operation_code=None,
+        business_unit=None,
+        master_data={"owner": "Responsable"},
+    )
+    assert row["company_code"] == ""
+    assert row["operation_code"] is None
+    assert row["business_unit"] is None
+
+    row = patch(
+        client,
+        row,
+        company_code=None,
+        operation_code=None,
+        business_unit=None,
+        master_data={"sec": None, "owner": None},
+    )
+    assert row["company_code"] == ""
+    assert row["operation_code"] is None
+    assert row["business_unit"] is None
+    assert row["master_data"]["sec"] is None
+    assert row["master_data"]["owner"] is None
+    reference = next(
+        item
+        for item in client.get("/api/v1/masters/reference-entries").json()
+        if item["id"] == row["id"]
+    )
+    assert reference["sec"] is None
+
+
+def test_automatic_reference_still_requires_type_and_business_unit(local_master):
+    _, _, client = local_master
+    response = client.post(
+        "/api/v1/shipments",
+        json={**BASE, "operation_code": None, "business_unit": None},
+    )
+    assert response.status_code == 422
+    assert "TYPE y BU" in response.json()["detail"]
+
+
 def test_existing_typed_values_remain_visible_and_can_be_cleared(local_master):
     _, app, client = local_master
     row = create(client)

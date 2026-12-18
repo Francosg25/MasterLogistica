@@ -419,7 +419,7 @@ export class MasterSheetComponent implements OnDestroy {
     { key: "status", label: "Estado", width: 144, kind: "status", max: 100 },
     { key: "business_unit", label: "BU", width: 75, kind: "unit" },
     { key: "operation_code", label: "Tipo de operación", width: 190, kind: "operation", max: 100 },
-    { key: "company_code", label: "Empresa", width: 130, kind: "choice", options: [{ value: "MXG", label: "MXG" }, { value: "MXT", label: "MXT" }], max: 32, required: true },
+    { key: "company_code", label: "Empresa", width: 130, kind: "choice", options: [{ value: "MXG", label: "MXG" }, { value: "MXT", label: "MXT" }], max: 32 },
     { key: "ship_date", label: "Fecha de embarque", width: 175, kind: "date" },
     { key: "eta", label: "ETA", width: 135, kind: "date" },
     {
@@ -643,6 +643,10 @@ export class MasterSheetComponent implements OnDestroy {
     }
     return this.storedValue(row, column);
   }
+  hasReference(row: SheetRow): boolean {
+    const column = this.columns().find(item => item.key === "reference_raw");
+    return !!column && !!this.value(row, column).trim();
+  }
   private storedValue(row: SheetRow, column: Column): string {
     if (this.isNew(row)) return "";
     if ("values" in row) return row.display_dates?.[column.key] ?? row.values[column.key] ?? "";
@@ -718,13 +722,14 @@ export class MasterSheetComponent implements OnDestroy {
     return patch && key in patch ? patch[key] : row.cell_fills?.[column.key] ?? null;
   }
   editable(row: number, col: number): boolean {
+    const record = this.rows()[row], column = this.columns()[col];
     return (
       !this.readOnly() &&
       !this.saving() &&
-      !!this.rows()[row] &&
-      !!this.columns()[col] &&
-      this.columns()[col].kind !== "sequence" &&
-      !this.blocked().has(this.rows()[row]?.id)
+      !!record &&
+      !!column &&
+      (column.kind !== "sequence" || (!this.isNew(record) && !("values" in record))) &&
+      !this.blocked().has(record.id)
     );
   }
   private focus(immediate = false, preserveFocus = false): void {
@@ -818,7 +823,7 @@ export class MasterSheetComponent implements OnDestroy {
   readonly fillHandle = computed(() => {
     const a = this.anchor(), b = this.active();
     if (this.editing() || this.readOnly() || this.saving() || a.col !== b.col ||
-        !this.editable(b.row, b.col) || this.columns()[b.col].key === "reference_raw") return null;
+        !this.editable(b.row, b.col) || ["reference_raw", "master.sec"].includes(this.columns()[b.col].key)) return null;
     return {row: Math.max(a.row, b.row), col: a.col};
   });
   private extendSeries(first: Position, last: number, end: number): void {
@@ -965,6 +970,8 @@ export class MasterSheetComponent implements OnDestroy {
     let value = raw.trim();
     if (column.max && value.length > column.max)
       throw new Error(`${column.label}: máximo ${column.max} caracteres.`);
+    if (column.kind === "sequence" && value)
+      throw new Error("SEC se asigna automáticamente y solo se puede borrar.");
     if (column.kind === "status") return masterStatusValue(value);
     if (!value) {
       if (column.required) throw new Error(`${column.label}: ingresa un valor.`);
@@ -1009,7 +1016,10 @@ export class MasterSheetComponent implements OnDestroy {
     if (this.readOnly() || this.saving()) return false;
     try {
       // Validate the complete paste before staging any cell, so invalid ranges never apply partially.
-      const prepared = cells.filter(cell => this.columns()[cell.col]?.kind !== "sequence").map((cell) => {
+      const prepared = cells.filter(cell => {
+        const column = this.columns()[cell.col], row = this.rows()[cell.row];
+        return !(column?.kind === "sequence" && this.isNew(row) && !cell.value.trim());
+      }).map((cell) => {
         const row = this.rows()[cell.row], column = this.columns()[cell.col];
         if (!row || !column)
           throw new Error(

@@ -135,11 +135,11 @@ class ShipmentCreate(Schema):
         Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,47}$")],
         Annotated[str, Field(max_length=10000)] | None,
     ] = Field(default_factory=dict, max_length=80)
-    company_code: Annotated[str, Field(min_length=1, max_length=32)]
+    company_code: Annotated[str, Field(max_length=32)] | None = None
     process_code: Process
-    operation_code: Operation
+    operation_code: Operation | None = None
     reference_year: Annotated[int, Field(ge=2000, le=2099)]
-    business_unit: Annotated[str, Field(min_length=3, max_length=3, pattern=r"^[A-Z0-9]{3}$")]
+    business_unit: Annotated[str, Field(min_length=3, max_length=3, pattern=r"^[A-Z0-9]{3}$")] | None = None
     department_code: OptionalDepartment = None
     status: ShipmentStatus = "DRAFT"
     ship_date: date | None = None
@@ -168,7 +168,7 @@ class ShipmentPatch(Schema):
         Annotated[str, Field(pattern=r"^#[a-fA-F0-9]{6}$")] | None,
     ] = Field(default_factory=dict, max_length=80)
     reference_raw: Annotated[str, Field(min_length=1, max_length=160)] | None = None
-    company_code: Annotated[str, Field(min_length=1, max_length=32)] | None = None
+    company_code: Annotated[str, Field(max_length=32)] | None = None
     process_code: Process | None = None
     operation_code: Operation | None = None
     reference_year: Annotated[int, Field(ge=2000, le=2099)] | None = None
@@ -194,11 +194,8 @@ class ShipmentPatch(Schema):
 
     @model_validator(mode="after")
     def required_values(self):
-        if any(
-            getattr(self, n) is None
-            for n in self.model_fields_set & {"status", "expedited_status", "company_code"}
-        ):
-            raise ValueError("Company and status cannot be cleared")
+        if any(getattr(self, n) is None for n in self.model_fields_set & {"status", "expedited_status"}):
+            raise ValueError("Status cannot be cleared")
         return self
 
 

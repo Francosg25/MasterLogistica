@@ -139,9 +139,12 @@
           <div class="form-grid">
             @if (shipment()) {
               <label>Referencia<input aria-label="Referencia" formControlName="reference_raw" maxlength="160" /></label>
+            } @else {
+              <label>Referencia<input aria-label="Referencia" formControlName="reference_raw" maxlength="160" placeholder="Automática si la dejas vacía"
+                (input)="referenceChanged($any($event.target).value)" /><small>Si la referencia es automática, captura TYPE y BU.</small></label>
             }
             <label
-              >Empresa *<select aria-label="Empresa *" formControlName="company_code"><option value="">Selecciona una opción</option>@for (code of companyOptions; track code) { <option [value]="code">{{ code }}</option> }</select></label
+              >Empresa<select aria-label="Empresa" formControlName="company_code"><option value="">Sin asignar</option>@for (code of companyOptions; track code) { <option [value]="code">{{ code }}</option> }</select></label
             >
             <label
               >Proceso *<select
@@ -156,7 +159,7 @@
                 }
               </select></label
             >
-            <label>Tipo de operación *<select aria-label="Tipo de operación *" formControlName="operation_code"><option value="">Sin asignar</option>@for (option of operationOptions; track option.value) { <option [value]="option.value">{{ option.label }}</option> }</select></label>
+            <label>Tipo de operación{{ autoReferenceFieldRequired('operation_code') ? ' *' : '' }}<select [attr.aria-label]="'Tipo de operación' + (autoReferenceFieldRequired('operation_code') ? ' *' : '')" formControlName="operation_code"><option value="">Sin asignar</option>@for (option of operationOptions; track option.value) { <option [value]="option.value">{{ option.label }}</option> }</select></label>
             <label
               >Año de operación *<input
                 type="number"
@@ -166,8 +169,8 @@
                 step="1"
             /></label>
             <label
-              >Business unit *<select
-                aria-label="Business unit *"
+              >Business unit{{ autoReferenceFieldRequired('business_unit') ? ' *' : '' }}<select
+                [attr.aria-label]="'Business unit' + (autoReferenceFieldRequired('business_unit') ? ' *' : '')"
                 formControlName="business_unit"
               >
                 <option value="">Selecciona una BU</option>

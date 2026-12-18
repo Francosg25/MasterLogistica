@@ -338,7 +338,7 @@
               (dblclick)="begin(r, c)"
               (contextmenu)="showCellMenu($event, r, c)"
               (keydown)="key($event)"
-              [title]="shown + (workbookView() ? '' : column.kind === 'sequence' ? ' · Consecutivo automático' : writable ? ' · Haz clic y escribe para editar' : ' · Solo lectura')"
+              [title]="shown + (workbookView() ? '' : column.kind === 'sequence' ? ' · Consecutivo automático; se puede borrar' : writable ? ' · Haz clic y escribe para editar' : ' · Solo lectura')"
             >
               @if (isEditing(r, c) && !editingBar()) {
                 @if (hasChoices(column)) {
@@ -377,7 +377,7 @@
                   <span class="new-row-hint" title="El sistema asignará el SEC al guardar">Al guardar</span>
                 } @else if (column.key === 'master.owner' && !drafts()[row.id] && active().row === r) {
                   <span class="new-row-hint">{{ owner() }}</span>
-                } @else if (drafts()[row.id] && (column.key === 'company_code' || column.key === 'business_unit' || column.key === 'operation_code')) {
+                } @else if (drafts()[row.id] && (column.key === 'business_unit' || column.key === 'operation_code') && !hasReference(row)) {
                   <span class="new-row-hint missing">Elegir</span>
                 } @else if (column.key === 'reference_raw' && (r === usedLength() || active().row === r)) {
                   <span class="new-row-hint">{{ drafts()[row.id] ? 'Referencia automática' : 'Escribe o pega aquí' }}</span>
