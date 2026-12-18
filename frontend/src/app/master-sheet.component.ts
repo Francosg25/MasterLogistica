@@ -33,7 +33,7 @@ type SavedRow = Shipment | (WorkbookSheetRow & { id: string });
 type SheetRow = SavedRow | NewRow;
 const SPARE_ROWS = 3;
 const GROW_BY = 20;
-const MAX_NEW_ROWS = 10000;
+const MAX_NEW_ROWS = 20000;
 // Keep the original Excel headings on the grid. The navigator also understands Spanish.
 const FIELD_NAMES: Readonly<Record<string, string>> = {
   "master.sec": "Consecutivo", "master.owner": "Responsable", reference_raw: "Referencia",
@@ -162,7 +162,7 @@ export class MasterSheetComponent implements OnDestroy {
     if (!this.canAppend() || this.saving()) return index < this.rows().length;
     const count = index - this.savedRows().length + 1;
     if (count > MAX_NEW_ROWS) {
-      this.error.set("Guarda las filas nuevas antes de agregar más. El límite por captura es de 10,000 filas.");
+      this.error.set("Guarda las filas nuevas antes de agregar más. El límite por captura es de 20,000 filas.");
       return false;
     }
     if (count >= this.slots().length && this.slots().length < MAX_NEW_ROWS) {
@@ -935,7 +935,7 @@ export class MasterSheetComponent implements OnDestroy {
   }
   begin(row: number, col: number, initial?: string): void {
     if (!this.editable(row, col)) {
-      this.notice.set(this.workbookView() ? this.readOnlyReason() : this.columns()[col]?.kind === "sequence" ? "SEC se asigna automáticamente al guardar la referencia." : this.readOnly() ? this.readOnlyReason() :
+      this.notice.set(this.workbookView() ? this.readOnlyReason() : this.columns()[col]?.kind === "sequence" ? "No se puede modificar el SEC de una fila nueva." : this.readOnly() ? this.readOnlyReason() :
         "Esta fila está bloqueada. Revisa el aviso y recárgala antes de editar.");
       return;
     }
@@ -971,7 +971,7 @@ export class MasterSheetComponent implements OnDestroy {
     if (column.max && value.length > column.max)
       throw new Error(`${column.label}: máximo ${column.max} caracteres.`);
     if (column.kind === "sequence" && value)
-      throw new Error("SEC se asigna automáticamente y solo se puede borrar.");
+      throw new Error("No se permite asignar un SEC manualmente.");
     if (column.kind === "status") return masterStatusValue(value);
     if (!value) {
       if (column.required) throw new Error(`${column.label}: ingresa un valor.`);

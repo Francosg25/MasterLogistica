@@ -64,7 +64,9 @@ export class ApiService {
             data.detail
               .map((item) => item.loc.filter((p) => p !== "body").join("."))
               .join(", ")
-          : "Los datos no cumplen las reglas de captura. Revisa los campos y los catálogos.";
+          : typeof data.detail === "string" && data.detail
+            ? data.detail
+            : "No se pudo validar la captura.";
       if (
         (path.startsWith("/finance/") || path.startsWith("/masters/import/") || (path === "/shipments?append_to_sheet=true" && method === "POST")) &&
         [409, 422].includes(response.status) &&

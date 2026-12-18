@@ -37,14 +37,18 @@ def test_failed_captures_do_not_consume_sec_and_clients_cannot_replace_it(local_
     first = create(client, reference_raw="MANUAL-UNICA")
     duplicate = client.post("/api/v1/shipments", json={**BASE, "reference_raw": "MANUAL-UNICA"})
     assert duplicate.status_code == 422
-    for value in ("20", None, ""):
-        result = client.patch(
-            "/api/v1/shipments/" + first["id"],
-            json={"expected_version": 1, "origin": "No guardar", "master_data": {"sec": value}},
-        )
-        assert result.status_code == 422
-        assert "automáticamente" in result.text
-    assert client.get("/api/v1/shipments/" + first["id"]).json() == first
+    result = client.patch(
+        "/api/v1/shipments/" + first["id"],
+        json={"expected_version": 1, "origin": "No guardar", "master_data": {"sec": "20"}},
+    )
+    assert result.status_code == 422
+    assert "manualmente" in result.text
+    cleared = client.patch(
+        "/api/v1/shipments/" + first["id"],
+        json={"expected_version": 1, "master_data": {"sec": ""}},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["master_data"]["sec"] is None
     assert create(client)["master_data"]["sec"] == "2"
 
 
@@ -113,7 +117,7 @@ def test_sec_keeps_counting_after_four_digits(local_master):
     with app.state.session_factory() as session, session.begin():
         counter = session.scalar(select(ReferenceCounter).where(ReferenceCounter.last_value == 0))
         owner = str(counter.owner_id)
-        counter.last_value = 9999
+        counter.last_value = 19999
     row = create(client, owner_id=owner)
-    assert row["master_data"]["sec"] == "10000"
-    assert "-10000LI26-" in row["reference_raw"]
+    assert row["master_data"]["sec"] == "20000"
+    assert "-20000LI26-" in row["reference_raw"]

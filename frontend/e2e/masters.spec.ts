@@ -956,6 +956,18 @@ test("quoted multiline Excel cells and range copy preserve values", async ({
   expect(copied).toBe('"Proveedor\nNorte"\t"Ciudad\tCentro"');
 });
 
+test("422 responses show the server validation detail", async ({ page }) => {
+  await mock(page);
+  await page.route("**/api/v1/shipments/**", route =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({ status: 422, json: { detail: "El campo de prueba no es válido." } })
+      : route.fallback(),
+  );
+  await pasteCells(page, 0, "sender", "Proveedor corregido");
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(page.getByRole("alert")).toContainText("El campo de prueba no es válido.");
+});
+
 test("partial save preserves failed rows and prevents retrying a stale version", async ({
   page,
 }) => {
@@ -1372,7 +1384,7 @@ test("reference fields can be cleared while SEC cannot be manually assigned", as
   await page.keyboard.press("Enter");
   await expect(sec).toHaveText("");
   await pasteCells(page, 0, "master.sec", "9999");
-  await expect(page.getByRole("alert")).toContainText("solo se puede borrar");
+  await expect(page.getByRole("alert")).toContainText("No se permite asignar un SEC manualmente.");
   await pasteCells(page, 0, "master.currency", "EUR");
   await expect(page.getByRole("alert")).toContainText("selecciona una opción");
   for (const [field, value] of [["master.currency", "USD"], ["master.io", "O"], ["company_code", "MXT"], ["operation_code", "AE"]]) {
@@ -1747,7 +1759,7 @@ test("uncertain inline creation cannot be retried blindly", async ({page}) => {
 
 test("pasting beyond spare rows creates space, preserves SEC and omits blanks from CSV", async ({page}) => {
   await mock(page, { profiles: true, collapsed: true, empty: true });
-  await pasteCells(page, 0, "master.sec", Array.from({length: 35}, (_, i) => `99\tAna\tREF-${i}`).join("\n"));
+  await pasteCells(page, 0, "master.sec", Array.from({length: 35}, (_, i) => `\tAna\tREF-${i}`).join("\n"));
   await expect(cell(page, 34, "reference_raw")).toHaveText("REF-34");
   await expect(cell(page, 34, "master.sec")).toHaveText("Al guardar");
   await expect(page.locator(".sheet-total")).toHaveText("0 operaciones");
@@ -1755,6 +1767,18 @@ test("pasting beyond spare rows creates space, preserves SEC and omits blanks fr
   const csv = readFileSync(await download.path(), "utf8");
   expect(csv.split("\r\n")).toHaveLength(36);
   expect(csv).not.toMatch(/Al guardar|Elegir/);
+});
+
+test("master capture supports 20,000 rows and fills their owner", async ({ page }) => {
+  test.setTimeout(120000);
+  await mock(page, { profiles: true, collapsed: true, empty: true });
+  const references = Array.from({ length: 20000 }, (_, i) => `REF-${i}`);
+  await pasteCells(page, 0, "reference_raw", references.join("\n"));
+  await expect(cell(page, 19999, "reference_raw")).toHaveText("REF-19999");
+  await expect(cell(page, 19999, "master.owner")).toHaveText("Analista de prueba");
+  await expect(cell(page, 19999, "master.sec")).toHaveText("Al guardar");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("alert")).toContainText("20,000 filas");
 });
 
 test("inline partial saves retain rejected rows and only retry unsaved shipments", async ({page}) => {

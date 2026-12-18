@@ -66,11 +66,11 @@ def merge_master_data(owner, current, changes):
             raise ValueError(f"El campo {key} no pertenece al master de este responsable")
         value = value.strip() if isinstance(value, str) else value
         if field["kind"] == "sequence":
-            if value is None:
+            if value is None or value == "":
                 result[key] = None
                 continue
             if value != result.get(key):
-                raise ValueError("SEC se asigna automáticamente al guardar cada referencia")
+                raise ValueError("No se permite cambiar manualmente el SEC.")
             continue
         if value is not None and len(value) > field["max"]:
             raise ValueError(f"{field['label']}: máximo {field['max']} caracteres")
