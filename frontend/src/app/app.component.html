@@ -35,6 +35,7 @@
           <button
             class="nav-section"
             [class.active]="section() === item.id"
+            [title]="tasks[item.id]"
             [attr.aria-current]="section() === item.id ? 'page' : null"
             (click)="changeSection(item.id)"
             [disabled]="saving() || sheet?.saving() || finance?.busy()"
@@ -44,6 +45,27 @@
         }
       </nav>
       <button class="command-trigger" aria-label="Buscar referencia" title="Buscar referencia · Ctrl K" (click)="commandOpen.set(true); mobileNav.set(false)"><app-icon name="search" /><span>Buscar referencia</span><kbd>Ctrl K</kbd></button>
+      <button class="icon-button guide-trigger" type="button" aria-label="Guía rápida" title="Guía rápida"
+        popovertarget="quick-guide" (click)="mobileNav.set(false)"><app-icon name="help" /></button>
+      <div id="quick-guide" class="quick-guide" #guide popover="auto" role="region" aria-label="Guía rápida">
+        <header><strong>¿Qué quieres hacer?</strong>
+          <button type="button" class="icon-button" aria-label="Cerrar guía" popovertarget="quick-guide" popovertargetaction="hide">
+            <app-icon name="close" />
+          </button>
+        </header>
+        <p>{{ sectionTip() }}</p>
+        <button class="task" type="button" (click)="guide.hidePopover(); commandOpen.set(true)">
+          <app-icon name="search" />Buscar en todos los masters <kbd>Ctrl K</kbd>
+        </button>
+        @for (item of sections; track item.id) {
+          @if (item.id !== section() && (item.id !== 'consolidate' || canConsolidate())) {
+            <button class="task" type="button" [disabled]="saving() || sheet?.saving() || finance?.busy()"
+              (click)="guide.hidePopover(); changeSection(item.id)">
+              <app-icon [name]="item.icon" />{{ tasks[item.id] }} <small>{{ item.label }}</small>
+            </button>
+          }
+        }
+      </div>
       <div class="account"><span class="user-avatar" aria-hidden="true">{{ userInitials() }}</span><span class="account-name">{{ accountName() }}<small>{{ roleName() }}</small></span><button class="icon-button account-exit" [attr.aria-label]="demo() ? 'Salir de demo' : auth.local ? 'Reiniciar sesión local' : 'Salir'" (click)="logout()" [disabled]="sheet?.saving() || finance?.busy()"><app-icon name="sign-out" /></button></div>
     </header>
     @if (mobileNav()) {<button class="navigation-scrim" aria-label="Cerrar navegación" (click)="closeNavigation()"></button>}
@@ -77,7 +99,7 @@
           <div class="local-banner home-local">Guardado local · Los cambios se guardan en esta computadora.</div>
         }
       } @else if (section() === "masters") {
-        <div class="workspace-heading master-toolbar">
+        <div class="workspace-heading master-toolbar" [class.choosing-master]="!masterReady()">
           <h1 [class.sr-only]="masterReady() && !focusedSheet()">{{ focusedSheet() && masterReady() ? 'Master de ' + ownerName(masterOwner()) : 'Referencias' }}</h1>
           <section class="master-selector" aria-label="Selección de master">
             <form [formGroup]="masterSelection">
@@ -157,9 +179,23 @@
           <div class="master-placeholder">
             <span class="empty-sheet-icon" aria-hidden="true"><app-icon name="grid" /></span>
             <h2>Selecciona un master para comenzar</h2>
-            <p>
-              Elige al responsable en la lista de arriba.
-            </p>
+            @if (masterChoices().length) {
+              <p>Elige a la persona responsable para abrir su hoja.</p>
+              <div class="master-choices" role="group" aria-label="Masters disponibles">
+                @for (choice of masterChoices(); track choice.owner.id) {
+                  <button type="button" (click)="chooseMaster(choice.owner.id)"
+                    [attr.aria-label]="'Abrir master de ' + choice.owner.display_name">
+                    <app-icon name="grid" />
+                    <span><strong>{{ choice.owner.display_name }}</strong>
+                      @if (choice.columns) { <small>{{ choice.columns }} columnas</small> }
+                    </span>
+                    <app-icon name="arrow" />
+                  </button>
+                }
+              </div>
+            } @else {
+              <p>No tienes masters disponibles. Pide al administrador que revise tu acceso.</p>
+            }
           </div>
         } @else {
           <section class="masters-panel" aria-label="Hojas del master">
@@ -258,50 +294,56 @@
             @if (detailLoading()) {
               <p class="table-loading" role="status">Cargando detalle…</p>
             }
-            @if (loading()) {
-              <div class="table-loading" role="status">
-                <span class="spinner"></span>Cargando filas…
-              </div>
-            } @else if (!error() && showExcelMaster()) {
-              @defer (on immediate) {
-                <master-workbook-sheet [ownerId]="masterOwner()" [choices]="excelSheets()" [masterName]="ownerName(masterOwner())" />
-              } @loading (after 150ms) {
-                <p class="table-loading" role="status">Cargando hoja de Excel…</p>
+            @defer (on immediate) {
+              @if (loading()) {
+                <div class="table-loading" role="status">
+                  <span class="spinner"></span>Cargando filas…
+                </div>
+              } @else if (!error() && showExcelMaster()) {
+                @defer (on immediate) {
+                  <master-workbook-sheet [ownerId]="masterOwner()" [choices]="excelSheets()" [masterName]="ownerName(masterOwner())" />
+                } @loading (after 150ms) {
+                  <p class="table-loading" role="status">Cargando hoja de Excel…</p>
+                }
+              } @else if (!error() && showPendingMaster()) {
+                @defer (on immediate) {
+                  <master-pending-rows [ownerId]="masterOwner()" />
+                } @loading (after 150ms) {
+                  <p class="table-loading" role="status">Cargando filas por revisar…</p>
+                }
+              } @else if (!error() && !rows().length && !canCreate()) {
+                <div class="empty-state">
+                  <h2>No hay embarques para mostrar</h2>
+                  <p>Prueba con otros filtros.</p>
+                </div>
+              } @else if (!error() && (rows().length || canCreate())) {
+                <master-sheet #operationsSheet
+                  [layout]="masterLayout()"
+                  [rows]="rows()"
+                  [ordering]="ordering()"
+                  [showColumnFilters]="showMasterColumnFilters()"
+                  [columnFilters]="masterColumnFilters()"
+                  [columnWidths]="masterColumnWidths()"
+                  [readOnly]="!canEditSheet()"
+                  [readOnlyReason]="readOnlyReason()"
+                  [practice]="practice()"
+                  [createOwner]="canCreate() ? masterOwner() : ''"
+                  (created)="appendSheetRows($event)"
+                  [suppliers]="suppliers()"
+                  [businessUnits]="unitCodes()"
+                  [masterName]="ownerName(masterOwner())"
+                  (opened)="open($event)"
+                  (activity)="activity.set($event)"
+                  (updated)="updateSheetRow($event)"
+                  (sorted)="sortMaster($event)"
+                  (columnFiltered)="setMasterColumnFilter($event)"
+                  (columnResized)="setMasterColumnWidth($event)"
+                />
               }
-            } @else if (!error() && showPendingMaster()) {
-              @defer (on immediate) {
-                <master-pending-rows [ownerId]="masterOwner()" />
-              } @loading (after 150ms) {
-                <p class="table-loading" role="status">Cargando filas por revisar…</p>
-              }
-            } @else if (!error() && !rows().length && !canCreate()) {
-              <div class="empty-state">
-                <h2>No hay embarques para mostrar</h2>
-                <p>Prueba con otros filtros.</p>
-              </div>
-            } @else if (!error() && (rows().length || canCreate())) {
-              <master-sheet
-                [layout]="masterLayout()"
-                [rows]="rows()"
-                [ordering]="ordering()"
-                [showColumnFilters]="showMasterColumnFilters()"
-                [columnFilters]="masterColumnFilters()"
-                [columnWidths]="masterColumnWidths()"
-                [readOnly]="!canEditSheet()"
-                [readOnlyReason]="readOnlyReason()"
-                [practice]="practice()"
-                [createOwner]="canCreate() ? masterOwner() : ''"
-                (created)="appendSheetRows($event)"
-                [suppliers]="suppliers()"
-                [businessUnits]="unitCodes()"
-                [masterName]="ownerName(masterOwner())"
-                (opened)="open($event)"
-                (activity)="activity.set($event)"
-                (updated)="updateSheetRow($event)"
-                (sorted)="sortMaster($event)"
-                (columnFiltered)="setMasterColumnFilter($event)"
-                (columnResized)="setMasterColumnWidth($event)"
-              />
+            } @loading (after 150ms) {
+              <p class="table-loading" role="status">Abriendo la hoja…</p>
+            } @error {
+              <p class="error" role="alert">No se pudo abrir la hoja. Recarga la página para reintentar.</p>
             }
             <footer class="table-footer">
               @if (pendingMasterCount() || excelSheets().length) {
@@ -378,24 +420,28 @@
   </div>
 }
 @if (modal() && catalog()) {
-  <shipment-editor
-    [layout]="editorLayout()"
-    [catalogs]="catalog()!"
-    [suppliers]="suppliers()"
-    [shipment]="selected()"
-    [masterOwnerName]="ownerName(selected()?.owner_id || masterOwner())"
-    [identifiers]="identifiers()"
-    [readOnly]="!canWrite()"
-    [busy]="saving()"
-    [error]="editorError()"
-    [identifierError]="identifierError()"
-    [identifiersLoading]="identifiersLoading()"
-    [conflict]="conflict()"
-    (closed)="closeEditor()"
-    (saved)="save($event)"
-    (reload)="reloadDetail()"
-    (addIdentifier)="addIdentifier($event)"
-  />
+  @defer (on immediate) {
+    <shipment-editor #shipmentEditor
+      [layout]="editorLayout()"
+      [catalogs]="catalog()!"
+      [suppliers]="suppliers()"
+      [shipment]="selected()"
+      [masterOwnerName]="ownerName(selected()?.owner_id || masterOwner())"
+      [identifiers]="identifiers()"
+      [readOnly]="!canWrite()"
+      [busy]="saving()"
+      [error]="editorError()"
+      [identifierError]="identifierError()"
+      [identifiersLoading]="identifiersLoading()"
+      [conflict]="conflict()"
+      (closed)="closeEditor()"
+      (saved)="save($event)"
+      (reload)="reloadDetail()"
+      (addIdentifier)="addIdentifier($event)"
+    />
+  } @error {
+    <div class="error" role="alert">No se pudo abrir el embarque. <button class="button secondary" (click)="closeEditor()">Cerrar</button></div>
+  }
 }
 @if (activity(); as target) {
   <reference-activity [shipmentId]="target.id" [reference]="target.reference_raw || ''" [demo]="demo()" [canCreate]="canWrite()" [canFinance]="!demo() && ['FINANCE', 'SUPER_ADMIN'].includes(user()?.role || '')" (capture)="captureFinance($event)" (created)="movementCreated()" (closed)="activity.set(null)" />

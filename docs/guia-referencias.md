@@ -1,0 +1,36 @@
+# Tu primera referencia en MasterLogistica
+
+En **Inicio**, abre tu master. También puedes entrar a **Referencias** y elegir a la persona responsable. Verás las mismas letras y encabezados de tu Excel.
+
+Trabaja en **Vista de operaciones**. Si abres **Hoja de Excel**, estarás consultando el archivo original. Los cambios que guardes en el sistema dejan intacto ese archivo.
+
+## 1. Encuentra lo que necesitas
+
+| Quiero… | Cómo hacerlo |
+| --- | --- |
+| Buscar una referencia en mi master | Escribe parte de la referencia en el buscador de la hoja y pulsa **Buscar**. Usa la **×** para volver a ver todas. |
+| Encontrar un dato en cualquier columna | Pulsa **Ctrl+F**, escribe el dato y usa **Enter** para recorrer los resultados. **Esc** te deja en la celda encontrada. |
+| Ir a una columna lejana | Selecciona una celda y pulsa **Ir a columna** o **Alt+G**. Prueba con **Empresa**, **Fecha de entrega** o una letra de tu Excel. Pulsa **Enter** para ir al resultado sin cambiar de fila. |
+| Ver solo las filas con la misma BU | Haz clic derecho en la BU y elige **Filtrar por…**. Quita ese filtro con la **×** junto a su nombre. Los demás filtros se conservan. |
+| Buscar en todos los masters disponibles | Pulsa **Ctrl+K** y escribe la referencia. Desde su ficha puedes consultar los movimientos. |
+
+Para ver más filas, activa **Filas compactas**. El navegador recordará la elección. Si necesitas más espacio, usa **Ampliar master**.
+
+## 2. Captura o corrige
+
+- Para crear una referencia, pulsa **＋ Nueva fila** y escribe o pega tus datos. El sistema asigna el SEC al guardar. Revisa la empresa, la BU y el tipo de operación. Si falta algo, pulsa **Ir al dato faltante**.
+- Para cambiar un dato, haz doble clic o pulsa **F2**. Si prefieres reemplazarlo completo, selecciona la celda y escribe. En una lista puedes usar la flecha de la celda o **Alt+↓**.
+- **Enter** baja una fila y **Tab** avanza una columna. **Esc** cancela lo que estás escribiendo.
+- Para pegar desde Excel, selecciona solo la primera celda de destino y pulsa **Ctrl+V**. Si seleccionas un área que admite el bloque varias veces de forma exacta, la hoja lo repetirá en toda la selección. **Ctrl+Z** deshace el pegado completo.
+
+## 3. Revisa antes de guardar
+
+Pulsa el contador amarillo de **celdas sin guardar**. Verás el valor anterior y el nuevo, incluso cuando una fila esté oculta por un filtro. Selecciona un cambio para ir a su celda. Usa la flecha **Revertir** junto al cambio si solo quieres recuperar ese dato.
+
+Pulsa **Guardar cambios** o **Ctrl+S**. Espera a ver **Sin cambios pendientes** antes de salir. Si aparece un aviso de conflicto, revisa tus datos antes de recargar la fila. Recargar sustituye tus ediciones de esa fila por la versión guardada.
+
+## Después de la captura
+
+Selecciona la fila y pulsa **Movimientos** para consultar sus provisiones, facturas e historial. Para abrir el detalle del embarque, usa **↗** o **Ctrl+Enter**.
+
+El botón **?** de la barra superior te orienta en cada sección y te lleva a otras tareas. Si ves **Solo lectura**, puedes buscar y filtrar. Para editar necesitas acceso al master.

@@ -371,9 +371,15 @@ La captura requiere permiso para crear en el master elegido. **Hoja de Excel** c
 
 ### Atajos de hoja
 
+La [guía rápida para las analistas](docs/guia-referencias.md) explica cómo buscar, capturar y revisar una referencia. Usa **?** en la barra superior para consultar las tareas disponibles en cada sección.
+
+- **Ir a columna** o **Alt+G** abre la fila completa. Busca por letra, encabezado, nombre en español o valor. Usa las flechas y Enter para saltar al campo. **Filas compactas** conserva la preferencia en el navegador.
+- Haz clic derecho o pulsa **Mayús+F10** sobre una celda para filtrar por el dato guardado. Quita un filtro con su **×**. En celdas con catálogo, **Alt+↓** abre la lista.
+- El contador de cambios permite consultar y revertir una celda, incluidos sus cambios de color. **Ir al dato faltante** localiza campos obligatorios en filas nuevas antes del guardado.
+
 - Edita el valor desde la barra superior. Enter confirma y baja una fila. Escape cancela. En una columna de fecha, **Ctrl y punto y coma** inserta la fecha de hoy.
 - Arrastra el cuadro azul de la esquina inferior derecha hacia abajo para copiar un valor. Selecciona dos enteros, como 10 y 12, y arrastra para continuar con 14, 16 y 18. Referencia y SEC quedan fuera del relleno por arrastre.
-- Para repetir un mismo dato, selecciona el rango y pega una sola celda. Haz doble clic en el borde derecho del encabezado para ajustar el ancho al contenido.
+- Para repetir un dato o bloque, selecciona un rango que sea múltiplo exacto de sus filas y columnas y pega con **Ctrl+V**. Para pegar una sola vez, selecciona la celda de inicio. Haz doble clic en el borde derecho del encabezado para ajustar el ancho al contenido.
 - **Ctrl+Fin** va al último renglón con datos. La selección de toda la hoja y de columnas completas excluye las filas vacías del final.
 
 - La vista normal reúne navegación, selección del responsable y acciones en una cabecera compacta. El navegador dibuja las filas cercanas a la vista y **Ampliar master** aprovecha más espacio de la ventana.
@@ -539,7 +545,7 @@ Si una celda de **REFERENCIA** contiene varias referencias separadas por `//`, e
 
 Una factura con varias referencias en filas distintas e importe concentrado en una fila, otra en cero, no se reparte automáticamente: se bloquea el grupo completo hasta corregir el reparto en el Excel. También requieren revisión las notas de crédito, negativos, fechas inválidas, conceptos desconocidos o fechas/meses inconsistentes dentro de la factura. Si dos nombres de proveedor o compañía terminan identificando la misma factura al aplicar equivalencias, se bloquea su importación hasta unificar los datos, incluso si uno de los grupos tiene errores o pertenece a otro mes. No se sustituyen referencias por coincidencia aproximada.
 
-Desde el master, selecciona una celda y pulsa **Movimientos de referencia**. Desde Provisiones o el detalle de una factura, pulsa la referencia. La consulta reúne provisiones, facturas y auditoría, respeta el alcance del usuario y permite cargar el historial completo por páginas. **Ampliar master** oculta controles secundarios temporalmente sin perder las filas ni los cambios pendientes.
+Desde el master, selecciona una celda y pulsa **Movimientos**. Desde Provisiones o el detalle de una factura, pulsa la referencia. La consulta reúne provisiones, facturas y auditoría, respeta el alcance del usuario y permite cargar el historial completo por páginas. **Ampliar master** oculta controles secundarios temporalmente sin perder las filas ni los cambios pendientes.
 
 Validación de la actualización XLSX: 177 pruebas de backend sin base externa y 30 casos de parser/finanzas sobre PGlite aprobados. La lectura se comprobó también contra el consolidado suministrado, sin incorporar datos operativos al repositorio. Las pruebas de navegador usan respuestas de API y datos ficticios; la integración con PostgreSQL nativo y Microsoft Entra ID sigue pendiente en el entorno autorizado.
 

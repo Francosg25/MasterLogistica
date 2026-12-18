@@ -3,22 +3,21 @@
     @if (!readOnly()) {
       <button
         class="button primary"
+        title="Guardar cambios · Ctrl+S"
         (click)="save()"
         [disabled]="saving() || (!dirtyCount() && !editing())"
       >
         <app-icon name="save" />{{ saving() ? "Guardando…" : "Guardar cambios" }}
-        @if (dirtyCount()) {
-          <span class="button-count">{{ dirtyCount() }}</span>
-        }
       </button>
       <button
         class="button subtle"
+        title="Deshacer · Ctrl+Z" aria-label="Deshacer"
         (click)="undo()"
         [disabled]="saving() || !canUndo"
       >
-        <app-icon name="undo" />Deshacer
+        <app-icon name="undo" /><span class="undo-label">Deshacer</span>
       </button>
-      <button class="button subtle sheet-redo" type="button" (click)="redo()" [disabled]="saving() || !canRedo" title="Rehacer · Ctrl+Y">Rehacer</button>
+      <button class="button subtle sheet-redo" type="button" (click)="redo()" [disabled]="saving() || !canRedo" title="Rehacer · Ctrl+Y" aria-label="Rehacer"><app-icon name="redo" /><span class="undo-label">Rehacer</span></button>
       <button
         class="button subtle"
         (click)="discard()"
@@ -27,17 +26,34 @@
         Descartar
       </button>
     }
-    <span class="save-state" role="status" [class.pending]="dirtyCount()">{{
-      readOnly()
-        ? "Solo lectura"
-        : dirtyCount()
-          ? (cellCount() === 1 ? "1 celda sin guardar" : cellCount() + " celdas sin guardar")
-          : "Sin cambios pendientes"
-    }}</span>
+    @if (dirtyCount()) {
+      <button type="button" class="save-state pending" aria-label="Revisar cambios sin guardar"
+        [attr.aria-expanded]="inspector() === 'changes'" title="Revisar cambios antes de guardar"
+        [disabled]="saving()" (click)="toggleInspector('changes')">
+        <app-icon name="changes" />{{ cellCount() === 1 ? "1 celda sin guardar" : cellCount() + " celdas sin guardar" }}
+        <app-icon name="chevron" />
+      </button>
+    } @else {
+      <span class="save-state" role="status">{{ readOnly() ? "Solo lectura" : "Sin cambios pendientes" }}</span>
+    }
   </div>
   @if (practice()) { <span class="practice-label">Práctica · Guardado local</span> }
+  <div class="sheet-utilities">
+    <button type="button" class="button subtle compact-toggle" aria-label="Filas compactas"
+      [title]="compact() ? 'Volver al tamaño normal' : 'Ver más filas en la pantalla'"
+      [attr.aria-pressed]="compact()" (click)="toggleCompact()">
+      <app-icon name="rows" /><span>Filas compactas</span>
+    </button>
+    <button type="button" class="button subtle" aria-label="Buscar en las celdas" title="Buscar en las celdas · Ctrl+F"
+      [attr.aria-expanded]="findOpen()" (click)="findOpen() ? closeFind() : openFind()"><app-icon name="search" /></button>
+    <button type="button" class="button secondary column-jump" aria-label="Ir a columna"
+      title="Ver la fila y buscar una columna · Alt+G" [disabled]="!currentRow() || saving()"
+      [attr.aria-expanded]="inspector() === 'row'" (click)="toggleInspector('row')">
+      <app-icon name="columns" />Ir a columna
+    </button>
+  </div>
   <div class="sheet-tools">
-    <button class="button secondary" type="button" (click)="toolsOpen.set(!toolsOpen())" [attr.aria-expanded]="toolsOpen()" aria-controls="sheet-tools-menu">Herramientas</button>
+    <button class="button secondary" type="button" (click)="toolsOpen.set(!toolsOpen())" [attr.aria-expanded]="toolsOpen()" aria-controls="sheet-tools-menu"><app-icon name="keyboard" />Herramientas</button>
     @if (toolsOpen()) {
       <div id="sheet-tools-menu" class="sheet-tools-menu" (keydown.escape)="toolsOpen.set(false)">
         <button type="button" (click)="openFind()">Buscar celdas <kbd>Ctrl+F</kbd></button>
@@ -49,6 +65,12 @@
           <button type="button" (click)="fill('right')">Rellenar hacia la derecha <kbd>Ctrl+R</kbd></button>
         }
         <dl>
+          <div><dt>Ir a columna</dt><dd>Alt+G</dd></div>
+          <div><dt>Acciones de celda</dt><dd>Clic derecho o Mayús+F10</dd></div>
+          @if (!readOnly()) {
+            <div><dt>Abrir lista</dt><dd>Alt+↓</dd></div>
+            <div><dt>Copiar de arriba</dt><dd>Ctrl+'</dd></div>
+          }
           @if (canAppend()) {
             <div><dt>Fila nueva</dt><dd>Ctrl + más</dd></div>
             <div><dt>Última fila</dt><dd>Espacio para continuar</dd></div>
@@ -75,10 +97,10 @@
     }
   </div>
   @if (!workbookView()) {
-    <button class="button secondary" (click)="showActivity(currentRow())" [disabled]="saving() || !currentRow() || isNew(currentRow())"><app-icon name="history" />Movimientos de referencia</button>
+    <button class="button subtle" aria-label="Movimientos de referencia" title="Movimientos de referencia" (click)="showActivity(currentRow())" [disabled]="saving() || !currentRow() || isNew(currentRow())"><app-icon name="history" />Movimientos</button>
   }
-  <button class="button subtle" (click)="exportSheet()" [disabled]="saving()">
-    <app-icon name="download" />Exportar hoja CSV
+  <button class="button subtle" aria-label="Exportar hoja CSV" title="Exportar hoja CSV" (click)="exportSheet()" [disabled]="saving()">
+    <app-icon name="download" />Exportar CSV
   </button>
 </div>
 @if (findOpen()) {
@@ -86,7 +108,7 @@
     <app-icon name="search" />
     <label class="sr-only" for="sheet-find-text">Buscar en toda la hoja</label>
     <input id="sheet-find-text" type="search" [value]="findText()" (input)="updateFind($any($event.target).value)" (keydown)="findKey($event)" placeholder="Buscar en toda la hoja…" maxlength="160" />
-    <span role="status">{{ !findText().trim() ? 'Toda la hoja' : found().length ? (foundIndex() + 1) + ' de ' + found().length : 'Sin coincidencias' }}</span>
+    <span role="status">{{ findSummary() }}</span>
     <button class="button subtle" type="button" (click)="findNext(-1)" [disabled]="!found().length" aria-label="Coincidencia anterior">‹</button>
     <button class="button subtle" type="button" (click)="findNext(1)" [disabled]="!found().length" aria-label="Coincidencia siguiente">›</button>
     <button class="button subtle" type="button" (click)="closeFind()" aria-label="Cerrar búsqueda de celdas">×</button>
@@ -109,6 +131,25 @@
         Recargar fila
       </button>
     </div>
+}
+@if (appliedFilters().length || incompleteRows().length) {
+  <div class="sheet-hints" role="group" aria-label="Filtros activos y datos por completar">
+    @if (incompleteRows().length) {
+      <button type="button" class="incomplete" [disabled]="saving()" (click)="completeNext()">
+        <app-icon name="edit" />
+        {{ incompleteRows().length === 1 ? '1 fila por completar' : incompleteRows().length + ' filas por completar' }} · Ir al dato faltante
+      </button>
+    }
+    @if (appliedFilters().length) {
+      <span><app-icon name="filter" /> Filtros</span>
+      @for (item of appliedFilters(); track item.column.key) {
+        <button type="button" [disabled]="saving()" [attr.aria-label]="'Quitar filtro de ' + item.column.label"
+          [title]="'Quitar filtro de ' + item.column.label + ' · ' + item.label" (click)="applyColumnFilter(item.column.key, [])">
+          <span>{{ item.column.label }} · {{ item.label }}</span><app-icon name="close" />
+        </button>
+      }
+    }
+  </div>
 }
 <div class="formula-bar">
   <div class="cell-location">
@@ -184,10 +225,12 @@
     </button>
   }
 </div>
+<div class="sheet-body">
 <div
   #sheetViewport
   class="sheet-scroll"
-  [style.--sheet-row-height]="rowHeight + 'px'"
+  [class.rows-compact]="compact()"
+  [style.--sheet-row-height]="rowHeight() + 'px'"
   role="region"
   aria-label="Hoja del master"
   (copy)="copy($event)"
@@ -213,7 +256,7 @@
     </colgroup>
     <thead>
       <tr class="column-letters" aria-hidden="true">
-        <th class="row-number"></th>
+        <th class="row-number"><button type="button" tabindex="-1" class="select-sheet" title="Seleccionar toda la hoja · Ctrl+A" (click)="selectSheet()"></button></th>
         @for (column of columns(); track column.key; let c = $index) {
           <th
             [class.active-column]="active().col === c"
@@ -228,6 +271,7 @@
           @let column = entry.column;
           <th [sortHeader]="column.label" [direction]="columnOrder(column.key)" [first]="firstOrder(column)"
             [class.filterable-sheet-column]="showColumnFilters()"
+            [class.current-heading]="active().col === c"
             [tabIndex]="-1" [disabled]="saving()" (sorted)="sorted.emit({key: column.key, direction: $event})">
             @if (showColumnFilters()) {
               <column-value-filter [panelId]="'master-column-filter-' + c" [label]="column.label" [choices]="entry.choices"
@@ -248,10 +292,11 @@
         @let number = rowNumber(row, r);
         @let issue = workbookIssue(row);
         @if (entry.gap) {
-          <tr class="sheet-spacer" aria-hidden="true"><td [attr.colspan]="columns().length + 1" [style.height.px]="entry.gap * rowHeight"></td></tr>
+          <tr class="sheet-spacer" aria-hidden="true"><td [attr.colspan]="columns().length + 1" [style.height.px]="entry.gap * rowHeight()"></td></tr>
         }
         <tr
           [attr.aria-rowindex]="r + 2"
+          [class.current-row]="active().row === r"
           [class.new-sheet-row]="isNew(row)"
           [class.first-new-row]="r === savedRows().length"
           [class.row-pending]="drafts()[row.id]"
@@ -266,19 +311,24 @@
               [attr.title]="issue || 'Seleccionar fila ' + number">{{ number }}</button>
           </th>
           @for (column of columns(); track column.key; let c = $index) {
+            @let current = isActive(r, c);
+            @let selected = isSelected(r, c);
+            @let writable = editable(r, c);
+            @let shown = display(row, column);
             @let fill = cellFill(row, column);
             <td
               role="gridcell"
               [attr.data-row]="r"
               [attr.data-col]="c"
               [attr.data-field]="column.key"
-              [attr.tabindex]="isActive(r, c) ? 0 : -1"
+              [attr.tabindex]="current ? 0 : -1"
               [attr.aria-label]="column.label + ', fila ' + number"
               [attr.aria-description]="column.key === 'reference_raw' ? 'Ctrl+Enter abre el detalle del embarque.' : null"
-              [attr.aria-selected]="isSelected(r, c)"
-              [attr.aria-readonly]="!editable(r, c)"
-              [class.selected-cell]="isSelected(r, c)"
-              [class.active-cell]="isActive(r, c)"
+              [attr.aria-selected]="selected"
+              [attr.aria-readonly]="!writable"
+              [class.selected-cell]="selected"
+              [class.active-cell]="current"
+              [class.search-match]="findOpen() && isMatch(r, c)"
               [class.dirty-cell]="isDirty(row, column)"
               [class.filled-cell]="!!fill"
               [style.background-color]="fill"
@@ -286,11 +336,12 @@
               (pointerdown)="startRange($event, r, c)"
               (click)="clickCell($event, r, c)"
               (dblclick)="begin(r, c)"
+              (contextmenu)="showCellMenu($event, r, c)"
               (keydown)="key($event)"
-              [title]="display(row, column) + (workbookView() ? '' : column.kind === 'sequence' ? ' · Consecutivo automático' : editable(r, c) ? ' · Haz clic y escribe para editar' : ' · Solo lectura')"
+              [title]="shown + (workbookView() ? '' : column.kind === 'sequence' ? ' · Consecutivo automático' : writable ? ' · Haz clic y escribe para editar' : ' · Solo lectura')"
             >
               @if (isEditing(r, c) && !editingBar()) {
-                @if (column.kind === "unit" || column.kind === "choice" || column.kind === "operation") {
+                @if (hasChoices(column)) {
                   <select
                     class="cell-input"
                     [attr.aria-label]="'Editar ' + column.label"
@@ -300,7 +351,7 @@
                     (blur)="commit()"
                   >
                     <option value="" [selected]="!editValue">Sin asignar</option>
-                    @if (currentOption(column); as current) { <option [value]="current" [selected]="true">{{ current }} (actual)</option> }
+                    @if (currentOption(column); as option) { <option [value]="option" [selected]="true">{{ option }} (actual)</option> }
                     @for (option of columnOptions(column); track option.value) {
                       <option [value]="option.value" [selected]="option.value === editValue">{{ option.label }}</option>
                     }
@@ -332,7 +383,7 @@
                   <span class="new-row-hint">{{ drafts()[row.id] ? 'Referencia automática' : 'Escribe o pega aquí' }}</span>
                 }
               } @else if (column.key === 'reference_raw' && !isNew(row)) {
-                <span class="cell-text">{{ display(row, column) || (isExcelValue(row, column) ? '' : 'Sin referencia') }}</span>
+                <span class="cell-text">{{ shown || (isExcelValue(row, column) ? '' : 'Sin referencia') }}</span>
                 <button
                   class="reference-link"
                   tabindex="-1"
@@ -346,10 +397,16 @@
                 </button>
               } @else if (column.kind === "status") {
                 <span class="status" [attr.data-status]="value(row, column)"
-                  ><i></i>{{ display(row, column) }}</span
+                  ><i></i>{{ shown }}</span
                 >
               } @else {
-                <span class="cell-text">{{ display(row, column) }}</span>
+                <span class="cell-text">{{ shown }}</span>
+              }
+              @if (current && hasChoices(column) && writable && !editing()) {
+                <button class="cell-choice" tabindex="-1" type="button" [attr.aria-label]="'Elegir ' + column.label"
+                  title="Abrir lista · Alt+↓" (click)="$event.stopPropagation(); showChoices(r, c)" (dblclick)="$event.stopPropagation()">
+                  <app-icon name="chevron" />
+                </button>
               }
               @if (fillHandle()?.row === r && fillHandle()?.col === c) {
                 <span class="sheet-fill-handle" aria-hidden="true" title="Arrastra hacia abajo para copiar o continuar dos números"></span>
@@ -361,12 +418,49 @@
         <tr><td class="sheet-filter-empty" [attr.colspan]="columns().length + 1">{{ workbookView() ? 'Sin filas con estos filtros.' : 'Sin operaciones con estos filtros de columna.' }}</td></tr>
       }
       @if (trailingRows()) {
-        <tr class="sheet-spacer" aria-hidden="true"><td [attr.colspan]="columns().length + 1" [style.height.px]="trailingRows() * rowHeight"></td></tr>
+        <tr class="sheet-spacer" aria-hidden="true"><td [attr.colspan]="columns().length + 1" [style.height.px]="trailingRows() * rowHeight()"></td></tr>
       }
     </tbody>
   </table>
 </div>
-<p class="sr-only" id="master-edit-help">Escribe en una celda seleccionada y pulsa una flecha para confirmar y moverte. Usa F2 o doble clic para editar el valor actual con el cursor. Enter baja una fila y confirma la edición en curso. Mayús+Enter sube, Tab avanza de columna y Escape cancela la edición. Arrastra para seleccionar un rango. Ctrl+flecha salta entre datos, Mayús+flecha amplía la selección una celda y Ctrl+Mayús+flecha la amplía por bloques. Ctrl+G va a una celda y Ctrl+F busca en toda la hoja. Ctrl+S guarda y Ctrl+Enter abre el detalle del embarque. Usa Espacio en la última fila para continuar o Ctrl y más para ir a la siguiente fila vacía.</p>
+@if (inspector(); as mode) {
+  <sheet-inspector [mode]="mode" [entries]="inspectorEntries()" [active]="active()" [saving]="saving()"
+    [rowNumber]="rowNumber(currentRow(), active().row)" [lastRow]="rows().length - 1"
+    (jump)="jumpToEntry($event)" (step)="stepRow($event)" (close)="closeInspector()" (revert)="revertEntry($event)" />
+}
+</div>
+<div #cellMenu class="cell-menu" popover="auto" role="menu" aria-label="Acciones de celda" (keydown)="menuKey($event)">
+  <strong>{{ address() }} · {{ activeColumn().label }}</strong>
+  @if (editable(active().row, active().col)) {
+    <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); begin(active().row, active().col)">
+      <app-icon name="edit" />Editar valor <kbd>F2</kbd>
+    </button>
+    @if (canCopyAbove()) {
+      <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); copyAbove()">
+        <app-icon name="chevron" />Copiar de arriba <kbd>Ctrl+'</kbd>
+      </button>
+    }
+  }
+  @if (savedFilterValue() !== null) {
+    <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); applyColumnFilter(activeColumn().key, [savedFilterValue()!])">
+      <app-icon name="filter" /><span>Filtrar por {{ savedFilterValue() || '(En blanco)' }}</span>
+    </button>
+  }
+  @if (columnFilters()[activeColumn().key]?.length) {
+    <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); applyColumnFilter(activeColumn().key, [])">
+      <app-icon name="close" />Quitar filtro de esta columna
+    </button>
+  }
+  <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); toggleInspector('row')">
+    <app-icon name="columns" />{{ inspector() === 'row' ? 'Cerrar panel de fila' : 'Ver toda la fila' }} <kbd>Alt+G</kbd>
+  </button>
+  @if (!workbookView() && currentRow() && !isNew(currentRow())) {
+    <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); openRow(currentRow())">
+      <app-icon name="document" />Abrir detalle <kbd>Ctrl+Enter</kbd>
+    </button>
+  }
+</div>
+<p class="sr-only" id="master-edit-help">Escribe en una celda seleccionada y pulsa una flecha para confirmar y moverte. Usa F2 o doble clic para editar el valor actual con el cursor. Enter baja una fila y confirma la edición en curso. Mayús+Enter sube, Tab avanza de columna y Escape cancela la edición. Arrastra para seleccionar un rango. Ctrl+flecha salta entre datos, Mayús+flecha amplía la selección una celda y Ctrl+Mayús+flecha la amplía por bloques. Alt+G busca columnas por letra o nombre. Mayús+F10 abre las acciones de la celda. Ctrl+G va a una celda y Ctrl+F busca en toda la hoja. Ctrl+S guarda y Ctrl+Enter abre el detalle del embarque. Usa Espacio en la última fila para continuar o Ctrl y más para ir a la siguiente fila vacía.</p>
 <datalist id="master-status-options">
   @for (code of statusCodes(); track code) { <option [value]="status[code] || code">{{ code }}</option> }
 </datalist>

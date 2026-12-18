@@ -91,10 +91,11 @@ export class AppComponent implements OnInit {
       && this.section() === "masters" && this.sheet && !this.commandOpen()) {
       event.preventDefault();
       this.toggleMasterColumnFilters();
-    } else if ((key === "f" || key === "g") && this.section() === "masters" && this.sheet
+    } else if (["f", "g", "s"].includes(key) && this.section() === "masters" && this.sheet
       && !this.commandOpen() && !event.shiftKey && !event.altKey) {
       event.preventDefault();
-      if (key === "f") this.sheet.openFind();
+      if (key === "s") void this.sheet.save();
+      else if (key === "f") this.sheet.openFind();
       else this.sheet.openGoTo();
     }
   }
@@ -131,6 +132,36 @@ export class AppComponent implements OnInit {
     { id: "reports", label: "Reporte mensual", icon: "document" },
     { id: "history", label: "Historial", icon: "history" },
   ];
+  readonly canConsolidate = computed(() => !this.demo() && ["FINANCE", "SUPER_ADMIN"].includes(this.user()?.role ?? ""));
+  readonly tasks: Record<Section, string> = {
+    home: "Ver mis masters y avisos",
+    masters: "Abrir una hoja de referencias",
+    analytics: "Comparar gastos por periodo",
+    consolidate: "Cargar el Excel de facturas",
+    provisions: "Consultar saldos pendientes",
+    invoices: "Revisar facturas y sus referencias",
+    reports: "Consultar el cierre de un mes",
+    history: "Ver quién hizo un cambio",
+  };
+  readonly sectionTip = computed(() => {
+    switch (this.section()) {
+      case "home": return "Elige el nombre de una persona para abrir su hoja. Selecciona sus avisos para ver qué referencias necesitan revisión.";
+      case "masters":
+        if (!this.masterReady()) return "Elige a la persona responsable del master. Verás las columnas de su hoja en el orden de Excel.";
+        if (this.showExcelMaster()) return "Esta hoja conserva el Excel original. Para trabajar con los datos del sistema, elige Vista de operaciones en la parte inferior.";
+        if (this.showPendingMaster()) return "Revisa los datos que faltan en cada fila. Para volver a la tabla, elige Vista de operaciones.";
+        if (!this.canEditSheet()) return "Puedes consultar la hoja. Usa Ir a columna para buscar un campo en español o por su letra de Excel.";
+        return "Selecciona una celda y escribe. Enter baja una fila y Tab avanza a la derecha. Revisa las celdas sin guardar y usa Ctrl+S para guardar.";
+      case "analytics": return "Elige el periodo y revisa el desglose. Selecciona un importe para consultar las facturas que lo componen.";
+      case "consolidate": return this.canConsolidate()
+        ? "Elige el Excel del consolidado. Revisa las referencias y los importes antes de registrar las facturas."
+        : "Para cargar el consolidado necesitas acceso de Finanzas o Administración.";
+      case "provisions": return "Elige el mes y busca una referencia para consultar cuánto se ha aplicado y cuánto queda pendiente.";
+      case "invoices": return "Busca una factura por su número o por la referencia. Comprueba el importe y las referencias incluidas.";
+      case "reports": return "Elige el mes que necesitas y revisa los importes por moneda.";
+      case "history": return "Busca una referencia y acota las fechas para encontrar el movimiento y quién lo registró.";
+    }
+  });
   openMonthlyReport(month: string) {
     this.changeSection("reports");
     if (this.section() === "reports") this.reportMonth.set(month.slice(0, 7));
@@ -159,8 +190,8 @@ export class AppComponent implements OnInit {
     }
     if (section === "masters" && !this.masterReady() && this.masterSelection.controls.owner_id.value) void this.chooseMaster();
   }
-  @ViewChild(ShipmentEditorComponent) editor?: ShipmentEditorComponent;
-  private readonly masterSheet = viewChild(MasterSheetComponent);
+  @ViewChild("shipmentEditor") editor?: ShipmentEditorComponent;
+  private readonly masterSheet = viewChild<MasterSheetComponent>("operationsSheet");
   get sheet() { return this.masterSheet(); }
   readonly auth = inject(AuthService);
   private api = inject(ApiService);
@@ -286,7 +317,11 @@ export class AppComponent implements OnInit {
     this.ordering.set({ key: "", direction: "asc" });
     return true;
   }
-  async chooseMaster(): Promise<void> {
+  readonly masterChoices = computed(() => this.logisticsOwners().map(owner => ({
+    owner, columns: ownerLayout(this.catalog(), owner)?.fields.length,
+  })));
+  async chooseMaster(id?: string): Promise<void> {
+    if (id) this.masterSelection.controls.owner_id.setValue(id);
     const selection = this.masterSelection.getRawValue();
     const owner = selection.owner_id;
     if (!this.resetMaster()) return;

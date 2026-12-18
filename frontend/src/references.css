@@ -1,0 +1,157 @@
+/* References only. Keep the two grid headers and row numbers in the scrolling area. */
+.master-workspace .master-choices {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 12px; margin: 24px auto 0; width: min(100%, 1100px);
+}
+.master-choices button {
+  display: flex; align-items: center; gap: 12px; padding: 18px 14px; border-radius: 10px;
+  border: 1px solid #d6e0ef; background: #fff; text-align: left; cursor: pointer; color: #1f3559;
+}
+.master-choices button:is(:hover,:focus-visible) { border-color: #779bdc; background: #f4f8ff; }
+.master-choices button > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.master-choices small { display: block; color: #566b88; margin-top: 3px; }
+.master-choices app-icon:first-child { width: 34px; height: 34px; padding: 7px; color: #127764; background: #e3f5ef; border-radius: 8px; }
+.master-choices app-icon:last-child { width: 16px; height: 16px; color: var(--accent); }
+
+.workspace.master-workspace .masters-panel {
+  border-radius: 9px; border-color: #ced9e8; box-shadow: 0 2px 5px #253a5b08;
+}
+.workspace.master-workspace .sheet-actions { padding: 5px 8px; gap: 5px; background: #fff; }
+.workspace.master-workspace .sheet-actions .button { font-size: 12px; padding: 4px 8px; gap: 6px; border-radius: 5px; }
+.workspace.master-workspace .sheet-actions .button.subtle:not(:disabled) { color: #334d70; }
+.workspace.master-workspace .sheet-actions .button.primary:not(:disabled) { background: #117660; border-color: #117660; }
+.workspace.master-workspace .sheet-actions .button.primary:hover:not(:disabled) { background: #0b5a4b; }
+.workspace.master-workspace .sheet-actions .button:disabled { background: transparent; color: #798ba2; border-color: transparent; }
+.workspace.master-workspace .sheet-actions .button.primary:disabled { background: #f1f5f9; color: #61758d; }
+.workspace.master-workspace .sheet-actions .button:is([aria-expanded=true],[aria-pressed=true]) {
+  color: #1849aa; border-color: #adc7ef; background: #eaf2ff;
+}
+.sheet-actions .save-actions { gap: 2px; }
+.sheet-actions .sheet-tools { margin-left: 0; }
+.sheet-utilities { display: flex; align-items: center; margin-left: auto; gap: 4px; }
+.workspace.master-workspace .sheet-actions .column-jump { color: #1b50b1; background: #f5f8ff; border-color: #d1dff6; }
+.workspace.master-workspace .sheet-actions .save-state { font-size: 12px; }
+.workspace.master-workspace .sheet-actions button.save-state.pending {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 28px; font-weight: 600;
+  border: 1px solid #f5d391; border-radius: 6px; background: #fff6e1; padding: 0 7px;
+  color: #855007; cursor: pointer;
+}
+.workspace.master-workspace .sheet-actions button.save-state.pending:hover { background: #ffedc2; }
+.save-state.pending app-icon:last-child { width: 13px; height: 13px; }
+.master-workspace .sheet-hints, .sheet-hints button, .sheet-hints > span {
+  display: flex; align-items: center; gap: 6px; flex: none; font-size: 12px; color: #436082; white-space: nowrap;
+}
+.master-workspace .sheet-hints { padding: 4px 10px; overflow: auto; scrollbar-width: thin; background: #f8faff; border-top: 1px solid #e0e7f2; }
+.sheet-hints app-icon { width: 14px; height: 14px; }
+.sheet-hints button { border: 1px solid #ccdcf6; padding: 3px 7px; border-radius: 5px; cursor: pointer; background: #eef4ff; color: #194ea6; }
+.sheet-hints button span { overflow: hidden; text-overflow: ellipsis; max-width: 32ch; }
+.sheet-hints button.incomplete { background: #fff5da; border-color: #f5d391; color: #835108; }
+.sheet-hints button:hover { border-color: currentColor; }
+.master-workspace master-sheet > .sheet-body {
+  position: relative; display: flex; flex: 1 1 0; min-height: 0; min-width: 0; isolation: isolate;
+}
+.workspace.master-workspace .sheet-body .sheet-scroll { min-width: 0; min-height: 0; scrollbar-color: #acbfd5 #f3f6fa; }
+.workspace.master-workspace .formula-bar { background: #f5f8fc; border-color: #dae3ee; height: 32px; }
+.workspace.master-workspace .cell-address { color: #184a9c; background: #fff; font-weight: 650; font-size: 13px; }
+.workspace.master-workspace .formula-label { color: #425b7d; font-weight: 600; }
+.master-workspace .sheet-row-links button { background: #f4f8fe; }
+.master-workspace .sheet-row-links button.missing { background: #fff2d8; }
+.workspace.master-workspace .spreadsheet thead th { background: #e9eff8; color: #263f60; border-color: #d3deec; }
+.workspace.master-workspace .spreadsheet th.current-heading { color: #143e89; background: #d9e7ff; box-shadow: inset 0 -2px #305fc5; }
+.workspace.master-workspace .spreadsheet .column-letters th,
+.workspace.master-workspace .spreadsheet .row-number { background: #f4f7fb; border-color: #d8e1ee; color: #4a6483; }
+.workspace.master-workspace .spreadsheet th.active-column { color: #fff !important; background: #305ab1 !important; }
+.workspace.master-workspace .spreadsheet th.active-column button:hover { background: #244792; }
+.master-workspace .spreadsheet th[aria-sort=none]:not(:hover) .sort-mark { opacity: .28; }
+.master-workspace .select-sheet { width: 100%; height: 16px; border: none; cursor: pointer; background: transparent; display: block; }
+.master-workspace .select-sheet::after { content: ""; display: block; margin-left: auto; width: 13px; height: 13px; background: #99aec8; clip-path: polygon(100% 0,100% 100%,0 100%); }
+.master-workspace .select-sheet:hover::after { background: var(--accent); }
+.workspace.master-workspace .spreadsheet td { border-color: #e4e9f1; }
+.workspace.master-workspace .spreadsheet tr.current-row td:not(.selected-cell, .filled-cell) { background: #f4f8ff; }
+.workspace.master-workspace .spreadsheet td.selected-cell:not(.filled-cell) { background: #e0ebff; }
+.workspace.master-workspace .spreadsheet td.active-cell:not(.filled-cell) { background: #eff5ff; }
+.workspace.master-workspace .spreadsheet td.dirty-cell:not(.filled-cell, .selected-cell) { background: #fffbec; }
+.workspace.master-workspace .spreadsheet td[data-field=reference_raw] .cell-text { font-weight: 500; color: #193858; }
+.workspace.master-workspace .spreadsheet td .reference-link { border-color: transparent; background: transparent; color: #57729c; }
+.workspace.master-workspace .spreadsheet tr:is(:hover,.current-row) .reference-link { background: white; border-color: #c4d7f6; color: #2152b4; }
+.workspace.master-workspace .rows-compact .spreadsheet tbody tr:not(.sheet-spacer) > * { padding-block: 2px; font-size: 13px; }
+.workspace.master-workspace .rows-compact .spreadsheet tbody .row-number { font-size: 11px; }
+.workspace.master-workspace .rows-compact .status { padding-block: 1px; }
+.workspace.master-workspace .spreadsheet .cell-choice {
+  position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
+  border-radius: 4px; border: 1px solid #b8cbe5; background: #fff; color: #224998; cursor: pointer;
+  display: grid; place-items: center; width: 22px; height: 21px; padding: 2px;
+}
+.cell-choice app-icon { width: 15px; height: 15px; }
+.master-workspace .spreadsheet td:has(.cell-choice) .cell-text { padding-right: 20px; }
+.workspace.master-workspace .table-footer { background: #f2f6fc; }
+.workspace.master-workspace .table-footer .sheet-tab { color: #12664e; font-weight: 600; }
+.workspace.master-workspace .table-footer .sheet-total { color: #395476; font-variant-numeric: tabular-nums; }
+
+.master-workspace .cell-menu {
+  inset: auto; position: fixed; width: min(280px, 94vw); max-height: 90dvh; margin: 0;
+  border: 1px solid #c8d6e8; padding: 6px; border-radius: 9px; background: #fff;
+  box-shadow: 0 9px 30px #142e5430; color: #28446c; font-size: 13px;
+}
+.cell-menu strong, .cell-menu button span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cell-menu strong { padding: 7px 9px; font-size: 12px; color: #506785; border-bottom: 1px solid #e3ebf5; }
+.cell-menu button {
+  display: flex; gap: 9px; align-items: center; padding: 9px; color: inherit; background: #fff;
+  border: none; border-radius: 5px; font: inherit; width: 100%; cursor: pointer;
+}
+.cell-menu button:is(:hover, :focus-visible) { color: #1d51ad; background: #edf4ff; outline: none; }
+.cell-menu kbd { margin-left: auto; font: inherit; font-size: 11px; color: #5e7697; }
+.cell-menu app-icon { width: 16px; height: 16px; flex: none; }
+@media (max-width: 1450px) {
+  .sheet-actions .undo-label { display: none; }
+}
+@media (max-width: 1320px) {
+  .sheet-actions .compact-toggle span { display: none; }
+  .workspace.master-workspace .sheet-actions .button { padding-inline: 6px; }
+}
+@media (max-width: 1150px) {
+  .sheet-utilities { margin-left: 0; }
+  .workspace.master-workspace .sheet-actions { justify-content: flex-start; }
+}
+@media (max-width: 760px) {
+  .workspace.master-workspace .sheet-body { height: 55dvh; }
+  .workspace.master-workspace .sheet-body .sheet-scroll { height: 100%; }
+  .sheet-utilities { flex-wrap: wrap; }
+}
+
+.workspace.master-workspace .master-placeholder > p { margin-inline: auto; max-width: none; text-align: center; }
+.workspace.master-workspace .master-toolbar.choosing-master .master-selector select { width: min(238px, 100%); }
+.workspace .topbar .guide-trigger { flex: 0 0 30px; min-height: 30px; width: 30px; padding: 5px; border: none; background: transparent; }
+.workspace .topbar .guide-trigger app-icon { width: 19px; height: 19px; }
+.workspace .quick-guide {
+  position: fixed; inset: 55px 12px auto auto; margin: 0; padding: 10px; border-radius: 12px;
+  border: 1px solid var(--border); background: #fff; color: var(--text);
+  width: min(414px, 100vw - 24px); max-height: calc(100dvh - 68px); overflow: auto;
+  box-shadow: 0 12px 38px #142e542b; text-align: left; white-space: normal; font-size: 13px;
+}
+.quick-guide header, .quick-guide .task { display: flex; align-items: center; gap: 9px; }
+.quick-guide header { justify-content: space-between; padding: 0 6px 6px 10px; font-size: 16px; }
+.quick-guide p { margin: 0 0 6px; padding: 11px; color: #254a82; background: #f1f6ff; border-radius: 7px; line-height: 1.55; }
+.quick-guide .task {
+  width: 100%; background: #fff; font: inherit; text-align: left; cursor: pointer; color: #1f3857;
+  padding: 10px; border: none; border-radius: 6px;
+}
+.quick-guide .task:is(:hover, :focus-visible) { background: #eff5ff; color: var(--accent); }
+.quick-guide .task app-icon { flex: none; width: 16px; height: 16px; color: var(--accent); }
+.quick-guide .task :is(kbd,small) { font: inherit; font-size: 11px; color: #586f8f; margin-left: auto; text-align: right; }
+@media (min-width: 941px) and (max-width: 1520px) {
+  .workspace .topbar .command-trigger { width: 32px; height: 32px; padding: 7px; }
+  .workspace .topbar .command-trigger span, .workspace .topbar .command-trigger kbd { display: none; }
+}
+@media (min-width: 941px) and (max-width: 1260px) {
+  .workspace .topbar .account-name { display: none; }
+  .workspace .topbar .nav-section { padding: 0 5px; }
+}
+@media (max-width: 420px) {
+  .workspace:not(.sheet-focus) .topbar { gap: 5px; padding-inline: 8px; }
+  .workspace .topbar .brand-button small { display: none; }
+}
+.workspace.master-workspace .spreadsheet td.search-match:not(.active-cell) {
+  box-shadow: inset 0 -3px #e3a222;
+  background-image: linear-gradient(#ffd75445, #ffd75445);
+}

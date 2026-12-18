@@ -1,0 +1,67 @@
+@let changes = mode() === "changes";
+<section [attr.aria-label]="changes ? 'Cambios sin guardar' : 'Datos de la fila'">
+  <header>
+    <app-icon [name]="changes ? 'changes' : 'columns'" />
+    <h2>{{ changes ? "Cambios sin guardar" : "Fila " + rowNumber() }}</h2>
+    @if (!changes) {
+      <button type="button" aria-label="Fila anterior" title="Fila anterior" [disabled]="active().row === 0 || saving()" (click)="step.emit(-1)"><app-icon name="chevron" class="up" /></button>
+      <button type="button" aria-label="Fila siguiente" title="Fila siguiente" [disabled]="active().row >= lastRow() || saving()" (click)="step.emit(1)"><app-icon name="chevron" /></button>
+    }
+    <button type="button" aria-label="Cerrar panel" title="Cerrar · Esc" (click)="close.emit()"><app-icon name="close" /></button>
+  </header>
+  @if (!changes) {
+    <strong class="reference">{{ entries()[0]?.reference || "Sin filas" }}</strong>
+  }
+  <label class="search">
+    <app-icon name="search" />
+    <input type="search" [value]="query()" (input)="search($any($event.target).value)" (keydown)="searchKey($event)"
+      [attr.aria-label]="changes ? 'Buscar en cambios' : 'Buscar una columna'"
+      [placeholder]="changes ? 'Referencia, columna o valor' : 'Letra, columna o valor'" />
+  </label>
+  <div class="summary">
+    <span role="status">{{ results().length }} de {{ entries().length }} {{ changes ? 'cambios' : 'columnas' }}</span>
+    @if (!changes && pending()) {
+      <button type="button" [attr.aria-pressed]="onlyMissing()" (click)="onlyMissing.set(!onlyMissing()); search('')">
+        {{ onlyMissing() ? 'Ver todas' : 'Faltan ' + pending() }}
+      </button>
+    }
+  </div>
+  <div class="entries">
+    @for (entry of visible(); track entry.id + '/' + entry.col; let i = $index) {
+      <div class="entry" [class.candidate]="cursor() === i" [class.current]="active().row === entry.row && active().col === entry.col">
+        <button class="jump" type="button" [disabled]="saving()" (click)="jump.emit(entry)"
+          [title]="entry.row < 0 ? 'Quitar los filtros que ocultan la fila y mostrar la celda' : 'Ir a ' + entry.address">
+          <span class="badge">{{ changes ? entry.address : entry.letter }}</span>
+          <span class="detail">
+            @if (changes) { <small>{{ entry.reference }}</small> }
+            <span class="label">{{ entry.label }}{{ entry.hint ? " · " + entry.hint : "" }}
+              @if (entry.missing) { <em>Falta completar</em> }
+              @else if (entry.changed && !changes) { <em>Modificado</em> }
+            </span>
+            <span class="values">
+              @if (changes && entry.before !== entry.value) {
+                <span class="old">{{ entry.before || 'Vacío' }}</span> <span aria-label="cambió a">→</span>
+              }
+              <strong [class.empty]="!entry.value">{{ entry.value || 'Vacío' }}</strong>
+            </span>
+            @if (changes && entry.color; as color) {
+              <span class="colors">Relleno
+                <i [style.background]="color.before" [title]="color.before || 'Sin relleno'"></i> →
+                <i [style.background]="color.after" [title]="color.after || 'Sin relleno'"></i>
+              </span>
+            }
+            @if (entry.row < 0) { <span class="reveal">Quitar filtros e ir a la fila</span> }
+          </span>
+        </button>
+        @if (changes) {
+          <button type="button" [attr.aria-label]="'Revertir ' + entry.label + ' ' + entry.address" title="Revertir solo esta celda"
+            [disabled]="saving()" (click)="revert.emit(entry)"><app-icon name="undo" /></button>
+        }
+      </div>
+    } @empty {
+      <p>{{ changes && !entries().length ? 'No hay cambios pendientes.' : 'Sin coincidencias. Prueba con otra palabra.' }}</p>
+    }
+    @if (more()) { <button type="button" class="more" (click)="showMore()">Mostrar más</button> }
+  </div>
+  <footer>Selecciona un campo para ir a su celda.</footer>
+</section>

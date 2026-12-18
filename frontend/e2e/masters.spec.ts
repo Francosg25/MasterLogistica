@@ -385,6 +385,11 @@ test("the Excel worksheet preserves original sheet order, hidden rows and duplic
   await expect(excel.getByRole("rowheader")).toHaveText(["3", "5", "6", "9"]);
   await expect(cell(page, 0, "B")).toHaveText("2");
   await expect(cell(page, 0, "D")).toHaveText("REF-ORIGINAL");
+  await page.getByRole("button", { name: "Ir a columna", exact: true }).click();
+  const originalRow = page.getByRole("region", { name: "Datos de la fila" });
+  await expect(originalRow.getByRole("heading")).toHaveText("Fila 3");
+  await expect(originalRow.locator(".reference")).toHaveText("REF-ORIGINAL");
+  await originalRow.getByRole("button", { name: "Cerrar panel" }).click();
   await expect(cell(page, 3, "AA")).toHaveText("Nota sin encabezado");
   await expect(excel.getByText("REF-REPETIDA", { exact: true })).toHaveCount(2);
   await expect(excel.locator(".reference-warning-mark, .reference-format-warning, .reference-duplicate-warning")).toHaveCount(0);
@@ -1924,4 +1929,211 @@ test("TYPE and Owner preserve imported cells, accept Excel and Spanish names and
     {reference_raw: "RM-A-160-SI26-M46-L", business_unit: "M19", operation_code: "AI", reference_year: 2026},
     {reference_raw: "FG1-0018LE26-M01-MAT.1.PFA", business_unit: "M01", operation_code: "SE", department_code: "MAT"},
   ]);
+});
+
+test("choose a master directly and reach BA by letter or a field by name without losing the row", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await mock(page, { role: "SUPER_ADMIN", mixed: true, profiles: true, noMaster: true, count: 70 });
+  const choose = page.getByRole("group", { name: "Masters disponibles" });
+  await expect(choose.getByRole("button")).toHaveCount(5);
+  await choose.getByRole("button", { name: "Abrir master de Analista de prueba" }).click();
+  await cell(page, 1, "reference_raw").click();
+  await page.keyboard.press("Alt+g");
+  const panel = page.getByRole("region", { name: "Datos de la fila" });
+  const search = panel.getByRole("searchbox");
+  await expect(search).toBeFocused();
+  await expect(panel).toContainText("51 de 51 columnas");
+  await expect(panel).toContainText("RM1-0002");
+  await search.fill("ba");
+  await search.press("Enter");
+  await expect(cell(page, 1, "master.container_type")).toBeFocused();
+  await expect(page.locator(".cell-address")).toHaveText("BA2");
+  await panel.getByRole("button", { name: "Fila siguiente" }).click();
+  await expect(panel).toContainText("RM1-0003");
+  await search.fill("peso");
+  await search.press("Enter");
+  await expect(cell(page, 2, "master.weight")).toBeFocused();
+  await expect(cell(page, 2, "master.weight")).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator(".cell-address")).toHaveText("AZ3");
+});
+
+test("review a filtered change and restore one value without losing other edits", async ({ page }) => {
+  const requests = await mock(page, { profiles: true, collapsed: true });
+  await pasteCells(page, 0, "master.weight", "100 kg\t40 HC");
+  await cell(page, 1, "reference_raw").click({ button: "right" });
+  const menu = page.getByRole("menu", { name: "Acciones de celda" });
+  await menu.getByRole("menuitem", { name: /Filtrar por RM1-0002/ }).click();
+  await expect(page.locator(".sheet-total")).toHaveText("1 de 8 operaciones");
+  await page.getByRole("button", { name: "Revisar cambios sin guardar" }).click();
+  const changes = page.getByRole("region", { name: "Cambios sin guardar" });
+  await expect(changes).toContainText("2 de 2 cambios");
+  await changes.getByRole("button", { name: /PESO.*100 kg/ }).click();
+  await expect(cell(page, 0, "master.weight")).toBeFocused();
+  await expect(page.locator(".sheet-total")).toHaveText("8 operaciones");
+  await changes.getByRole("button", { name: "Revertir PESO AZ1" }).click();
+  await expect(page.locator(".save-state")).toHaveText("1 celda sin guardar");
+  await page.getByRole("button", { name: "Deshacer", exact: true }).click();
+  await expect(changes).toContainText("100 kg");
+  await page.getByRole("button", { name: "Rehacer", exact: true }).click();
+  await expect(changes).not.toContainText("100 kg");
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  expect(requests.filter(req => req.method === "PATCH").map(req => req.body)).toEqual([
+    { expected_version: 1, master_data: { container_type: "40 HC" } },
+  ]);
+});
+
+test("compact rows preserve the visible section on a long sheet and reopen in compact mode", async ({ page }) => {
+  await mock(page, { profiles: true, count: 1731, collapsed: true });
+  const compact = page.getByRole("button", { name: "Filas compactas" });
+  const viewport = page.locator(".sheet-scroll");
+  await viewport.evaluate(el => { el.scrollTop = 1000 * 40; });
+  await expect(cell(page, 1003, "reference_raw")).toBeInViewport();
+  await compact.click();
+  await expect(compact).toHaveAttribute("aria-pressed", "true");
+  await expect(cell(page, 1003, "reference_raw")).toBeInViewport();
+  const height = await cell(page, 1003, "reference_raw").evaluate(cell => cell.getBoundingClientRect().height);
+  expect(height).toBe(30);
+  await cell(page, 1003, "reference_raw").click();
+  await page.keyboard.press("Control+End");
+  await expect(cell(page, 1730, "master.container_type")).toBeInViewport();
+  await page.getByRole("navigation").getByRole("button", { name: "Inicio", exact: true }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "Referencias", exact: true }).click();
+  await expect(compact).toHaveAttribute("aria-pressed", "true");
+});
+
+test("selecting a multiple of the copied block repeats it and undo restores the whole selection", async ({ page }) => {
+  await mock(page, { profiles: true, collapsed: true });
+  await cell(page, 0, "master.weight").click();
+  await page.keyboard.press("Shift+ArrowRight");
+  for (let row = 1; row < 4; row++) await page.keyboard.press("Shift+ArrowDown");
+  await cell(page, 3, "master.container_type").evaluate(el => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "20 kg\t20 DC\n30 kg\t40 HC");
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator(".save-state")).toHaveText("8 celdas sin guardar");
+  await expect(cell(page, 2, "master.weight")).toHaveText("20 kg");
+  await expect(cell(page, 3, "master.container_type")).toHaveText("40 HC");
+  await page.keyboard.press("Control+z");
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+y");
+  await expect(page.locator(".save-state")).toHaveText("8 celdas sin guardar");
+});
+
+test("context menu and individual filter removal respect read-only access", async ({ page }) => {
+  const requests = await mock(page, { profiles: true, accessDenied: true, collapsed: true });
+  const reference = cell(page, 0, "reference_raw");
+  await reference.click();
+  await page.keyboard.press("Shift+F10");
+  const menu = page.getByRole("menu", { name: "Acciones de celda" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: /Editar|Copiar/ })).toHaveCount(0);
+  await menu.getByRole("menuitem", { name: /Filtrar por/ }).click();
+  await expect(page.locator(".sheet-total")).toHaveText("1 de 8 operaciones");
+  await page.getByRole("button", { name: "Quitar filtro de Reference", exact: true }).click();
+  await expect(page.locator(".sheet-total")).toHaveText("8 operaciones");
+  await reference.click();
+  await page.keyboard.press("Alt+g");
+  await page.getByRole("searchbox", { name: "Buscar una columna" }).fill("empresa");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 0, "company_code")).toBeFocused();
+  await expect(page.locator(".cell-choice")).toHaveCount(0);
+  expect(requests.filter(req => req.method === "PATCH")).toEqual([]);
+});
+
+test("incomplete rows guide the user to the missing field before saving", async ({ page }) => {
+  const requests = await mock(page, { profiles: true, collapsed: true });
+  await page.getByRole("button", { name: /Nueva fila/ }).click();
+  await page.keyboard.type("FG1-0067LE26-M19-MAT");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: /Ir al dato faltante/ }).click();
+  await expect(cell(page, 8, "company_code")).toBeFocused();
+  await expect(cell(page, 8, "company_code").locator(".cell-choice")).toBeVisible();
+  await page.keyboard.press("Alt+g");
+  const panel = page.getByRole("region", { name: "Datos de la fila" });
+  await panel.getByRole("button", { name: "Faltan 1" }).click();
+  await expect(panel.getByRole("button", { name: /Falta completar/ })).toHaveCount(1);
+  await panel.getByRole("button", { name: /Falta completar/ }).click();
+  await expect(cell(page, 8, "company_code")).toBeFocused();
+  await page.keyboard.press("F2");
+  await page.locator("select.cell-input").selectOption("MXG");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: /Ir al dato faltante/ })).toHaveCount(0);
+  expect(requests.filter(req => req.method === "POST" || req.method === "PATCH")).toEqual([]);
+});
+
+test("quick guide routes by task and honors unsaved changes", async ({ page }) => {
+  await mock(page, { profiles: true, collapsed: true });
+  await pasteCells(page, 0, "master.weight", "70 kg");
+  const help = page.getByRole("button", { name: "Guía rápida" });
+  const guide = page.getByRole("region", { name: "Guía rápida" });
+  await help.click();
+  await expect(guide).toContainText("Ctrl+S");
+  page.once("dialog", dialog => dialog.dismiss());
+  await guide.getByRole("button", { name: /Ver mis masters/ }).click();
+  await expect(cell(page, 0, "master.weight")).toHaveText("70 kg");
+  await expect(page.locator(".save-state")).toHaveText("1 celda sin guardar");
+  await page.getByRole("button", { name: "Deshacer", exact: true }).click();
+  await help.click();
+  await guide.getByRole("button", { name: /Ver mis masters/ }).click();
+  await expect(page.getByRole("heading", { name: "Masters", exact: true })).toBeVisible();
+});
+
+test("copy above, color review and save from the panel keep just the intended cells", async ({ page }) => {
+  const requests = await mock(page, { profiles: true, collapsed: true });
+  await pasteCells(page, 0, "master.weight", "120 kg");
+  await cell(page, 1, "master.weight").click();
+  await page.keyboard.press("Control+'");
+  await expect(cell(page, 1, "master.weight")).toHaveText("120 kg");
+  await page.getByRole("button", { name: "Color de relleno", exact: true }).click();
+  await page.getByRole("button", { name: "Amarillo", exact: true }).click();
+  await page.getByRole("button", { name: "Revisar cambios sin guardar" }).click();
+  const panel = page.getByRole("region", { name: "Cambios sin guardar" });
+  await expect(panel).toContainText("2 de 2 cambios");
+  await expect(panel).toContainText("Relleno");
+  await panel.getByRole("button", { name: "Revertir PESO AZ2" }).click();
+  await expect(cell(page, 1, "master.weight")).toHaveText("");
+  await expect(cell(page, 1, "master.weight")).not.toHaveCSS("background-color", "rgb(255, 242, 179)");
+  await panel.getByRole("searchbox").press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  expect(requests.filter(req => req.method === "PATCH").map(req => req.body)).toEqual([
+    { expected_version: 1, master_data: { weight: "120 kg" } },
+  ]);
+});
+
+test("find highlights every visible match and refreshes after editing", async ({ page }) => {
+  await mock(page, { profiles: true, collapsed: true });
+  await pasteCells(page, 0, "master.weight", "Carga aérea\nCarga terrestre\nCarga aérea");
+  await page.keyboard.press("Control+f");
+  const search = page.getByRole("searchbox", { name: "Buscar en toda la hoja" });
+  await search.fill("aerea");
+  await expect(page.locator("td.search-match")).toHaveCount(2);
+  await search.press("Escape");
+  await expect(page.locator("td.search-match")).toHaveCount(0);
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Control+f");
+  await expect(page.locator("td.search-match")).toHaveCount(1);
+  await expect(page.locator(".cell-address")).toHaveText("AZ3");
+});
+
+test("a quick column selection after clearing all checks filters the intended rows", async ({ page }) => {
+  await mock(page, { profiles: true, collapsed: true });
+  await page.getByRole("button", { name: "Filtrar BU", exact: true }).click();
+  const menu = page.getByRole("dialog", { name: "Filtrar BU" });
+  const first = menu.getByRole("checkbox", { name: "M01", exact: true });
+  await expect(first).toBeChecked();
+  // A second click can arrive before the browser's next paint.
+  const selected = await menu.evaluate(root => {
+    const inputs = Array.from(root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    inputs[0].click();
+    inputs.find(input => input.parentElement?.textContent?.trim() === "M01")!.click();
+    return inputs.slice(1).filter(input => input.checked).map(input => input.parentElement?.textContent?.trim());
+  });
+  expect(selected).toEqual(["M01"]);
+  await menu.getByRole("button", { name: "Aceptar" }).click();
+  await expect(page.locator(".sheet-total")).toHaveText("4 de 8 operaciones");
+  await expect(cell(page, 0, "business_unit")).toHaveText("M01");
 });

@@ -25,6 +25,7 @@ import { ColumnResizeHandleComponent } from "./column-resize-handle.component";
 import { CELL_FILL_PREFIX, defaultOwner, masterOptions, masterValue, shipmentValues } from "./master-layout";
 import { MasterField, MasterLayout } from "./types";
 import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
+import { InspectorMode, SheetEntry, SheetInspectorComponent } from "./sheet-inspector.component";
 import { WorkbookSheetRow } from "./master-workbook";
 
 type Column = MasterField;
@@ -33,6 +34,24 @@ type SheetRow = SavedRow | NewRow;
 const SPARE_ROWS = 3;
 const GROW_BY = 20;
 const MAX_NEW_ROWS = 10000;
+// Keep the original Excel headings on the grid. The navigator also understands Spanish.
+const FIELD_NAMES: Readonly<Record<string, string>> = {
+  "master.sec": "Consecutivo", "master.owner": "Responsable", reference_raw: "Referencia",
+  "master.week": "Semana", "master.day": "Día", "master.month": "Mes", "master.year": "Año",
+  ship_date: "Fecha de embarque", sender: "Remitente", origin: "Origen", destination: "Destino",
+  consignee: "Destinatario", "master.io": "Flujo", "master.amount": "Importe",
+  "master.currency": "Moneda", "master.extra_charges": "Cargos adicionales",
+  carrier_broker_id: "Transportista o agente", "master.transport_document": "Documento de transporte",
+  company_code: "Empresa", business_unit: "Unidad de negocio", operation_code: "Tipo de operación",
+  delivery_date: "Fecha de entrega", "master.damaged_material": "Material dañado",
+  "master.usd_standard_cost": "Costo estándar en USD", "master.scs_security_status": "Estado de seguridad",
+  status: "Estado", "master.arrival_port": "Puerto de llegada", "master.container_number": "Número de contenedor",
+  "master.ocean_bl": "Conocimiento de embarque", "master.vessel": "Buque",
+  "master.etd_origin_port": "Salida estimada del puerto de origen", "master.actual_departure_port": "Salida real del puerto de origen",
+  "master.eta_arrival_port": "Llegada estimada al puerto", "master.actual_arrival_port": "Llegada real al puerto",
+  "master.days_at_port": "Días en puerto", eta: "Llegada estimada", "master.actual_transit_time": "Tiempo de tránsito",
+  "master.requested_by": "Solicitante", "master.pieces": "Piezas", "master.quote": "Cotización", "master.part_number": "Número de parte",
+};
 const ROW_LINKS = [
   ["reference_raw", "Reference"], ["company_code", "Empresa"],
   ["business_unit", "BU"], ["operation_code", "TYPE"],
@@ -74,7 +93,7 @@ const ROW_OVERSCAN = 6;
 @Component({
   selector: "master-sheet",
   standalone: true,
-  imports: [IconComponent, SortHeaderComponent, ColumnValueFilterComponent, ColumnResizeHandleComponent],
+  imports: [IconComponent, SheetInspectorComponent, SortHeaderComponent, ColumnValueFilterComponent, ColumnResizeHandleComponent],
   templateUrl: "./master-sheet.component.html",
 })
 export class MasterSheetComponent implements OnDestroy {
@@ -85,6 +104,7 @@ export class MasterSheetComponent implements OnDestroy {
   private changeDetector = inject(ChangeDetectorRef);
   sourceRows = input.required<SavedRow[]>({ alias: "rows" });
   workbookView = input(false);
+  referenceKey = input("reference_raw");
   layout = input<MasterLayout | null>(null);
   ordering = input<TableOrder>({ key: "", direction: "asc" });
   showColumnFilters = input(false);
@@ -216,16 +236,34 @@ export class MasterSheetComponent implements OnDestroy {
   readonly findText = signal("");
   readonly foundIndex = linkedSignal<SheetRow[], number>({ source: this.rows, computation: () => -1 });
   private searchKey(text: string) {
-    return text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es-MX");
+    return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   }
+  readonly findQuery = computed(() => this.searchKey(this.findText().trim()));
+  // Reuse formatted values while the user types. Angular invalidates them on
+  // edits, undo, filter and row changes, independently of the query.
+  private readonly searchValues = computed(() => {
+    if (!this.findOpen()) return [];
+    const columns = this.columns();
+    return this.rows().map(record => columns.map(column => this.searchKey(this.display(record, column))));
+  });
   readonly found = computed(() => {
-    const query = this.searchKey(this.findText().trim());
+    const query = this.findQuery();
     if (!this.findOpen() || !query) return [];
     const matches: Position[] = [];
-    this.rows().forEach((shipment, row) => this.columns().forEach((column, col) => {
-      if (this.searchKey(this.display(shipment, column)).includes(query)) matches.push({ row, col });
+    this.searchValues().forEach((values, row) => values.forEach((value, col) => {
+      if (value.includes(query)) matches.push({ row, col });
     }));
     return matches;
+  });
+  isMatch(row: number, col: number) {
+    return !!this.findQuery() && this.searchValues()[row]?.[col]?.includes(this.findQuery());
+  }
+  readonly findSummary = computed(() => {
+    if (!this.findQuery()) return "Toda la hoja";
+    const count = this.found().length, index = this.foundIndex();
+    if (!count) return "Sin coincidencias";
+    if (index < 0 || index >= count) return count === 1 ? "1 resultado" : count + " resultados";
+    return (index + 1) + " de " + count;
   });
   readonly selectionSize = computed(() => {
     const a = this.anchor(), b = this.active();
@@ -236,7 +274,9 @@ export class MasterSheetComponent implements OnDestroy {
     if (rows * columns <= 1) return null;
     const shipments = this.rows(), fields = this.columns();
     let count = 0, numbers = 0, sum = 0, min = Infinity, max = -Infinity;
-    for (const { row, col } of this.range()) {
+    const top = Math.min(this.active().row, this.anchor().row);
+    const left = Math.min(this.active().col, this.anchor().col);
+    for (let row = top; row < top + rows; row++) for (let col = left; col < left + columns; col++) {
       const value = this.value(shipments[row], fields[col]).trim();
       if (!value) continue;
       count++;
@@ -262,14 +302,34 @@ export class MasterSheetComponent implements OnDestroy {
   private rangeDrag?: RangeDrag;
   private dragFrame = 0;
   private ignoreDragClick = false;
-  readonly rowHeight = 40;
-  private readonly firstVisibleRow = computed(() => Math.floor(this.scrollTop() / this.rowHeight));
+  readonly compact = signal(this.compactPreference());
+  readonly rowHeight = computed(() => this.compact() ? 30 : 40);
+  private compactPreference(): boolean {
+    try { return localStorage.getItem("masterlogistica.compact-rows") === "true"; }
+    catch { return false; }
+  }
+  toggleCompact() {
+    if (!this.commit()) return;
+    const viewport = this.viewport().nativeElement;
+    const first = viewport.scrollTop / this.rowHeight();
+    this.compact.update(value => !value);
+    try { localStorage.setItem("masterlogistica.compact-rows", String(this.compact())); } catch { /* Optional preference. */ }
+    this.fillScreen();
+    this.changeDetector.detectChanges();
+    viewport.scrollTop = first * this.rowHeight();
+    this.onScroll();
+  }
+  private fillScreen() {
+    const missing = Math.ceil(this.viewportHeight() / this.rowHeight()) - this.rows().length;
+    if (this.canAppend() && missing > 0) this.slots.update(rows => [...rows, ...this.makeSlots(missing)]);
+  }
+  private readonly firstVisibleRow = computed(() => Math.floor(this.scrollTop() / this.rowHeight()));
   private readonly activeRow = computed(() => this.active().row);
   readonly renderedRows = computed(() => {
     const rows = this.rows();
     const first = this.firstVisibleRow();
     const start = Math.max(0, first - ROW_OVERSCAN);
-    const end = Math.min(rows.length, first + Math.ceil(this.viewportHeight() / this.rowHeight) + ROW_OVERSCAN + 1);
+    const end = Math.min(rows.length, first + Math.ceil(this.viewportHeight() / this.rowHeight()) + ROW_OVERSCAN + 1);
     const indexes: number[] = [];
     const active = this.activeRow();
     // Keep the focused row mounted while scrolling so editing and keystrokes still go to the selected cell.
@@ -297,8 +357,7 @@ export class MasterSheetComponent implements OnDestroy {
         this.viewportHeight.set(viewport.clientHeight);
         // Fill unused screen space on short sheets. On long sheets a scroll
         // to the bottom should still reveal the last saved shipment.
-        const missing = Math.ceil(viewport.clientHeight / this.rowHeight) - this.rows().length;
-        if (this.canAppend() && missing > 0) this.slots.update(rows => [...rows, ...this.makeSlots(missing)]);
+        this.fillScreen();
       };
       measure();
       this.resizeObserver = new ResizeObserver(measure);
@@ -437,6 +496,115 @@ export class MasterSheetComponent implements OnDestroy {
       return [{ key, col, label, value, missing, address }];
     });
   });
+  readonly inspector = signal<InspectorMode | null>(null);
+  private readonly inspectorPanel = viewChild(SheetInspectorComponent);
+  readonly appliedFilters = computed(() => this.columns().flatMap(column => {
+    const values = this.columnFilters()[column.key];
+    if (!values?.length) return [];
+    return [{ column, label: values.length > 1 ? values.length + " valores" : values[0] || "(En blanco)" }];
+  }));
+  private requiredFields(record: SheetRow): string[] {
+    const patch = this.drafts()[record.id];
+    if (!this.isNew(record) || !patch) return [];
+    return missingFields({ ...newRowDefaults(patch, this.businessUnits()), ...patch })
+      .map(([key]) => key === "reference_year" ? "master.year" : key);
+  }
+  readonly incompleteRows = computed(() => {
+    const fields = this.columns();
+    return this.slots().flatMap(slot => {
+      const missing = this.requiredFields(slot);
+      if (!missing.length) return [];
+      const col = fields.findIndex(field => missing.includes(field.key));
+      return [{ slot, col: Math.max(0, col) }];
+    });
+  });
+  completeNext() {
+    if (!this.commit()) return;
+    const first = this.incompleteRows()[0];
+    if (first) this.pick(this.rows().indexOf(first.slot), first.col);
+  }
+  private inspectRow(record: SheetRow, row: number, changes: boolean): SheetEntry[] {
+    const columns = this.columns();
+    const referenceColumn = columns.find(column => column.key === this.referenceKey());
+    const reference = (referenceColumn && this.display(record, referenceColumn))
+      || (this.isNew(record) ? "Nueva fila" : "Sin referencia");
+    const missing = this.requiredFields(record);
+    const patch = this.drafts()[record.id];
+    const fields: SheetEntry[] = [];
+    for (const [col, column] of columns.entries()) {
+      const changed = this.isDirty(record, column);
+      if (changes && !changed) continue;
+      const letter = this.letter(col);
+      const fill = CELL_FILL_PREFIX + column.key;
+      fields.push({
+        id: record.id, row, col, letter, reference, changed, label: column.label,
+        hint: FIELD_NAMES[column.key] && FIELD_NAMES[column.key] !== column.label ? FIELD_NAMES[column.key] : "",
+        address: row < 0 ? letter : letter + this.rowNumber(record, row),
+        missing: missing.includes(column.key),
+        value: this.display(record, column),
+        before: changed ? this.formatValue(this.storedValue(record, column), column, this.isExcelValue(record, column)) : "",
+        color: patch && fill in patch && !this.isNew(record) && !("values" in record)
+          ? { before: record.cell_fills?.[column.key] ?? null, after: patch[fill] } : undefined,
+      });
+    }
+    return fields;
+  }
+  readonly inspectorEntries = computed(() => {
+    if (this.inspector() === "changes") {
+      const drafts = this.drafts();
+      const byId = new Map(this.rows().map((row, i) => [row.id, i]));
+      const entries = this.sourceRows().filter(row => drafts[row.id])
+        .flatMap(row => this.inspectRow(row, byId.get(row.id) ?? -1, true));
+      return entries.concat(this.slots().filter(row => drafts[row.id])
+        .flatMap(row => this.inspectRow(row, byId.get(row.id) ?? -1, true)));
+    }
+    const record = this.currentRow();
+    return record ? this.inspectRow(record, this.active().row, false) : [];
+  });
+  toggleInspector(mode: InspectorMode) {
+    if (!this.commit()) return;
+    this.toolsOpen.set(false);
+    if (this.inspector() === mode) return this.closeInspector();
+    this.inspector.set(mode);
+    this.changeDetector.detectChanges();
+    this.inspectorPanel()?.focusSearch();
+    this.focus(false, true);
+  }
+  closeInspector() {
+    this.inspector.set(null);
+    this.focus();
+  }
+  stepRow(direction: number) {
+    const { row, col } = this.active();
+    if (!this.rows()[row + direction] || !this.commit()) return;
+    this.pick(row + direction, col);
+    this.focus(false, true);
+  }
+  jumpToEntry(entry: SheetEntry) {
+    if (this.saving() || !this.commit()) return;
+    if (window.matchMedia("(max-width: 800px)").matches) this.inspector.set(null);
+    if (entry.row < 0) {
+      // The user chose "Quitar filtros e ir". Keep any other compatible filters.
+      const record = this.sourceRows().find(row => row.id === entry.id);
+      if (!record) return;
+      for (const { column } of this.appliedFilters()) {
+        if (!this.columnFilters()[column.key]?.includes(this.filterValue(record, column)))
+          this.columnFiltered.emit({ key: column.key, values: [] });
+      }
+      afterNextRender(() => {
+        const row = this.rows().findIndex(record => record.id === entry.id);
+        if (row >= 0) this.pick(row, entry.col);
+      }, { injector: this.injector });
+    } else this.pick(entry.row, entry.col);
+  }
+  revertEntry(entry: SheetEntry) {
+    if (this.saving() || this.readOnly() || !this.commit()) return;
+    const key = this.columns()[entry.col].key;
+    // Removing the draft restores the exact original, including literal Excel values.
+    this.stageChanges([key, CELL_FILL_PREFIX + key].map(key => ({
+      id: entry.id, key, original: null, value: null,
+    })));
+  }
   readonly activeFill = computed(() => {
     const row = this.rows()[this.active().row];
     return row ? this.cellFill(row, this.activeColumn()) : null;
@@ -540,8 +708,8 @@ export class MasterSheetComponent implements OnDestroy {
     return this.editing()?.row === row && this.editing()?.col === col;
   }
   isDirty(row: SheetRow, column: Column): boolean {
-    const patch = this.drafts()[row.id] ?? {};
-    return column.key in patch || CELL_FILL_PREFIX + column.key in patch;
+    const patch = this.drafts()[row.id];
+    return !!patch && (column.key in patch || CELL_FILL_PREFIX + column.key in patch);
   }
   cellFill(row: SheetRow, column: Column): string | null {
     if (this.isNew(row) || "values" in row) return null;
@@ -869,14 +1037,19 @@ export class MasterSheetComponent implements OnDestroy {
   }
   private stageChanges(cells: CellChange[]) {
     const current = this.drafts();
-    const next: Changes = structuredClone(current);
+    // Each history entry shares untouched patches. Copy a row once, even on large pastes.
+    let next: Changes | undefined;
     for (const { id, key, original, value } of cells) {
-      next[id] ??= {};
-      if (original === value) delete next[id][key];
-      else next[id][key] = value;
-      if (!Object.keys(next[id]).length) delete next[id];
+      const patch = (next ?? current)[id];
+      if (original === value ? !patch || !(key in patch) : patch?.[key] === value) continue;
+      next ??= { ...current };
+      if (!patch || patch === current[id]) next[id] = { ...patch };
+      if (original === value) {
+        delete next[id][key];
+        if (!Object.keys(next[id]).length) delete next[id];
+      } else next[id][key] = value;
     }
-    if (JSON.stringify(next) !== JSON.stringify(current)) {
+    if (next) {
       this.history.push(current);
       this.forward = [];
       if (this.history.length > 100) this.history.shift();
@@ -999,10 +1172,98 @@ export class MasterSheetComponent implements OnDestroy {
       extend,
     );
   }
+  private readonly cellMenu = viewChild.required<ElementRef<HTMLElement>>("cellMenu");
+  readonly canCopyAbove = computed(() => {
+    const { row, col } = this.active();
+    const column = this.columns()[col];
+    return row > 0 && this.editable(row, col) && column.kind !== "sequence" && column.key !== "reference_raw"
+      && !!this.value(this.rows()[row - 1], column);
+  });
+  copyAbove() {
+    if (this.canCopyAbove()) {
+      const { row, col } = this.active();
+      if (this.stage([{ row, col, value: this.value(this.rows()[row - 1], this.columns()[col]) }]))
+        this.notice.set("Valor copiado de la fila anterior.");
+    } else this.notice.set("Elige una celda con un dato arriba, distinta de Referencia y SEC.");
+    this.focus();
+  }
+  hasChoices(column: Column) {
+    return column.kind === "unit" || column.kind === "choice" || column.kind === "operation";
+  }
+  showChoices(row: number, col: number) {
+    this.begin(row, col);
+    const select = this.element.nativeElement.querySelector<HTMLSelectElement>("select.cell-input");
+    try { select?.showPicker?.(); } catch { select?.focus(); }
+  }
+  readonly savedFilterValue = computed(() => {
+    const record = this.currentRow();
+    if (!record || this.isNew(record)) return null;
+    return this.filterValue(record, this.activeColumn());
+  });
+  showCellMenu(event: MouseEvent | KeyboardEvent, row: number, col: number) {
+    if (event.target instanceof Element && event.target.closest("input,select,button")) return;
+    event.preventDefault();
+    if (this.saving() || !this.commit()) return;
+    this.toolsOpen.set(false);
+    this.pick(row, col);
+    this.changeDetector.detectChanges();
+    this.focus(true);
+    const menu = this.cellMenu().nativeElement;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const mouse = event instanceof MouseEvent && (event.clientX || event.clientY);
+    const x = mouse ? event.clientX : box.left + 12, y = mouse ? event.clientY : box.bottom;
+    menu.showPopover();
+    menu.style.left = Math.max(6, Math.min(x, window.innerWidth - menu.offsetWidth - 6)) + "px";
+    menu.style.top = Math.max(6, Math.min(y, window.innerHeight - menu.offsetHeight - 6)) + "px";
+    menu.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+  }
+  menuKey(event: KeyboardEvent) {
+    const menu = this.cellMenu().nativeElement;
+    if (event.key === "Escape" || event.key === "Tab") {
+      event.preventDefault();
+      menu.hidePopover();
+      this.focus();
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      const actions = Array.from(menu.querySelectorAll<HTMLButtonElement>("button:enabled"));
+      const index = actions.indexOf(event.target as HTMLButtonElement);
+      actions[(index + actions.length + (event.key === "ArrowUp" ? -1 : 1)) % actions.length]?.focus();
+    }
+  }
+  @HostListener("document:pointerdown", ["$event"])
+  dismissTools(event: PointerEvent) {
+    if (this.toolsOpen() && event.target instanceof Element && !event.target.closest(".sheet-tools"))
+      this.toolsOpen.set(false);
+  }
   key(event: KeyboardEvent): void {
     if (!this.rows().length || this.editing() || event.isComposing) return;
     if (event.target instanceof HTMLButtonElement && !event.target.closest("td")) return;
     const command = event.ctrlKey || event.metaKey;
+    const { row, col } = this.active();
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      this.showCellMenu(event, row, col);
+      return;
+    }
+    if (event.altKey && event.key.toLowerCase() === "g") {
+      event.preventDefault();
+      this.toggleInspector("row");
+      return;
+    }
+    if (event.key === "Escape" && this.inspector()) {
+      event.preventDefault();
+      this.closeInspector();
+      return;
+    }
+    if (event.altKey && event.key === "ArrowDown" && this.hasChoices(this.activeColumn()) && this.editable(row, col)) {
+      event.preventDefault();
+      this.showChoices(row, col);
+      return;
+    }
+    if (command && event.key === "'" && !this.readOnly()) {
+      event.preventDefault();
+      this.copyAbove();
+      return;
+    }
     if (command && event.key === "Enter") {
       event.preventDefault();
       this.openRow(this.rows()[this.active().row]);
@@ -1079,7 +1340,7 @@ export class MasterSheetComponent implements OnDestroy {
       event.preventDefault();
       const viewport = this.viewport().nativeElement;
       const headerHeight = viewport.querySelector("thead")!.offsetHeight;
-      const step = Math.max(1, Math.floor((viewport.clientHeight - headerHeight) / this.rowHeight) - 1);
+      const step = Math.max(1, Math.floor((viewport.clientHeight - headerHeight) / this.rowHeight()) - 1);
       const remaining = this.usedLength() - 1 - this.active().row;
       this.move(event.key === "PageUp" ? -step : remaining > 0 ? Math.min(remaining, step) : step, 0, event.shiftKey);
       return;
@@ -1088,6 +1349,12 @@ export class MasterSheetComponent implements OnDestroy {
     if (step && !event.altKey) {
       event.preventDefault();
       this.navigateArrow(event, step);
+      // Keep rapid key presses on the selected cell. If the destination is
+      // virtualized, focus() will reveal it after Angular renders the row.
+      const next = this.active();
+      this.viewport().nativeElement.querySelector<HTMLElement>(
+        `td[data-row="${next.row}"][data-col="${next.col}"]`,
+      )?.focus({ preventScroll: true });
       return;
     }
     if (event.key === "Tab") {
@@ -1164,6 +1431,7 @@ export class MasterSheetComponent implements OnDestroy {
     if (!this.commit()) return;
     this.toolsOpen.set(false);
     this.findOpen.set(true);
+    if (this.findQuery() && this.foundIndex() < 0) this.findNext(1);
     this.changeDetector.detectChanges();
     const input = this.element.nativeElement.querySelector<HTMLInputElement>(".sheet-find input");
     input?.focus({preventScroll: true});
@@ -1171,6 +1439,7 @@ export class MasterSheetComponent implements OnDestroy {
   }
   closeFind() {
     this.findOpen.set(false);
+    this.searchValues(); // Release cached display strings on close.
     this.foundIndex.set(-1);
     this.focus();
   }
@@ -1234,22 +1503,20 @@ export class MasterSheetComponent implements OnDestroy {
     try {
       const matrix = this.parseClipboard(text);
       const start = {row: Math.min(this.anchor().row, this.active().row), col: Math.min(this.anchor().col, this.active().col)};
-      const single = matrix.length === 1 && matrix[0].length === 1;
       const size = this.selectionSize();
-      const height = single ? size.rows : matrix.length, width = single ? size.columns : matrix[0].length;
+      // Repeat the copied block only when it tiles the selection exactly.
+      const tile = size.rows % matrix.length === 0 && size.columns % matrix[0].length === 0;
+      const height = tile ? size.rows : matrix.length, width = tile ? size.columns : matrix[0].length;
       if (start.col + width > this.columns().length)
         throw new Error("El pegado excede las columnas de este master.");
       if (!this.ensureSpace(start.row + height - 1)) {
         if (!this.canAppend()) this.error.set("El pegado excede las filas de esta hoja.");
         return;
       }
-      const cells = single ? this.range().map(cell => ({ ...cell, value: matrix[0][0] })) : matrix.flatMap((row, r) =>
-        row.map((value, c) => ({
-          row: start.row + r,
-          col: start.col + c,
-          value,
-        })),
-      );
+      const cells = [];
+      for (let r = 0; r < height; r++) for (let c = 0; c < width; c++) {
+        cells.push({ row: start.row + r, col: start.col + c, value: matrix[r % matrix.length][c % matrix[0].length] });
+      }
       if (this.stage(cells)) {
         this.anchor.set(start);
         this.active.set({
@@ -1336,7 +1603,7 @@ export class MasterSheetComponent implements OnDestroy {
   private clear(): void {
     this.drafts.set({});
     this.blocked.update(ids => new Set([...ids].filter(id => !id.startsWith("new-"))));
-    this.slots.set(this.makeSlots(Math.max(SPARE_ROWS, Math.ceil(this.viewportHeight() / this.rowHeight) - this.savedRows().length)));
+    this.slots.set(this.makeSlots(Math.max(SPARE_ROWS, Math.ceil(this.viewportHeight() / this.rowHeight()) - this.savedRows().length)));
     this.history = [];
     this.forward = [];
     this.editing.set(null);

@@ -1,6 +1,6 @@
 import { Component, input } from "@angular/core";
 
-export type IconName = "home" | "grid" | "wallet" | "document" | "history" | "arrow" | "plus" | "filter" | "expand" | "save" | "undo" | "download" | "upload" | "refresh" | "paint" | "sign-out" | "keyboard" | "search" | "menu" | "analytics" | "check" | "target" | "calendar" | "warning";
+export type IconName = "home" | "grid" | "wallet" | "document" | "history" | "arrow" | "plus" | "filter" | "expand" | "save" | "undo" | "download" | "upload" | "refresh" | "paint" | "sign-out" | "keyboard" | "search" | "menu" | "analytics" | "check" | "target" | "calendar" | "warning" | "columns" | "redo" | "rows" | "chevron" | "close" | "edit" | "changes" | "help";
 
 // Small, local SVGs keep controls sharp at every scale without loading a font.
 @Component({
@@ -12,6 +12,14 @@ export type IconName = "home" | "grid" | "wallet" | "document" | "history" | "ar
 export class IconComponent {
   name = input<IconName>("grid");
   readonly paths: Record<IconName, string> = {
+    columns: "M3 4h18v16H3zM10 4v16M14 9h3m-3 4h3",
+    redo: "m16 4 5 5-5 5M21 9H10a6 6 0 0 0 0 12",
+    rows: "M3 5h18M3 10h18M3 15h18M3 20h18",
+    chevron: "m6 9 6 6 6-6",
+    close: "m6 6 12 12M18 6 6 18",
+    edit: "m15 5 4 4m-15 11 4-1L21 6l-4-4L4 15z",
+    help: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9 9a3 3 0 1 1 4.4 2.65Q12 12.4 12 14m0 3h.01",
+    changes: "M10 4h10M10 12h10M10 20h10M3 4l1 1 2-2M3 12l1 1 2-2M3 20l1 1 2-2",
     home: "m3 10 9-7 9 7M5 9v11h5v-6h4v6h5V9",
     grid: "M4 4h16v16H4zM4 9h16M4 14h16M10 4v16",
     wallet: "M4 6h14a2 2 0 0 1 2 2v11H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h13v2M20 11h-5v5h5M16 13.5h.01",

@@ -544,8 +544,8 @@ test("metrics opens invoices with editable filters, preserves line totals and re
   await filters.getByRole("button", { name: "Más filtros" }).click();
   await expect(filters.getByRole("searchbox", { name: "Referencia del master" })).toHaveValue("reference-m23");
   await page.getByRole("button", { name: "Ver listado de facturas", exact: true }).click();
-  await expect(page.getByLabel("Mes inicial", { exact: true })).toHaveValue("2025-04");
-  await expect(page.getByLabel("Mes final", { exact: true })).toHaveValue("2025-05");
+  await expect(filters.getByLabel("Mes inicial", { exact: true })).toHaveValue("2025-04");
+  await expect(filters.getByLabel("Mes final", { exact: true })).toHaveValue("2025-05");
   await expect(page.getByRole("button", { name: "Volver a métricas", exact: true })).toHaveCount(0);
   await page.getByRole("searchbox", { name: "Buscar facturas", exact: true }).fill("METRICS");
   await page.getByRole("combobox", { name: "Moneda", exact: true }).selectOption("USD");

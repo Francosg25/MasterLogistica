@@ -1,4 +1,4 @@
-import { Component, OnDestroy, computed, input, output, signal } from "@angular/core";
+import { ChangeDetectorRef, Component, OnDestroy, computed, inject, input, output, signal } from "@angular/core";
 import { IconComponent } from "./icon.component";
 
 export interface FilterOption { value: string; label: string }
@@ -69,6 +69,7 @@ export class ColumnValueFilterComponent implements OnDestroy {
   readonly applied = output<string[]>();
   readonly fieldApplied = output<{ key: string; values: string[] }>();
 
+  private readonly changeDetector = inject(ChangeDetectorRef);
   private controller?: AbortController;
   private readonly options = signal<readonly FilterOption[]>([]);
   readonly field = signal("");
@@ -144,6 +145,9 @@ export class ColumnValueFilterComponent implements OnDestroy {
       else next.delete(value);
     }
     this.draft.set(next);
+    // A user can click an option before Angular paints the bulk update.
+    // Synchronize its native checked state before accepting the next click.
+    this.changeDetector.detectChanges();
   }
 
   toggle(value: string, checked: boolean) {
