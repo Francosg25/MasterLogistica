@@ -438,7 +438,7 @@ test("reference search and column filters reach every row of the selected master
   await expect(cell(page, 0, "reference_raw")).toContainText("RM1-1700SI26-M01-MAT");
   expect(requests.filter(req => req.path === "/masters/shipments").at(-1)?.query.get("q")).toBe("1700si26");
   await page.getByRole("button", { name: "Borrar búsqueda de referencia" }).click();
-  await expect(grid).toHaveAttribute("aria-rowcount", "1735");
+  await expect(grid).toHaveAttribute("aria-rowcount", "20001");
 
   await pasteCells(page, 0, "origin", "Editada antes de filtrar");
   await grid.getByRole("button", { name: "Filtrar Reference", exact: true }).click();
@@ -506,10 +506,6 @@ test("creates in the selected master with manual company and an allowed BU, then
   const requests = await mock(page);
   await page.getByRole("button", { name: "Nuevo embarque" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog
-    .getByRole("button", { name: "Crear embarque", exact: true })
-    .click();
-  await expect(dialog.getByRole("alert")).toContainText("Completa");
   await dialog.getByLabel("Empresa", { exact: true }).selectOption("MXG");
   await dialog.getByLabel("Tipo de operación *", { exact: true }).selectOption("SI");
   await expect(dialog.getByLabel("Business unit *", { exact: true }).locator("option")).toHaveText(["Selecciona una BU", "M00", "M01", "M19", "M20", "M23", "M45", "M46", "M65"]);
@@ -604,7 +600,7 @@ test("administrator can edit the consolidated master", async ({ page }) => {
 test("a large master scrolls, searches and edits as one continuous sheet", async ({ page }) => {
   const requests = await mock(page, { count: 1731, profiles: true, collapsed: true });
   const grid = page.getByRole("grid", { name: "Embarques del master" });
-  await expect(grid).toHaveAttribute("aria-rowcount", "1735");
+  await expect(grid).toHaveAttribute("aria-rowcount", "20001");
   await expect(page.locator(".table-footer")).toContainText("1731 operaciones");
   await expect(page.locator(".table-footer .pagination")).toHaveCount(0);
   expect(await grid.locator("tbody tr[aria-rowindex]").count()).toBeLessThan(60);
@@ -1265,7 +1261,7 @@ test("every master column allows editing and a pasted reference identity survive
   await pasteCells(page, 0, "reference_raw", "REFERENCIA MANUAL 2026\tProgramado\tM46\tR1\tMXT");
   await expect(page.locator(".save-state")).toContainText("5 celdas sin guardar");
   await cell(page, 0, "business_unit").dblclick();
-  await expect(page.getByLabel("Editar BU", { exact: true }).locator("option")).toHaveText(["Sin asignar", "M00", "M01", "M19", "M20", "M23", "M45", "M46", "M65"]);
+  await expect(page.getByLabel("Editar BU", { exact: true }).locator("option")).toHaveText(["Selecciona una BU", "M00", "M01", "M19", "M20", "M23", "M45", "M46", "M65"]);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Guardar cambios" }).click();
   await expect(page.locator(".save-state")).toContainText("Sin cambios pendientes");
@@ -1286,8 +1282,8 @@ test("shipment detail edits reference and all identification fields instead of s
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Referencia", { exact: true }).fill("REFERENCIA DEL DETALLE");
   await dialog.getByLabel("Empresa", { exact: true }).selectOption("MXG");
-  await dialog.getByLabel("Business unit", { exact: true }).selectOption("M19");
-  await dialog.getByLabel("Tipo de operación", { exact: true }).selectOption("AI");
+  await dialog.getByLabel("Business unit *", { exact: true }).selectOption("M19");
+  await dialog.getByLabel("Tipo de operación *", { exact: true }).selectOption("AI");
   await dialog.getByLabel("Proceso *", { exact: true }).selectOption("AF");
   await dialog.getByLabel("Departamento", { exact: true }).selectOption("FIX");
   await dialog.getByLabel("Año de operación *", { exact: true }).fill("2027");
@@ -1374,17 +1370,19 @@ test("each master form uses the operation, currency, direction and company lists
   }
 });
 
-test("reference fields can be cleared while SEC cannot be manually assigned", async ({ page }) => {
+test("SEC can be cleared while choice cells support dropdown edits and validated pastes", async ({ page }) => {
   const requests = await mock(page, { profiles: true, collapsed: true });
   const sec = cell(page, 0, "master.sec");
   await expect(sec).toHaveText("1");
+  await expect(sec).toHaveAttribute("aria-readonly", "false");
   await sec.dblclick();
-  await page.keyboard.press("Control+a");
-  await page.keyboard.press("Backspace");
-  await page.keyboard.press("Enter");
-  await expect(sec).toHaveText("");
+  await expect(page.locator(".cell-input")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await sec.click();
+  await page.keyboard.press("Delete");
   await pasteCells(page, 0, "master.sec", "9999");
-  await expect(page.getByRole("alert")).toContainText("No se permite asignar un SEC manualmente.");
+  await expect(page.getByRole("alert")).toContainText("No se permite asignar un SEC manualmente");
+  await pasteCells(page, 0, "master.owner", "Titular de prueba");
   await pasteCells(page, 0, "master.currency", "EUR");
   await expect(page.getByRole("alert")).toContainText("selecciona una opción");
   for (const [field, value] of [["master.currency", "USD"], ["master.io", "O"], ["company_code", "MXT"], ["operation_code", "AE"]]) {
@@ -1393,28 +1391,15 @@ test("reference fields can be cleared while SEC cannot be manually assigned", as
     await page.locator(".cell-input").selectOption(value);
     await page.keyboard.press("Enter");
   }
-  for (const field of ["company_code", "business_unit", "operation_code"]) {
-    await cell(page, 0, field).dblclick();
-    await page.locator(".cell-input").selectOption("");
-    await page.keyboard.press("Enter");
-  }
-  await cell(page, 0, "master.owner").dblclick();
-  await page.keyboard.press("Control+a");
-  await page.keyboard.press("Backspace");
-  await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Guardar cambios", exact: false }).click();
   await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
   expect(requests.find(request => request.method === "PATCH")?.body).toEqual({
-    master_data: { sec: null, owner: null, currency: "USD", io: "O" },
-    company_code: null, business_unit: null, operation_code: null, expected_version: 1,
+    master_data: { sec: null, owner: "Titular de prueba", currency: "USD", io: "O" }, company_code: "MXT", operation_code: "AE", expected_version: 1,
   });
   await expect(sec).toHaveText("");
   await page.locator(".reference-link").first().click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.locator('[data-field="master.currency"] select')).toHaveValue("USD");
-  await expect(dialog.getByLabel("MXG MXT", { exact: true })).toHaveValue("");
-  await expect(dialog.getByLabel("TYPE", { exact: true })).toHaveValue("");
-  await expect(dialog.getByLabel("BU", { exact: true })).toHaveValue("");
   await expect(dialog.getByLabel("I/O", { exact: true })).toHaveValue("O");
 });
 
@@ -1601,7 +1586,7 @@ test("Go to cell uses the source letter and jumps to a distant row", async ({ pa
   await page.keyboard.press("Control+g");
   const address = page.getByLabel("Dirección de celda", { exact: true });
   await expect(address).toBeFocused();
-  await address.fill("AF999");
+  await address.fill("AF20001");
   await address.press("Enter");
   await expect(page.getByRole("alert")).toContainText("Ingresa una celda del master");
   await expect(address).toBeFocused();
@@ -1682,15 +1667,23 @@ test("Excel paste extends the grid, validates the batch and saves in sheet order
   await page.keyboard.press("Control+z");
   await expect(page.locator(".save-state")).toContainText("Sin cambios");
   await page.keyboard.press("Control+y");
-  await page.keyboard.press("Control+s");
+  expect(requests.filter(r => r.path === "/shipments")).toHaveLength(0);
+  await cell(page, 1, "company_code").click();
   await expect(cell(page, 1, "business_unit")).toHaveText("M01");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowDown");
+  await page.locator(".active-cell").evaluate(el => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "MXG");
+    el.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles: true, cancelable: true}));
+  });
   await page.keyboard.press("Control+s");
   await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
   await expect(page.locator(".sheet-total")).toHaveText("6 operaciones");
   const bodies = requests.filter(r => r.path === "/shipments").map(r => r.body);
   expect(bodies).toEqual(refs.map(reference_raw => ({
     reference_raw, owner_id: "owner-1", process_code: "RM", operation_code: "SI",
-    business_unit: "M01", reference_year: 2026, department_code: "MAT",
+    company_code: "MXG", business_unit: "M01", reference_year: 2026, department_code: "MAT",
+    master_data: { owner: "Analista de prueba" },
   })));
   await expect(cell(page, 5, "reference_raw")).toContainText(refs[4]);
   await page.keyboard.press("Control+s");
@@ -1757,11 +1750,11 @@ test("uncertain inline creation cannot be retried blindly", async ({page}) => {
   expect(posts).toBe(1);
 });
 
-test("pasting beyond spare rows creates space, preserves SEC and omits blanks from CSV", async ({page}) => {
+test("pasting into available rows retains prefilled SEC and omits unused templates from CSV", async ({page}) => {
   await mock(page, { profiles: true, collapsed: true, empty: true });
-  await pasteCells(page, 0, "master.sec", Array.from({length: 35}, (_, i) => `\tAna\tREF-${i}`).join("\n"));
+  await pasteCells(page, 0, "master.owner", Array.from({length: 35}, (_, i) => `Ana\tREF-${i}`).join("\n"));
   await expect(cell(page, 34, "reference_raw")).toHaveText("REF-34");
-  await expect(cell(page, 34, "master.sec")).toHaveText("Al guardar");
+  await expect(cell(page, 34, "master.sec")).toHaveText("35");
   await expect(page.locator(".sheet-total")).toHaveText("0 operaciones");
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", {name:"Exportar hoja CSV"}).click()]);
   const csv = readFileSync(await download.path(), "utf8");
@@ -1769,14 +1762,14 @@ test("pasting beyond spare rows creates space, preserves SEC and omits blanks fr
   expect(csv).not.toMatch(/Al guardar|Elegir/);
 });
 
-test("master capture supports 20,000 rows and fills their owner", async ({ page }) => {
+test("master capture supports 20,000 pasted rows and fills their owner and SEC", async ({ page }) => {
   test.setTimeout(120000);
   await mock(page, { profiles: true, collapsed: true, empty: true });
   const references = Array.from({ length: 20000 }, (_, i) => `REF-${i}`);
   await pasteCells(page, 0, "reference_raw", references.join("\n"));
   await expect(cell(page, 19999, "reference_raw")).toHaveText("REF-19999");
   await expect(cell(page, 19999, "master.owner")).toHaveText("Analista de prueba");
-  await expect(cell(page, 19999, "master.sec")).toHaveText("Al guardar");
+  await expect(cell(page, 19999, "master.sec")).toHaveText("20000");
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("alert")).toContainText("20,000 filas");
 });
@@ -2074,25 +2067,41 @@ test("context menu and individual filter removal respect read-only access", asyn
   expect(requests.filter(req => req.method === "PATCH")).toEqual([]);
 });
 
-test("incomplete rows guide the user to the missing field before saving", async ({ page }) => {
+test("twenty thousand prefilled rows are virtual, editable and save only captured data", async ({ page }) => {
   const requests = await mock(page, { profiles: true, collapsed: true });
-  await page.getByRole("button", { name: /Nueva fila/ }).click();
-  await page.keyboard.type("FG1-0067LE26-M19-MAT");
-  await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: /Ir al dato faltante/ }).click();
-  await expect(cell(page, 8, "company_code")).toBeFocused();
-  await expect(cell(page, 8, "company_code").locator(".cell-choice")).toBeVisible();
-  await page.keyboard.press("Alt+g");
-  const panel = page.getByRole("region", { name: "Datos de la fila" });
-  await panel.getByRole("button", { name: "Faltan 1" }).click();
-  await expect(panel.getByRole("button", { name: /Falta completar/ })).toHaveCount(1);
-  await panel.getByRole("button", { name: /Falta completar/ }).click();
-  await expect(cell(page, 8, "company_code")).toBeFocused();
-  await page.keyboard.press("F2");
-  await page.locator("select.cell-input").selectOption("MXG");
-  await page.keyboard.press("Enter");
+  const grid = page.getByRole("grid", { name: "Embarques del master" });
+  await expect(grid).toHaveAttribute("aria-rowcount", "20001");
+  await expect(cell(page, 8, "master.sec")).toHaveText("9");
+  await expect(cell(page, 8, "master.owner")).toHaveText("Analista de prueba");
+  await cell(page, 8, "master.sec").click();
+  await page.keyboard.press("Control+g");
+  const address = page.getByLabel("Dirección de celda", { exact: true });
+  await address.fill("B20000");
+  await address.press("Enter");
+  await expect(cell(page, 19999, "master.sec")).toHaveText("20000");
+  await expect(cell(page, 19999, "master.owner")).toHaveText("Analista de prueba");
+  expect(await grid.locator("tbody tr[aria-rowindex]").count()).toBeLessThan(60);
+  await page.keyboard.press("Delete");
+  await expect(cell(page, 19999, "master.sec")).toHaveText("");
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await cell(page, 19999, "master.owner").click();
+  await page.keyboard.press("Delete");
+  await pasteCells(page, 19999, "reference_raw", "FG1-0067LE26-M19-MAT");
+  await cell(page, 19999, "business_unit").click();
+  await page.keyboard.press("Delete");
+  await cell(page, 19999, "operation_code").click();
+  await page.keyboard.press("Delete");
   await expect(page.getByRole("button", { name: /Ir al dato faltante/ })).toHaveCount(0);
-  expect(requests.filter(req => req.method === "POST" || req.method === "PATCH")).toEqual([]);
+  await page.getByRole("button", { name: /Guardar cambios/ }).click();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  const posts = requests.filter(req => req.path === "/shipments" && req.method === "POST");
+  expect(posts).toHaveLength(1);
+  expect(posts[0].body).toMatchObject({
+    reference_raw: "FG1-0067LE26-M19-MAT",
+    business_unit: null, operation_code: null,
+    master_data: { sec: null, owner: null },
+  });
+  await expect(page.locator(".sheet-total")).toHaveText("9 operaciones");
 });
 
 test("quick guide routes by task and honors unsaved changes", async ({ page }) => {

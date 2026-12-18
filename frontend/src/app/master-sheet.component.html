@@ -299,7 +299,7 @@
           [class.current-row]="active().row === r"
           [class.new-sheet-row]="isNew(row)"
           [class.first-new-row]="r === savedRows().length"
-          [class.row-pending]="drafts()[row.id]"
+          [class.row-pending]="pendingDrafts()[row.id]"
           [class.row-failed]="issues()[row.id] || issue"
         >
           <th
@@ -338,7 +338,7 @@
               (dblclick)="begin(r, c)"
               (contextmenu)="showCellMenu($event, r, c)"
               (keydown)="key($event)"
-              [title]="shown + (workbookView() ? '' : column.kind === 'sequence' ? '' : writable ? ' · Haz clic y escribe para editar' : ' · Solo lectura')"
+              [title]="shown + (workbookView() ? '' : column.kind === 'sequence' ? ' · Consecutivo automático; puedes borrarlo' : writable ? ' · Haz clic y escribe para editar' : ' · Solo lectura')"
             >
               @if (isEditing(r, c) && !editingBar()) {
                 @if (hasChoices(column)) {
@@ -373,14 +373,8 @@
                   />
                 }
               } @else if (isNew(row) && !value(row, column)) {
-                @if (column.kind === 'sequence' && (drafts()[row.id] || active().row === r)) {
-                  <span class="new-row-hint">Al guardar</span>
-                } @else if (column.key === 'master.owner' && !drafts()[row.id] && active().row === r) {
-                  <span class="new-row-hint">{{ owner() }}</span>
-                } @else if (drafts()[row.id] && (column.key === 'business_unit' || column.key === 'operation_code') && !hasReference(row)) {
-                  <span class="new-row-hint missing">Elegir</span>
-                } @else if (column.key === 'reference_raw' && (r === usedLength() || active().row === r)) {
-                  <span class="new-row-hint">{{ drafts()[row.id] ? 'Referencia automática' : 'Escribe o pega aquí' }}</span>
+                @if (column.key === 'reference_raw' && (r === usedLength() || active().row === r)) {
+                  <span class="new-row-hint">Escribe o pega aquí</span>
                 }
               } @else if (column.key === 'reference_raw' && !isNew(row)) {
                 <span class="cell-text">{{ shown || (isExcelValue(row, column) ? '' : 'Sin referencia') }}</span>

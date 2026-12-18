@@ -162,13 +162,13 @@ def family(shipment_id: UUID, session: DB, user: Actor):
     candidates = session.scalars(
         owned(
             select(Shipment).where(
-                Shipment.company_code == root.company_code,
                 or_(
                     Shipment.id == root.id,
                     Shipment.id == current.id,
                     Shipment.parent_shipment_id == root.id,
                     *[
-                        Shipment.reference_normalized.startswith(base + ".", autoescape=True)
+                        (Shipment.company_code == root.company_code)
+                        & Shipment.reference_normalized.startswith(base + ".", autoescape=True)
                         for base in bases
                         if base
                     ],

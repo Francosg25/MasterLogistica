@@ -332,14 +332,14 @@ export class ShipmentEditorComponent implements AfterViewInit, OnInit {
   private submitProfile(): void {
     const data: Record<string, unknown> = {}, master: MasterData = {};
     for (const field of this.layout()!.fields) {
-      if (field.kind === "sequence") continue;
+      if (field.kind === "sequence" && this.fieldControl(field).pristine) continue;
       const control = this.fieldControl(field);
       if (this.shipment() && !control.dirty) continue;
       // The API derives direction from TYPE. Only persist a manual override.
       if (field.key === "master.io" && control.pristine) continue;
       let value: string | null = control.value.trim() || null;
       if (field.key.startsWith("master.")) {
-        if (this.shipment() || value !== null) master[field.key.slice(7)] = value;
+        if (this.shipment() || value !== null || control.dirty) master[field.key.slice(7)] = value;
       } else if (field.key === "reference_raw") {
         if (this.shipment() || value !== null) data[field.key] = value;
       } else {

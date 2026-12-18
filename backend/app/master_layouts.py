@@ -66,7 +66,7 @@ def merge_master_data(owner, current, changes):
             raise ValueError(f"El campo {key} no pertenece al master de este responsable")
         value = value.strip() if isinstance(value, str) else value
         if field["kind"] == "sequence":
-            if value is None or value == "":
+            if not value:
                 result[key] = None
                 continue
             if value != result.get(key):

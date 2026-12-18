@@ -26,6 +26,10 @@ OptionalDepartment = Annotated[
     BeforeValidator(lambda value: None if isinstance(value, str) and not value.strip() else value),
 ]
 ShipmentStatus = Annotated[str, Field(max_length=100)]
+# The existing company column is NOT NULL; an empty string represents an unassigned company.
+OptionalCompany = Annotated[
+    str, Field(max_length=32), BeforeValidator(lambda value: "" if value is None else value)
+]
 Money = Annotated[Decimal, Field(ge=0, max_digits=18, decimal_places=4, allow_inf_nan=False)]
 ShortText = Annotated[str, Field(min_length=1, max_length=250)]
 
@@ -135,11 +139,13 @@ class ShipmentCreate(Schema):
         Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,47}$")],
         Annotated[str, Field(max_length=10000)] | None,
     ] = Field(default_factory=dict, max_length=80)
-    company_code: Annotated[str, Field(max_length=32)] | None = None
+    company_code: OptionalCompany = ""
     process_code: Process
     operation_code: Operation | None = None
     reference_year: Annotated[int, Field(ge=2000, le=2099)]
-    business_unit: Annotated[str, Field(min_length=3, max_length=3, pattern=r"^[A-Z0-9]{3}$")] | None = None
+    business_unit: (
+        Annotated[str, Field(min_length=3, max_length=3, pattern=r"^[A-Z0-9]{3}$")] | None
+    ) = None
     department_code: OptionalDepartment = None
     status: ShipmentStatus = "DRAFT"
     ship_date: date | None = None
@@ -168,7 +174,7 @@ class ShipmentPatch(Schema):
         Annotated[str, Field(pattern=r"^#[a-fA-F0-9]{6}$")] | None,
     ] = Field(default_factory=dict, max_length=80)
     reference_raw: Annotated[str, Field(min_length=1, max_length=160)] | None = None
-    company_code: Annotated[str, Field(max_length=32)] | None = None
+    company_code: OptionalCompany = ""
     process_code: Process | None = None
     operation_code: Operation | None = None
     reference_year: Annotated[int, Field(ge=2000, le=2099)] | None = None
@@ -194,7 +200,9 @@ class ShipmentPatch(Schema):
 
     @model_validator(mode="after")
     def required_values(self):
-        if any(getattr(self, n) is None for n in self.model_fields_set & {"status", "expedited_status"}):
+        if any(
+            getattr(self, n) is None for n in self.model_fields_set & {"status", "expedited_status"}
+        ):
             raise ValueError("Status cannot be cleared")
         return self
 
@@ -280,6 +288,7 @@ class MasterReferenceEntry(Schema):
 
 
 class MasterSheetPage(Page[ShipmentRead]):
+    highest_sec: int = 0
     pending_review: int = 0
     excel_sheets: list[MasterWorkbookSheet] = Field(default_factory=list)
     reference_entries: list[MasterReferenceEntry] = Field(default_factory=list)

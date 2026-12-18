@@ -42,7 +42,7 @@ def backfill_master_sec_v1(connection):
         highest[owner] = max(highest.get(owner, 0), *(positive_sequence(value) for value in values))
     for row in rows:
         data = dict(row["master_data"] or {})
-        if str(data.get("sec") or "").strip():
+        if "sec" in data:
             continue
         owner = row["owner_id"]
         number = positive_sequence(row["reference_sequence"]) or positive_sequence(

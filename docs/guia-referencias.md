@@ -18,7 +18,7 @@ Para ver más filas, activa **Filas compactas**. El navegador recordará la elec
 
 ## 2. Captura o corrige
 
-- Para crear una referencia, pulsa **＋ Nueva fila** y escribe o pega tus datos. El sistema asigna el SEC al guardar. Revisa la empresa, la BU y el tipo de operación. Si falta algo, pulsa **Ir al dato faltante**.
+- Para crear una referencia, pulsa **＋ Nueva fila** y escribe o pega tus datos. Cada master muestra 20,000 filas disponibles con SEC y Owner precargados. Son filas de captura, y únicamente se registran en la base de datos cuando guardas datos de una operación. El SEC se propone automáticamente y puedes borrarlo; el servidor confirma el número al guardar. SEC, Owner, MXG/MXT, BU y TYPE son opcionales al capturar una referencia manual. Para generar una referencia automática se necesitan BU y TYPE. Selecciona cualquier celda y pulsa **Supr** para vaciarla; después guarda los cambios.
 - Para cambiar un dato, haz doble clic o pulsa **F2**. Si prefieres reemplazarlo completo, selecciona la celda y escribe. En una lista puedes usar la flecha de la celda o **Alt+↓**.
 - **Enter** baja una fila y **Tab** avanza una columna. **Esc** cancela lo que estás escribiendo.
 - Para pegar desde Excel, selecciona solo la primera celda de destino y pulsa **Ctrl+V**. Si seleccionas un área que admite el bloque varias veces de forma exacta, la hoja lo repetirá en toda la selección. **Ctrl+Z** deshace el pegado completo.

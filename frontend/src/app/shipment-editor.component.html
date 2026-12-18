@@ -96,8 +96,10 @@
                     <label [class.profile-wide]="field.max === 10000" [attr.data-field]="field.key">
                       <span>{{ field.label }}{{ fieldRequired(field) ? ' *' : '' }}</span>
                       @if (field.kind === 'sequence') {
-                        <input [formControl]="fieldControl(field)" [attr.aria-label]="field.label" readonly placeholder="Automático al guardar" />
-                        <small>Consecutivo automático de este master.</small>
+                        <input [formControl]="fieldControl(field)" [attr.aria-label]="field.label" readonly [placeholder]="!shipment() && fieldControl(field).pristine ? 'Automático al guardar' : ''" />
+                        @if (!readOnly() && (fieldControl(field).value || (!shipment() && fieldControl(field).pristine))) {
+                          <button type="button" class="button secondary" (click)="fieldControl(field).setValue(''); fieldControl(field).markAsDirty()">Dejar SEC vacío</button>
+                        }
                       } @else if (field.max === 10000) {
                         <textarea [formControl]="fieldControl(field)" [attr.aria-label]="field.label" [attr.maxlength]="field.max" rows="2"></textarea>
                       } @else if (field.kind === 'unit' || field.kind === 'choice' || field.kind === 'operation') {
@@ -173,7 +175,7 @@
                 [attr.aria-label]="'Business unit' + (autoReferenceFieldRequired('business_unit') ? ' *' : '')"
                 formControlName="business_unit"
               >
-                <option value="">Selecciona una BU</option>
+                <option value="">{{ autoReferenceFieldRequired('business_unit') ? 'Selecciona una BU' : 'Sin asignar' }}</option>
                 @if (shipment()?.business_unit && !unitCodes().includes(shipment()!.business_unit!)) {
                   <option [value]="shipment()!.business_unit">{{ shipment()!.business_unit }}</option>
                 }

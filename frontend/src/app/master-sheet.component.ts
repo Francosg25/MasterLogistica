@@ -33,7 +33,8 @@ type SavedRow = Shipment | (WorkbookSheetRow & { id: string });
 type SheetRow = SavedRow | NewRow;
 const SPARE_ROWS = 3;
 const GROW_BY = 20;
-const MAX_NEW_ROWS = 20000;
+const MASTER_ROW_TARGET = 20_000;
+const MAX_NEW_ROWS = 20_000;
 // Keep the original Excel headings on the grid. The navigator also understands Spanish.
 const FIELD_NAMES: Readonly<Record<string, string>> = {
   "master.sec": "Consecutivo", "master.owner": "Responsable", reference_raw: "Referencia",
@@ -52,6 +53,7 @@ const FIELD_NAMES: Readonly<Record<string, string>> = {
   "master.days_at_port": "Días en puerto", eta: "Llegada estimada", "master.actual_transit_time": "Tiempo de tránsito",
   "master.requested_by": "Solicitante", "master.pieces": "Piezas", "master.quote": "Cotización", "master.part_number": "Número de parte",
 };
+const OPTIONAL_MASTER_FIELDS = new Set(["master.sec", "master.owner", "company_code", "business_unit", "operation_code"]);
 const ROW_LINKS = [
   ["reference_raw", "Reference"], ["company_code", "Empresa"],
   ["business_unit", "BU"], ["operation_code", "TYPE"],
@@ -67,6 +69,7 @@ interface CellChange {
   key: string;
   original: string | null;
   value: string | null;
+  keepBlank?: boolean;
 }
 
 interface RangeDrag {
@@ -116,6 +119,7 @@ export class MasterSheetComponent implements OnDestroy {
   suppliers = input<Supplier[]>([]);
   businessUnits = input<string[]>([]);
   masterName = input("");
+  highestSavedSec = input(0);
   readonly owner = computed(() => defaultOwner(this.layout(), this.masterName()));
   opened = output<Shipment>();
   activity = output<Shipment>();
@@ -124,7 +128,6 @@ export class MasterSheetComponent implements OnDestroy {
   createOwner = input("");
   readonly canAppend = computed(() => !!this.createOwner() && !this.readOnly() && !this.workbookView() && !this.practice());
   private nextSlot = 0;
-  private slots = signal<NewRow[]>(this.makeSlots(SPARE_ROWS));
   private makeSlots(count: number): NewRow[] {
     return Array.from({ length: count }, () => ({ id: "new-" + this.nextSlot++, pending: true }));
   }
@@ -147,10 +150,47 @@ export class MasterSheetComponent implements OnDestroy {
     // Use saved cell values so editing or undoing a draft cannot move the selected row.
     return filters.length ? rows.filter(row => filters.every(({ column, values }) => values.has(this.filterValue(row, column)))) : rows;
   });
+  private readonly minimumSlots = computed(() => this.canAppend() && this.layout()
+    ? Math.max(SPARE_ROWS, MASTER_ROW_TARGET - this.savedRows().length) : SPARE_ROWS);
+  private readonly slots = linkedSignal<number, NewRow[]>({
+    source: this.minimumSlots,
+    computation: (minimum, previous) => {
+      const old = previous?.value ?? [];
+      const drafts = untracked(this.drafts);
+      let end = old.length;
+      while (end > minimum && !drafts[old[end - 1].id]) end--;
+      const rows = old.slice(0, end);
+      return rows.length < minimum ? [...rows, ...this.makeSlots(minimum - rows.length)] : rows;
+    },
+  });
+  private readonly slotIndex = computed(() => new Map(this.slots().map((slot, i) => [slot.id, i])));
+  private readonly highestSec = computed(() => {
+    let highest = Math.max(this.highestSavedSec(), this.sourceRows().length);
+    for (const row of this.sourceRows()) {
+      if ("values" in row) continue;
+      const value = masterValue(row, "master.sec", this.owner()).trim();
+      const number = /^\d+$/.test(value) ? Number(value) : 0;
+      if (Number.isSafeInteger(number) && number > highest) highest = number;
+    }
+    return highest;
+  });
+  private prefilledValue(row: NewRow, key: string): string {
+    if (!this.layout()) return "";
+    if (key === "master.owner") return this.owner();
+    if (key === "master.sec") return String(this.highestSec() + (this.slotIndex().get(row.id) ?? 0) + 1);
+    return "";
+  }
+  // Prefilled cells are a template, so they do not create empty operations.
+  private hasCapturedData(patch: RowPatch | undefined): boolean {
+    return !!patch && Object.entries(patch).some(([key, value]) =>
+      key !== "master.sec" && key !== "master.owner" && !!value);
+  }
+  readonly pendingDrafts = computed<Changes>(() => Object.fromEntries(Object.entries(this.drafts())
+    .filter(([id, patch]) => !id.startsWith("new-") || this.hasCapturedData(patch))));
   readonly rows = computed<SheetRow[]>(() => this.canAppend()
     ? [...this.savedRows(), ...this.slots()] : this.savedRows());
   readonly usedLength = computed(() => {
-    const drafts = this.drafts();
+    const drafts = this.pendingDrafts();
     const slots = this.slots();
     let count = this.canAppend() ? slots.length : 0;
     while (count && !drafts[slots[count - 1].id]) count--;
@@ -244,7 +284,14 @@ export class MasterSheetComponent implements OnDestroy {
   private readonly searchValues = computed(() => {
     if (!this.findOpen()) return [];
     const columns = this.columns();
-    return this.rows().map(record => columns.map(column => this.searchKey(this.display(record, column))));
+    const prefilled = columns.flatMap((column, index) => ["master.sec", "master.owner"].includes(column.key) ? [index] : []);
+    const drafts = this.drafts();
+    return this.rows().map(record => {
+      if (!this.isNew(record) || drafts[record.id]) return columns.map(column => this.searchKey(this.display(record, column)));
+      const values: string[] = [];
+      for (const index of prefilled) values[index] = this.searchKey(this.display(record, columns[index]));
+      return values;
+    });
   });
   readonly found = computed(() => {
     const query = this.findQuery();
@@ -369,7 +416,7 @@ export class MasterSheetComponent implements OnDestroy {
     const first = this.firstVisibleRow();
     const down = viewport.scrollTop > this.scrollTop();
     this.scrollTop.set(viewport.scrollTop);
-    if (this.canAppend() && down &&
+    if (this.canAppend() && !this.layout() && down &&
         viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1 && this.slots().length < MAX_NEW_ROWS)
       this.ensureSpace(this.rows().length - 1);
     else if (this.firstVisibleRow() === first) return;
@@ -469,9 +516,9 @@ export class MasterSheetComponent implements OnDestroy {
   readonly filterableColumns = computed(() => this.columns().map(column => ({
     column, choices: () => this.filterOptions(column),
   })));
-  dirtyCount = computed(() => Object.keys(this.drafts()).length);
+  dirtyCount = computed(() => Object.keys(this.pendingDrafts()).length);
   cellCount = computed(() =>
-    Object.values(this.drafts()).reduce(
+    Object.values(this.pendingDrafts()).reduce(
       (sum, row) => sum + new Set(Object.keys(row).map(key =>
         key.startsWith(CELL_FILL_PREFIX) ? key.slice(CELL_FILL_PREFIX.length) : key)).size,
       0,
@@ -486,12 +533,12 @@ export class MasterSheetComponent implements OnDestroy {
   readonly rowLinks = computed(() => {
     const row = this.currentRow();
     if (!row || this.workbookView() || !this.layout()) return [];
-    const pending = this.isNew(row) && !!this.drafts()[row.id];
+    const missingFields = this.requiredFields(row);
     return ROW_LINKS.flatMap(([key, label]) => {
       const col = this.columns().findIndex(column => column.key === key);
       if (col < 0) return [];
       const value = this.display(row, this.columns()[col]);
-      const missing = pending && !value && key !== "reference_raw";
+      const missing = missingFields.includes(key);
       const address = this.letter(col) + (this.active().row + 1);
       return [{ key, col, label, value, missing, address }];
     });
@@ -504,7 +551,7 @@ export class MasterSheetComponent implements OnDestroy {
     return [{ column, label: values.length > 1 ? values.length + " valores" : values[0] || "(En blanco)" }];
   }));
   private requiredFields(record: SheetRow): string[] {
-    const patch = this.drafts()[record.id];
+    const patch = this.pendingDrafts()[record.id];
     if (!this.isNew(record) || !patch) return [];
     return missingFields({ ...newRowDefaults(patch, this.businessUnits()), ...patch })
       .map(([key]) => key === "reference_year" ? "master.year" : key);
@@ -551,7 +598,7 @@ export class MasterSheetComponent implements OnDestroy {
   }
   readonly inspectorEntries = computed(() => {
     if (this.inspector() === "changes") {
-      const drafts = this.drafts();
+      const drafts = this.pendingDrafts();
       const byId = new Map(this.rows().map((row, i) => [row.id, i]));
       const entries = this.sourceRows().filter(row => drafts[row.id])
         .flatMap(row => this.inspectRow(row, byId.get(row.id) ?? -1, true));
@@ -634,21 +681,17 @@ export class MasterSheetComponent implements OnDestroy {
   value(row: SheetRow, column: Column): string {
     const patch = this.drafts()[row.id];
     if (patch && column.key in patch) return String(patch[column.key] ?? "");
+    if (this.isNew(row) && ["master.sec", "master.owner"].includes(column.key)) return this.prefilledValue(row, column.key);
     if (this.isNew(row) && patch) {
-      if (column.key === "master.owner") return this.owner();
       if (column.key === "business_unit" || column.key === "operation_code" || column.key === "master.io") {
         const defaults = newRowDefaults(patch, this.businessUnits());
-        return column.key === "master.io" ? operationDirection(patch["operation_code"] ?? defaults["operation_code"] ?? "") : defaults[column.key] ?? "";
+        return column.key === "master.io" ? operationDirection(("operation_code" in patch ? patch["operation_code"] : defaults["operation_code"]) ?? "") : defaults[column.key] ?? "";
       }
     }
     return this.storedValue(row, column);
   }
-  hasReference(row: SheetRow): boolean {
-    const column = this.columns().find(item => item.key === "reference_raw");
-    return !!column && !!this.value(row, column).trim();
-  }
   private storedValue(row: SheetRow, column: Column): string {
-    if (this.isNew(row)) return "";
+    if (this.isNew(row)) return this.prefilledValue(row, column.key);
     if ("values" in row) return row.display_dates?.[column.key] ?? row.values[column.key] ?? "";
     if (column.kind === "supplier" && !this.isExcelValue(row, column)) {
       const name = column.key === "carrier_broker_id" ? row.carrier_broker_name : row.shipping_line_name;
@@ -722,14 +765,12 @@ export class MasterSheetComponent implements OnDestroy {
     return patch && key in patch ? patch[key] : row.cell_fills?.[column.key] ?? null;
   }
   editable(row: number, col: number): boolean {
-    const record = this.rows()[row], column = this.columns()[col];
     return (
       !this.readOnly() &&
       !this.saving() &&
-      !!record &&
-      !!column &&
-      (column.kind !== "sequence" || (!this.isNew(record) && !("values" in record))) &&
-      !this.blocked().has(record.id)
+      !!this.rows()[row] &&
+      !!this.columns()[col] &&
+      !this.blocked().has(this.rows()[row]?.id)
     );
   }
   private focus(immediate = false, preserveFocus = false): void {
@@ -823,7 +864,7 @@ export class MasterSheetComponent implements OnDestroy {
   readonly fillHandle = computed(() => {
     const a = this.anchor(), b = this.active();
     if (this.editing() || this.readOnly() || this.saving() || a.col !== b.col ||
-        !this.editable(b.row, b.col) || ["reference_raw", "master.sec"].includes(this.columns()[b.col].key)) return null;
+        !this.editable(b.row, b.col) || ["sequence"].includes(this.columns()[b.col].kind) || this.columns()[b.col].key === "reference_raw") return null;
     return {row: Math.max(a.row, b.row), col: a.col};
   });
   private extendSeries(first: Position, last: number, end: number): void {
@@ -935,7 +976,7 @@ export class MasterSheetComponent implements OnDestroy {
   }
   begin(row: number, col: number, initial?: string): void {
     if (!this.editable(row, col)) {
-      this.notice.set(this.workbookView() ? this.readOnlyReason() : this.columns()[col]?.kind === "sequence" ? "No se puede modificar el SEC de una fila nueva." : this.readOnly() ? this.readOnlyReason() :
+      this.notice.set(this.workbookView() ? this.readOnlyReason() : this.readOnly() ? this.readOnlyReason() :
         "Esta fila está bloqueada. Revisa el aviso y recárgala antes de editar.");
       return;
     }
@@ -970,8 +1011,6 @@ export class MasterSheetComponent implements OnDestroy {
     let value = raw.trim();
     if (column.max && value.length > column.max)
       throw new Error(`${column.label}: máximo ${column.max} caracteres.`);
-    if (column.kind === "sequence" && value)
-      throw new Error("No se permite asignar un SEC manualmente.");
     if (column.kind === "status") return masterStatusValue(value);
     if (!value) {
       if (column.required) throw new Error(`${column.label}: ingresa un valor.`);
@@ -1016,10 +1055,7 @@ export class MasterSheetComponent implements OnDestroy {
     if (this.readOnly() || this.saving()) return false;
     try {
       // Validate the complete paste before staging any cell, so invalid ranges never apply partially.
-      const prepared = cells.filter(cell => {
-        const column = this.columns()[cell.col], row = this.rows()[cell.row];
-        return !(column?.kind === "sequence" && this.isNew(row) && !cell.value.trim());
-      }).map((cell) => {
+      const prepared = cells.map((cell) => {
         const row = this.rows()[cell.row], column = this.columns()[cell.col];
         if (!row || !column)
           throw new Error(
@@ -1029,9 +1065,12 @@ export class MasterSheetComponent implements OnDestroy {
           throw new Error(
             `${column.label}: celda de solo lectura.`,
           );
+        if (column.kind === "sequence" && cell.value.trim() && cell.value.trim() !== this.value(row, column))
+          throw new Error("No se permite asignar un SEC manualmente; puedes borrarlo.");
         return {
           id: row.id, key: column.key, original: this.storedValue(row, column) || null,
           value: this.isNew(row) && !cell.value.trim() ? null : this.normalize(cell.value, column),
+          keepBlank: this.isNew(row) && OPTIONAL_MASTER_FIELDS.has(column.key),
         };
       });
       this.stageChanges(prepared);
@@ -1049,12 +1088,13 @@ export class MasterSheetComponent implements OnDestroy {
     const current = this.drafts();
     // Each history entry shares untouched patches. Copy a row once, even on large pastes.
     let next: Changes | undefined;
-    for (const { id, key, original, value } of cells) {
+    for (const { id, key, original, value, keepBlank } of cells) {
       const patch = (next ?? current)[id];
-      if (original === value ? !patch || !(key in patch) : patch?.[key] === value) continue;
+      const same = original === value && !(keepBlank && value === null);
+      if (same ? !patch || !(key in patch) : patch?.[key] === value) continue;
       next ??= { ...current };
       if (!patch || patch === current[id]) next[id] = { ...patch };
-      if (original === value) {
+      if (same) {
         delete next[id][key];
         if (!Object.keys(next[id]).length) delete next[id];
       } else next[id][key] = value;
@@ -1152,7 +1192,8 @@ export class MasterSheetComponent implements OnDestroy {
     const vertical = dr !== 0;
     const step = dr || dc;
     let index = vertical ? row : col;
-    const edge = step < 0 ? 0 : vertical ? Math.max(row, this.usedLength() - 1) : columns.length - 1;
+    const prefilled = this.layout() && ["master.sec", "master.owner"].includes(columns[col].key);
+    const edge = step < 0 ? 0 : vertical ? Math.max(row, (prefilled ? rows.length : this.usedLength()) - 1) : columns.length - 1;
     const filled = (i: number) => this.value(rows[vertical ? i : row], columns[vertical ? col : i]).length > 0;
     if (index !== edge) {
       // Within a filled block, stop at its edge. Across a gap, stop at the next
@@ -1613,7 +1654,7 @@ export class MasterSheetComponent implements OnDestroy {
   private clear(): void {
     this.drafts.set({});
     this.blocked.update(ids => new Set([...ids].filter(id => !id.startsWith("new-"))));
-    this.slots.set(this.makeSlots(Math.max(SPARE_ROWS, Math.ceil(this.viewportHeight() / this.rowHeight()) - this.savedRows().length)));
+    this.slots.set(this.makeSlots(Math.max(this.minimumSlots(), Math.ceil(this.viewportHeight() / this.rowHeight()) - this.savedRows().length)));
     this.history = [];
     this.forward = [];
     this.editing.set(null);
@@ -1645,7 +1686,7 @@ export class MasterSheetComponent implements OnDestroy {
       !this.dirtyCount()
     )
       return;
-    const drafts = this.drafts();
+    const drafts = this.pendingDrafts();
     const additions = this.slots().filter(slot => drafts[slot.id]);
     if (additions.length && !this.canAppend()) {
       this.error.set("No tienes permiso para crear embarques en este master.");
@@ -1657,7 +1698,11 @@ export class MasterSheetComponent implements OnDestroy {
     for (const slot of additions) {
       const patch = drafts[slot.id];
       const values = { ...newRowDefaults(patch, this.businessUnits()), ...patch };
-      if (this.owner() !== this.masterName() && !("master.owner" in patch)) values["master.owner"] = this.owner();
+      if (this.layout()) {
+        for (const key of ["master.owner"]) {
+          if (!(key in patch) && this.columns().some(column => column.key === key)) values[key] = this.prefilledValue(slot, key);
+        }
+      }
       const missing = missingFields(values);
       if (missing.length || this.blocked().has(slot.id)) {
         const index = this.rows().indexOf(slot);
@@ -1812,7 +1857,7 @@ export class MasterSheetComponent implements OnDestroy {
       this.columns()
         .map((c) => safe(c.label))
         .join(","),
-      ...this.rows().filter(row => !this.isNew(row) || this.drafts()[row.id]).map((row) =>
+      ...this.rows().filter(row => !this.isNew(row) || this.pendingDrafts()[row.id]).map((row) =>
         this.columns()
           .map((c) => safe(this.display(row, c)))
           .join(","),

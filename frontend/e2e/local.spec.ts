@@ -664,12 +664,12 @@ test("inline rows persist with real SEC, inferred fields and generated reference
     const draft = page.locator(".new-sheet-row.row-pending");
     const analyst = ["Magnolia", "Alexa", "Denisse", "Andrea", "Natalia"][i];
     await expect(draft.locator('[data-field="master.owner"]')).toHaveText(analyst);
-    await expect(draft.locator('[data-field="master.sec"]')).toHaveText("Al guardar");
+    await expect(draft.locator('[data-field="master.sec"]')).toHaveText(/^\d+$/);
     await expect(draft.locator('[data-field="master.io"]')).toHaveText("O");
     await expect(draft.locator('[data-field="business_unit"]')).toHaveText("M19");
     await expect(draft.locator('[data-field="operation_code"]')).toHaveText("LAND EXPO");
     await draft.locator('[data-field="reference_raw"]').click();
-    await page.getByRole("button", {name: /Ir a Empresa .*pendiente/}).click();
+    await page.getByRole("button", {name: /Ir a Empresa/}).click();
     await expect(draft.locator('[data-field="company_code"]')).toBeFocused();
     await page.keyboard.press("F2");
     await page.locator(".cell-input").selectOption("MXT");
@@ -730,4 +730,45 @@ test("the new shipment form suggests the same values as the sheet and respects o
     reference_raw:"RM-A-160-SI26-M46-L", master_data:{owner:"Magnolia"},
     company_code:"MXT", business_unit:"M20", operation_code:"AE", direction:"O",
   });
+});
+
+test("each real master preloads 20,000 rows and optional fields persist empty", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
+  const selector = page.getByLabel("Responsable del master", {exact: true});
+  for (const [name, owner] of [["MAG", "Magnolia"], ["ALEXA", "Alexa"], ["DENI", "Denisse"], ["ANDREA", "Andrea"], ["NAT", "Natalia"]]) {
+    await selector.selectOption({label: name});
+    const grid = page.getByRole("grid", {name: "Embarques del master"});
+    await expect(grid).toHaveAttribute("aria-rowcount", "20001");
+    await grid.locator('td[data-field="master.sec"]').first().click();
+    await page.keyboard.press("Control+g");
+    await page.getByLabel("Dirección de celda", {exact:true}).fill("B20000");
+    await page.getByLabel("Dirección de celda", {exact:true}).press("Enter");
+    await expect(grid.locator('td[data-row="19999"][data-field="master.sec"]')).toHaveText(/^\d+$/);
+    await expect(grid.locator('td[data-row="19999"][data-field="master.owner"]')).toHaveText(owner);
+    expect(await grid.locator("tbody tr[aria-rowindex]").count()).toBeLessThan(60);
+  }
+  await page.getByRole("button", {name:/Nueva fila/}).click();
+  await page.keyboard.type("PREFILL-OPTIONAL-REAL");
+  await page.keyboard.press("Enter");
+  const row = page.locator(".new-sheet-row.row-pending");
+  for (const key of ["master.sec", "master.owner", "company_code", "business_unit", "operation_code"]) {
+    await row.locator(`td[data-field="${key}"]`).click();
+    await page.keyboard.press("Delete");
+  }
+  const post = page.waitForResponse(r => r.url().includes("/shipments?append_to_sheet=true") && r.request().method() === "POST");
+  await page.getByRole("button", {name:/Guardar cambios/}).click();
+  const response = await post;
+  expect(response.status()).toBe(201);
+  const saved = await response.json();
+  expect(saved).toMatchObject({reference_raw: "PREFILL-OPTIONAL-REAL", company_code:"", business_unit:null, operation_code:null, master_data:{sec:null,owner:null}});
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.reload();
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
+  await selector.selectOption({label:"NAT"});
+  const stored = await page.request.get("/api/v1/shipments/" + saved.id);
+  expect(await stored.json()).toMatchObject({id: saved.id, master_data:{sec:null,owner:null}, company_code:"", operation_code:null, business_unit:null});
+  const actual = page.locator("tbody tr").filter({hasText:"PREFILL-OPTIONAL-REAL"});
+  await expect(actual.locator('[data-field="master.sec"]')).toHaveText("");
+  await expect(actual.locator('[data-field="master.owner"]')).toHaveText("");
 });

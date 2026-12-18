@@ -332,6 +332,7 @@
                   [suppliers]="suppliers()"
                   [businessUnits]="unitCodes()"
                   [masterName]="ownerName(masterOwner())"
+                  [highestSavedSec]="highestMasterSec()"
                   (opened)="open($event)"
                   (activity)="activity.set($event)"
                   (updated)="updateSheetRow($event)"

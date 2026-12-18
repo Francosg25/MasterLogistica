@@ -32,24 +32,34 @@ def test_sec_is_sequential_for_manual_and_automatic_references_in_each_master(lo
             assert create(restarted, owner_id=owner["id"])["master_data"]["sec"] == "4"
 
 
-def test_failed_captures_do_not_consume_sec_and_clients_cannot_replace_it(local_master):
+def test_failed_captures_do_not_consume_sec_and_visible_sec_can_be_cleared(local_master):
     _, _, client = local_master
     first = create(client, reference_raw="MANUAL-UNICA")
     duplicate = client.post("/api/v1/shipments", json={**BASE, "reference_raw": "MANUAL-UNICA"})
     assert duplicate.status_code == 422
-    result = client.patch(
-        "/api/v1/shipments/" + first["id"],
-        json={"expected_version": 1, "origin": "No guardar", "master_data": {"sec": "20"}},
+    cleared = patch(
+        client,
+        first,
+        master_data={"sec": None, "owner": None},
+        company_code=None,
+        business_unit=None,
+        operation_code=None,
     )
-    assert result.status_code == 422
-    assert "manualmente" in result.text
-    cleared = client.patch(
-        "/api/v1/shipments/" + first["id"],
-        json={"expected_version": 1, "master_data": {"sec": ""}},
-    )
-    assert cleared.status_code == 200
-    assert cleared.json()["master_data"]["sec"] is None
+    assert cleared["master_data"]["sec"] is None
+    assert cleared["master_data"]["owner"] is None
+    assert cleared["company_code"] == ""
+    assert cleared["business_unit"] is cleared["operation_code"] is None
+    assert cleared["reference_sequence"] == first["reference_sequence"]
+    assert cleared["reference_raw"] == first["reference_raw"]
+    assert cleared["owner_id"] == first["owner_id"]
     assert create(client)["master_data"]["sec"] == "2"
+    rejected = client.patch(
+        "/api/v1/shipments/" + first["id"],
+        json={"expected_version": cleared["row_version"], "master_data": {"sec": "20"}},
+    )
+    assert rejected.status_code == 422
+    assert "manualmente" in rejected.text
+    assert create(client)["master_data"]["sec"] == "3"
 
 
 def test_concurrent_captures_allocate_distinct_sec_without_skipping(local_master):
@@ -121,3 +131,69 @@ def test_sec_keeps_counting_after_four_digits(local_master):
     row = create(client, owner_id=owner)
     assert row["master_data"]["sec"] == "20000"
     assert "-20000LI26-" in row["reference_raw"]
+
+
+def test_optional_fields_creation_and_sec_template_base_survive_restart(local_master):
+    settings, app, client = local_master
+    owners = client.get("/api/v1/masters/owners").json()
+    for owner in owners:
+        created = create(
+            client,
+            owner_id=owner["id"],
+            company_code=None,
+            business_unit=None,
+            operation_code=None,
+            reference_raw="PARCIAL-" + owner["id"],
+            master_data={"sec": None, "owner": None},
+            sender="Captura parcial",
+        )
+        assert created["reference_raw"] == "PARCIAL-" + owner["id"]
+        assert created["master_data"]["sec"] is None
+        assert created["master_data"]["owner"] is None
+        assert created["company_code"] == ""
+        assert created["direction"] == "N"
+        row = create(
+            client,
+            owner_id=owner["id"],
+            reference_raw="MANUAL-" + owner["id"],
+            master_data={"owner": None},
+        )
+        # Simulate an imported Excel master that already contains SEC 1582.
+        with app.state.session_factory() as session, session.begin():
+            stored = session.get(Shipment, UUID(row["id"]))
+            stored.master_data = {**stored.master_data, "sec": "1582"}
+        sheet = client.get(
+            "/api/v1/masters/shipments",
+            params={"owner_id": owner["id"], "sheet": "true", "q": "no-existe"},
+        ).json()
+        assert sheet["total"] == 0
+        assert sheet["highest_sec"] == 1582
+    with local_client(create_app(settings)) as restarted:
+        for owner in owners:
+            sheet = restarted.get(
+                "/api/v1/masters/shipments", params={"owner_id": owner["id"], "sheet": "true"}
+            ).json()
+            assert sheet["total"] == 2
+            assert sheet["highest_sec"] == 1582
+            assert any(row["master_data"]["sec"] is None for row in sheet["items"])
+
+
+def test_sec_sort_uses_visible_value_and_places_cleared_cells_last(local_master):
+    _, app, client = local_master
+    first = create(client)
+    second = create(client)
+    third = create(client, master_data={"sec": None})
+    with app.state.session_factory() as session, session.begin():
+        stored = session.get(Shipment, UUID(first["id"]))
+        stored.master_data = {**stored.master_data, "sec": "100"}
+    for direction, expected in [("asc", [second, first, third]), ("desc", [first, second, third])]:
+        sheet = client.get(
+            "/api/v1/masters/shipments",
+            params={
+                "owner_id": first["owner_id"],
+                "sheet": "true",
+                "sort_by": "master.sec",
+                "sort_direction": direction,
+            },
+        ).json()
+        assert [row["id"] for row in sheet["items"]] == [row["id"] for row in expected]

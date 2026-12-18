@@ -251,7 +251,7 @@ def test_local_optional_identity_cells_can_be_cleared_and_operation_reclassified
         "FREIGHT",
         "N",
     )
-    for changes in [{"business_unit": "M99"}, {"company_code": None}]:
+    for changes in [{"business_unit": "M99"}, {"company_code": "X" * 33}]:
         assert (
             e["client"]
             .patch(path, headers=e["headers"]("one"), json={"expected_version": 2, **changes})

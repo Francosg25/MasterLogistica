@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import case, func, or_, select, true
+from sqlalchemy import BigInteger, case, cast, func, or_, select, true, try_cast
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
@@ -22,6 +22,7 @@ from app.catalogs import COMPANY_CODES
 from app.db import get_session
 from app.locking import lock_rows, lock_transaction
 from app.master_layouts import LAYOUTS, layout_code, merge_cell_fills, merge_master_data
+from app.master_sequences import positive_sequence
 from app.models import (
     AccountingPeriod,
     MasterPendingWorkbook,
@@ -478,14 +479,19 @@ MASTER_EXCEL = Shipment.source_metadata["master_import"]
 HAS_EXCEL_ROW = MASTER_EXCEL["excel_format"].as_integer() == 1
 
 
-def master_order(column, direction):
+def master_order(column, direction, dialect):
     if column not in SORT_FIELDS:
         raise HTTPException(422, "Selecciona una columna del master para ordenar")
     if column == "master.sec":
-        value = case(
-            (HAS_EXCEL_ROW, MASTER_EXCEL["sec_sort"].as_integer()),
-            else_=Shipment.reference_sequence,
+        # SEC is an editable display value. Sort by that value, placing blanks
+        # last and keeping the immutable internal sequence for record ordering.
+        value = func.nullif(func.trim(Shipment.master_data["sec"].as_string()), "")
+        numeric = (
+            try_cast(value, BigInteger)
+            if dialect == "mssql"
+            else case((value.regexp_match(r"^[0-9]{1,18}$"), cast(value, BigInteger)))
         )
+        return (*master_sort(numeric, direction), *master_sort(func.lower(value), direction))
     elif column.startswith("master."):
         value = func.lower(func.nullif(Shipment.master_data[column[7:]].as_string(), ""))
     elif SORT_FIELDS[column] == "supplier":
@@ -520,8 +526,7 @@ def master_reference_entries(session, user):
             Shipment.owner_id,
             User.display_name.label("master"),
             Shipment.reference_raw,
-            Shipment.master_data["sec"].as_string().label("sec"),
-            Shipment.master_data.label("master_data"),
+            Shipment.master_data,
             Shipment.reference_sequence,
             MASTER_EXCEL["excel_values"].label("excel_values"),
             MASTER_EXCEL["filename"].as_string().label("filename"),
@@ -536,11 +541,8 @@ def master_reference_entries(session, user):
         raw = excel.get("reference_raw", item["reference_raw"])
         if raw is None or not str(raw).strip():
             continue
-        stored_master = item["master_data"] or {}
-        sec = (
-            excel["master.sec"]
-            if "master.sec" in excel
-            else stored_master.get("sec", item["reference_sequence"])
+        sec = excel.get(
+            "master.sec", (item["master_data"] or {}).get("sec", item["reference_sequence"])
         )
         entries.append(
             {
@@ -578,7 +580,9 @@ def master_shipments(
     statement=Depends(master_statement),
 ):
     if sort_by:
-        statement = statement.order_by(*master_order(sort_by, sort_direction))
+        statement = statement.order_by(
+            *master_order(sort_by, sort_direction, session.get_bind().dialect.name)
+        )
     if sheet:
         # Inline entries follow the imported sheet in their original capture
         # order. Explicit column sorts still take precedence over this tie-break.
@@ -616,9 +620,31 @@ def master_shipments(
             )
             .order_by(MasterPendingWorkbook.updated_at.desc(), MasterPendingWorkbook.source_key)
         ).mappings()
+        # Use the whole selected master, even when searching or filtering.
+        # Capture templates continue beyond existing SEC without creating records.
+        captured = session.execute(
+            owned(
+                select(Shipment.master_data["sec"].as_string(), Shipment.reference_sequence), user
+            ).where(Shipment.owner_id == owner_id)
+        ).all()
+        counter = session.scalar(
+            select(ReferenceCounter.last_value).where(ReferenceCounter.owner_id == owner_id)
+        )
+        highest_sec = max(
+            counter or 0,
+            len(captured),
+            max(
+                (
+                    positive_sequence(sec) or positive_sequence(sequence)
+                    for sec, sequence in captured
+                ),
+                default=0,
+            ),
+        )
         return {
             "items": rows,
             "total": len(rows),
+            "highest_sec": highest_sec,
             "limit": len(rows),
             "offset": 0,
             "pending_review": pending,
@@ -703,13 +729,13 @@ def create_shipment(
         if owner is None or not owner.is_active or owner.analyst_code not in range(1, 9):
             raise HTTPException(422, "Selecciona un responsable activo del master")
     catalog = request.app.state.settings.business_units
+    if data.business_unit is not None and not catalog:
+        raise HTTPException(503, "An approved business unit catalog must be configured")
     if data.business_unit is not None and data.business_unit not in catalog:
         raise HTTPException(422, "Business unit is not in the approved catalog")
     values = shipment_supplier_values(
         session, data.model_dump(exclude={"owner_id", "reference_raw", "parent_shipment_id"})
     )
-    if values["company_code"] is None:
-        values["company_code"] = ""
     try:
         values["master_data"] = merge_master_data(owner, {}, values["master_data"])
     except ValueError as error:
@@ -729,7 +755,9 @@ def create_shipment(
             sequence = next_reference_sequence(session, owner)
         elif data.reference_raw is None:
             if not data.operation_code or not data.business_unit:
-                raise HTTPException(422, "Para generar automáticamente la referencia, captura TYPE y BU.")
+                raise HTTPException(
+                    422, "Para generar automáticamente la referencia, captura TYPE y BU."
+                )
             reference, sequence = generate_reference(
                 session,
                 owner,
@@ -745,7 +773,7 @@ def create_shipment(
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
     mode, service, direction = operation_classification(data.operation_code)
-    values["master_data"]["sec"] = str(sequence)
+    values["master_data"].setdefault("sec", str(sequence))
     if append_to_sheet:
         values["source_metadata"] = {"sheet_append": True}
     row = Shipment(
@@ -768,7 +796,7 @@ def create_shipment(
     if data.reference_raw is not None and parent is None:
         with session.no_autoflush:
             edit_reference(session, row, data.reference_raw.strip())
-    else:
+    elif reference:
         session.add(
             ShipmentIdentifier(
                 shipment_id=row.id,
@@ -859,8 +887,6 @@ def patch_shipment(
     row = shipment_for(session, user, shipment_id)
     version_matches(row, data.expected_version)
     updates = data.model_dump(exclude_unset=True, exclude={"expected_version"})
-    if "company_code" in updates and updates["company_code"] is None:
-        updates["company_code"] = ""
     cell_fills = updates.pop("cell_fills", {})
     edited_fields = {*updates, *(f"master.{key}" for key in updates.get("master_data") or {})}
     for prefix in ("carrier_broker", "shipping_line"):
@@ -901,10 +927,21 @@ def patch_shipment(
         and updates["business_unit"] not in request.app.state.settings.business_units
     ):
         raise HTTPException(422, "Selecciona una BU del catálogo de nomenclatura")
-    if "company_code" in updates and updates["company_code"] != row.company_code:
-        if row.parent_shipment_id or session.scalar(
-            select(Shipment.id).where(Shipment.parent_shipment_id == row.id).limit(1)
-        ):
+    if updates.get("company_code") and updates["company_code"] != row.company_code:
+        # Unassigned companies may be cleared and restored. Never mix two assigned
+        # companies within an explicitly linked reference family.
+        root_id = row.parent_shipment_id or row.id
+        conflicting = session.scalar(
+            select(Shipment.id)
+            .where(
+                Shipment.id != row.id,
+                or_(Shipment.id == root_id, Shipment.parent_shipment_id == root_id),
+                Shipment.company_code != "",
+                Shipment.company_code != updates["company_code"],
+            )
+            .limit(1)
+        )
+        if conflicting:
             raise HTTPException(422, "La empresa debe coincidir en toda la familia de referencias")
     shipment_supplier_values(session, updates)
     expedited = updates.get("expedited_status", row.expedited_status)

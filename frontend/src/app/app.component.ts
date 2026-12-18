@@ -260,6 +260,7 @@ export class AppComponent implements OnInit {
   });
   masterOwner = signal("");
   readonly pendingMasterCount = signal(0);
+  readonly highestMasterSec = signal(0);
   readonly excelSheets = signal<WorkbookSheetChoice[]>([]);
   private readonly masterSheetView = signal<"operations" | "excel" | "pending" | null>(null);
   readonly showPendingMaster = computed(() => this.masterSheetView() === "pending");
@@ -575,6 +576,7 @@ export class AppComponent implements OnInit {
     this.error.set("");
     try {
       if (this.demo()) {
+        this.highestMasterSec.set(0);
         if (this.practice()) this.demoRows = this.practiceStore.refresh();
         const rows = this.demoRows.filter((row) =>
           Object.entries(this.applied).every(([key, value]) => {
@@ -605,7 +607,7 @@ export class AppComponent implements OnInit {
           query.set("sort_direction", order.direction);
         }
         const sheet = await this.api.request<Page<Shipment> & {
-          pending_review?: number; excel_sheets?: WorkbookSheetChoice[];
+          pending_review?: number; excel_sheets?: WorkbookSheetChoice[]; highest_sec?: number;
         }>(
           `/masters/shipments?${query}`,
           "GET",
@@ -616,6 +618,7 @@ export class AppComponent implements OnInit {
         if (sheet.items.length !== sheet.total) {
           throw new Error("El servidor entregó una hoja incompleta. Actualiza el servidor y vuelve a intentar.");
         }
+        this.highestMasterSec.set(sheet.highest_sec ?? 0);
         this.rows.set(sheet.items);
         this.pendingMasterCount.set(sheet.pending_review ?? 0);
         this.excelSheets.set(sheet.excel_sheets ?? []);
@@ -735,16 +738,11 @@ export class AppComponent implements OnInit {
     this.saving.set(true);
     this.editorError.set("");
     const previous = this.selected();
-    if (
-      !previous &&
-      (!this.canCreate() || (
-        !String(data["reference_raw"] ?? "").trim() &&
-        (!String(data["operation_code"] ?? "").trim() || !String(data["business_unit"] ?? "").trim())
-      ))
-    ) {
-      this.editorError.set(
-        "Captura TYPE y BU para generar la referencia automáticamente.",
-      );
+    if (!previous && (!this.canCreate() || (
+      !String(data["reference_raw"] ?? "").trim() &&
+      (!String(data["operation_code"] ?? "").trim() || !String(data["business_unit"] ?? "").trim())
+    ))) {
+      this.editorError.set("Captura TYPE y BU para generar la referencia automáticamente.");
       this.saving.set(false);
       return;
     }
@@ -761,7 +759,7 @@ export class AppComponent implements OnInit {
       this.notice.set(
         previous
           ? "Cambios guardados."
-          : `Embarque creado: ${row.reference_raw}. Ya puedes agregar sus documentos.`,
+          : row.reference_raw ? `Embarque creado: ${row.reference_raw}. Ya puedes agregar sus documentos.` : "Embarque creado. Puedes completar sus datos más adelante.",
       );
       // Switch the existing form to edit mode immediately: a later read failure must never resubmit a creation.
       await this.loadIdentifiers();
