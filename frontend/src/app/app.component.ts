@@ -699,6 +699,14 @@ export class AppComponent implements OnInit {
     this.modal.set(false);
     this.detailRequest++;
   }
+  naturalMasterOrder(): boolean {
+    return Object.keys(this.applied).every(key=>key==="owner_id") && !this.ordering().key;
+  }
+  readonly transferableMasters = computed(()=>this.user()?.role==="SUPER_ADMIN"
+    ? this.batchMasterOwners().filter(owner=>owner.id!==this.masterOwner()).map(owner=>({id:owner.id,name:owner.display_name})) : []);
+  replaceSheetRows(rows: Shipment[]): void {
+    this.rows.set(rows);
+  }
   appendSheetRows(rows: Shipment[]): void {
     this.rows.update(items => [...items, ...rows.filter(row => row.owner_id === this.masterOwner())]);
   }

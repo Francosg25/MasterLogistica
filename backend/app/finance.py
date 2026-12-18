@@ -57,6 +57,7 @@ from app.references import (
 )
 from app.schemas import ProvisionCreate, ProvisionRead
 from app.settlement_fx import FX_RULE, allocation_fx, invoice_fx, settlement_amounts
+from app.sheet_rows import REMOVED, active_sheet
 from app.storage_types import QueryText
 
 router = APIRouter(prefix="/api/v1/finance", tags=["Finance"])
@@ -878,6 +879,7 @@ def register_invoice(data, session, user, request, *, source_data=None, persist=
         candidates = session.scalars(
             select(Shipment).where(
                 Shipment.company_code == data.company_code,
+                active_sheet(),
                 or_(Shipment.reference_normalized == value, Shipment.id.in_(ids)),
             )
         ).all()
@@ -886,7 +888,11 @@ def register_invoice(data, session, user, request, *, source_data=None, persist=
                 422, f"La referencia {item.reference} no identifica un embarque de esa empresa"
             )
         resolved.append((item, candidates[0]))
-    lock_shipments(session, [shipment.id for _, shipment in resolved])
+    locked = lock_shipments(session, [shipment.id for _, shipment in resolved])
+    for shipment in locked:
+        session.refresh(shipment)
+        if (shipment.source_metadata or {}).get(REMOVED):
+            raise HTTPException(409, "La referencia fue eliminada del master. Revisa la factura.")
     row = Invoice(
         id=uuid4(),
         supplier_id=data.supplier_id,

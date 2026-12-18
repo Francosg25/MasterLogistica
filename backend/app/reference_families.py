@@ -11,6 +11,7 @@ from app.locking import lock_rows
 from app.models import Invoice, InvoiceLine, Shipment, ShipmentIdentifier, User
 from app.references import normalize_reference, parse_reference
 from app.schemas import ShipmentRead
+from app.sheet_rows import active_sheet
 
 router = APIRouter(prefix="/api/v1", tags=["Reference families"])
 
@@ -256,7 +257,12 @@ def overview(session: DB, user: Actor, month: str):
     ).distinct()
     invoice_rows = session.execute(invoices).all()
     recent = session.execute(
-        owned(select(Shipment, User.display_name).join(User, User.id == Shipment.owner_id), user)
+        owned(
+            select(Shipment, User.display_name)
+            .join(User, User.id == Shipment.owner_id)
+            .where(active_sheet()),
+            user,
+        )
         .order_by(Shipment.updated_at.desc(), Shipment.id)
         .limit(6)
     ).all()

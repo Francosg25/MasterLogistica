@@ -772,3 +772,118 @@ test("each real master preloads 20,000 rows and optional fields persist empty", 
   await expect(actual.locator('[data-field="master.sec"]')).toHaveText("");
   await expect(actual.locator('[data-field="master.owner"]')).toHaveText("");
 });
+
+test("row menu inserts, fills, restores, moves and deletes without recreating records", async ({page})=>{
+  await page.goto("/");
+  const owners=await (await page.request.get("/api/v1/masters/owners")).json();
+  const owner=owners.find((o:any)=>o.display_name==="MAG");
+  const base={owner_id:owner.id,process_code:"RM",reference_year:2026,company_code:"MXG",operation_code:"SI",business_unit:"M01"};
+  const created=[];
+  for(const [i,origin] of ["UNO","DOS","TRES"].entries()){
+    const res=await page.request.post("/api/v1/shipments",{data:{...base,reference_raw:"ROW-ACTIONS-"+i,origin}});
+    expect(res.status()).toBe(201);
+    created.push(await res.json());
+  }
+  await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
+  await page.getByLabel("Responsable del master",{exact:true}).selectOption(owner.id);
+  const grid=page.getByRole("grid",{name:"Embarques del master"});
+  const ref=(row:number)=>grid.locator(`td[data-row="${row}"][data-field="reference_raw"]`);
+  const number=(row:number)=>grid.locator(`th[data-row-target="${row}"]`);
+  const menu=page.getByRole("menu",{name:"Acciones de fila"});
+  const initial=await ref(0).locator(".cell-text").textContent();
+  await number(0).click({button:"right"});
+  await menu.getByRole("menuitem",{name:/Insertar fila arriba/}).click();
+  await expect(ref(1)).toContainText(initial!);
+  await expect(ref(0)).not.toContainText(initial!);
+  await ref(0).click();await page.keyboard.type("ROW-ACTIONS-GAP");await page.keyboard.press("Enter");
+  const post=page.waitForResponse(r=>r.url().includes("sheet_position=1")&&r.request().method()==="POST");
+  await page.getByRole("button",{name:"Guardar cambios",exact:false}).click();
+  expect((await post).status()).toBe(201);
+  await expect(ref(0)).toContainText("ROW-ACTIONS-GAP");
+  await grid.locator('td[data-row="0"][data-field="master.sec"]').click();await page.keyboard.press("Delete");
+  await grid.locator('td[data-row="0"][data-field="master.owner"]').click();await page.keyboard.press("Delete");
+  await page.getByRole("button",{name:"Guardar cambios",exact:false}).click();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await number(0).click({button:"right"});
+  await menu.getByRole("menuitem",{name:"Recuperar SEC y Owner"}).click();
+  await expect(grid.locator('td[data-row="0"][data-field="master.sec"]')).toHaveText(/^\d+$/);
+  await number(0).click({button:"right"});
+  await menu.getByRole("menuitem",{name:/Cortar fila/}).click();
+  await number(3).click({button:"right"});
+  await menu.getByRole("menuitem",{name:/Pegar fila/}).click();
+  await expect(ref(2)).toContainText("ROW-ACTIONS-GAP");
+  // Drag the selected row from its move grip to above the first row.
+  await number(2).click();
+  const grip=grid.locator('td[data-row="2"] .sheet-move-handle');
+  await expect(grip).toBeVisible();
+  const a=await grip.boundingBox(), b=await number(0).boundingBox();
+  await page.mouse.move(a!.x+a!.width/2,a!.y+a!.height/2);await page.mouse.down();
+  await page.mouse.move(b!.x+b!.width/2,b!.y+b!.height/2,{steps:10});await page.mouse.up();
+  await expect(ref(0)).toContainText("ROW-ACTIONS-GAP");
+  page.once("dialog",d=>d.accept());
+  await number(0).click({button:"right"});
+  await menu.getByRole("menuitem",{name:"Eliminar fila"}).click();
+  await expect(ref(0)).toContainText(initial!);
+  await page.reload();
+  await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
+  await page.getByLabel("Responsable del master",{exact:true}).selectOption(owner.id);
+  await expect(ref(0)).toContainText(initial!);
+});
+
+test("dragging cell contents inserts and saves a complete range together", async ({page})=>{
+  await page.goto("/");
+  const owners=await (await page.request.get("/api/v1/masters/owners")).json();
+  const owner=owners.find((o:any)=>o.display_name==="NAT");
+  const base={owner_id:owner.id,process_code:"RM",reference_year:2026,company_code:"MXG",operation_code:"SI",business_unit:"M01"};
+  for(const [i,origin] of ["ORIGEN-1","ORIGEN-2","ORIGEN-3"].entries())
+    expect((await page.request.post("/api/v1/shipments",{data:{...base,reference_raw:"CELL-MOVE-"+i,origin}})).status()).toBe(201);
+  await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
+  await page.getByLabel("Responsable del master",{exact:true}).selectOption(owner.id);
+  const origin=(r:number)=>page.locator(`td[data-row="${r}"][data-field="origin"]`);
+  const first=await origin(0).innerText(),second=await origin(1).innerText();
+  await origin(0).click();
+  const grip=origin(0).locator(".sheet-move-handle");
+  await expect(grip).toBeVisible();
+  const a=await grip.boundingBox(),b=await origin(2).boundingBox();
+  await page.mouse.move(a!.x+a!.width/2,a!.y+a!.height/2);await page.mouse.down();
+  await page.mouse.move(b!.x+b!.width/2,b!.y+b!.height/2,{steps:10});await page.mouse.up();
+  await expect(origin(0)).toHaveText(second);
+  await expect(origin(1)).toHaveText(first);
+  const save=page.waitForResponse(r=>r.url().includes("/masters/shipments/batch-patch")&&r.request().method()==="POST");
+  await page.getByRole("button",{name:"Guardar cambios",exact:false}).click();
+  expect((await save).status()).toBe(200);
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+});
+
+test("Alt drag transfers a complete compatible row and opens the destination master",async({page})=>{
+  await page.goto("/");
+  const owners=await (await page.request.get("/api/v1/masters/owners")).json();
+  const from=owners.find((o:any)=>o.display_name==="MAG"), to=owners.find((o:any)=>o.display_name==="ALEXA");
+  const response=await page.request.post("/api/v1/shipments",{data:{owner_id:from.id,process_code:"RM",reference_year:2026,reference_raw:"ALT-ROW-TRANSFER"}});
+  expect(response.status()).toBe(201);
+  const original=await response.json();
+  await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
+  const selector=page.getByLabel("Responsable del master",{exact:true});
+  await selector.selectOption(from.id);
+  const reference=page.locator('td[data-field="reference_raw"]').filter({hasText:"ALT-ROW-TRANSFER"});
+  await expect(reference).toBeVisible();
+  const row=await reference.getAttribute("data-row");
+  await page.locator(`th[data-row-target="${row}"]`).click();
+  const grip=page.locator(`td[data-row="${row}"] .sheet-move-handle`);
+  const a=await grip.boundingBox();
+  await page.mouse.move(a!.x+a!.width/2,a!.y+a!.height/2);await page.mouse.down();
+  await page.keyboard.down("Alt");
+  await page.mouse.move(a!.x+30,a!.y+30,{steps:4});
+  const destination=page.locator(`[data-transfer-owner="${to.id}"]`);
+  await expect(destination).toBeVisible();
+  const d=await destination.boundingBox();
+  page.once("dialog",modal=>modal.accept());
+  const moved=page.waitForResponse(r=>r.url().includes("/row-actions")&&r.request().method()==="POST");
+  await page.mouse.move(d!.x+d!.width/2,d!.y+d!.height/2,{steps:10});
+  await page.mouse.up();await page.keyboard.up("Alt");
+  expect((await moved).status()).toBe(200);
+  await expect(selector).toHaveValue(to.id);
+  await expect(page.locator('td[data-field="reference_raw"]').filter({hasText:"ALT-ROW-TRANSFER"})).toBeVisible();
+  const stored=await (await page.request.get("/api/v1/shipments/"+original.id)).json();
+  expect(stored).toMatchObject({id:original.id,owner_id:to.id,reference_raw:original.reference_raw});
+});

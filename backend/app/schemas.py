@@ -217,13 +217,14 @@ class ShipmentRead(VersionedRead):
             fields = {
                 name: getattr(value, name)
                 for name in cls.model_fields
-                if name not in {"has_excel_source", "cell_fills", "excel_cells"}
+                if name not in {"has_excel_source", "cell_fills", "excel_cells", "sheet_position"}
             }
             fields["master_data"] = stored_master_data(value)
             fields["operation_code"] = canonical_operation(fields["operation_code"])
             metadata = value.source_metadata or {}
             excel = metadata.get("master_import", {})
             fields["has_excel_source"] = "original_cells" in excel
+            fields["sheet_position"] = metadata.get("sheet_position")
             fields["excel_cells"] = excel.get("excel_values", {})
             fields["cell_fills"] = metadata.get("cell_fills", {})
             return fields
@@ -238,6 +239,7 @@ class ShipmentRead(VersionedRead):
         Field(default_factory=dict)
     )
     has_excel_source: bool = False
+    sheet_position: int | None = None
     company_code: str
     reference_raw: str | None
     reference_normalized: str | None
@@ -268,6 +270,25 @@ class ShipmentRead(VersionedRead):
     damaged_material: bool | None
     expedited_status: str
     pfa_approval_code: str | None
+
+
+class ShipmentBatchItem(Schema):
+    id: UUID
+    patch: ShipmentPatch
+
+
+class ShipmentBatchPatch(Schema):
+    items: list[ShipmentBatchItem] = Field(min_length=1, max_length=1000)
+
+
+class SheetRowAction(Schema):
+    action: Literal["insert", "move", "delete", "restore", "transfer"]
+    snapshot: list[UUID | None] = Field(max_length=100000)
+    row: int = Field(ge=0, lt=100000)
+    count: int = Field(default=1, ge=1, le=1000)
+    target: int | None = Field(default=None, ge=0, lt=100000)
+    target_owner_id: UUID | None = None
+    versions: dict[UUID, int] = Field(default_factory=dict, max_length=1000)
 
 
 class MasterWorkbookSheet(Schema):

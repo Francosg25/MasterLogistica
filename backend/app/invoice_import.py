@@ -40,6 +40,7 @@ from app.models import (
 )
 from app.references import normalize_identifier, normalize_reference
 from app.schemas import Schema
+from app.sheet_rows import active_sheet
 
 router = APIRouter(prefix="/api/v1/finance/import", tags=["Invoice import"])
 MONTHS = {
@@ -199,7 +200,7 @@ def prepare(data, session, request):
         for name in (supplier.legal_name, supplier.code):
             by_name[normalized(name)].add(str(supplier.id))
     # Index authorized finance scope once instead of querying per spreadsheet row.
-    shipments = session.scalars(select(Shipment)).all()
+    shipments = session.scalars(select(Shipment).where(active_sheet())).all()
     companies = sorted(
         set(request.app.state.settings.company_codes) | {s.company_code for s in shipments}
     )

@@ -72,6 +72,9 @@ interface CellChange {
   keepBlank?: boolean;
 }
 
+type RowAction = "insert" | "move" | "delete" | "restore" | "transfer";
+interface SheetSelection { top: number; bottom: number; left: number; right: number; }
+
 interface RangeDrag {
   controller: AbortController;
   pointer: number;
@@ -120,6 +123,22 @@ export class MasterSheetComponent implements OnDestroy {
   businessUnits = input<string[]>([]);
   masterName = input("");
   highestSavedSec = input(0);
+  naturalOrder = input(true);
+  transferOwners = input<{id: string; name: string}[]>([]);
+  rowsReplaced = output<Shipment[]>();
+  switchMaster = output<string>();
+  readonly structureAllowed = computed(() => this.canAppend() && this.naturalOrder() && !this.ordering().key &&
+    !Object.keys(this.columnFilters()).length && !!this.layout());
+  readonly cutRows = signal<{ ids: string[]; start: number; count: number } | null>(null);
+  readonly rowMenuOpen = signal(false);
+  readonly dragDestination = signal<Position | null>(null);
+  readonly altDrag = signal(false);
+  readonly draggingRows = signal(false);
+  readonly moveDragActive = signal(false);
+  private moveController?: AbortController;
+  private atomicMovePending = false;
+  private cellCut?: { range: SheetSelection; ids: string[]; values: string[][] };
+
   readonly owner = computed(() => defaultOwner(this.layout(), this.masterName()));
   opened = output<Shipment>();
   activity = output<Shipment>();
@@ -187,14 +206,38 @@ export class MasterSheetComponent implements OnDestroy {
   }
   readonly pendingDrafts = computed<Changes>(() => Object.fromEntries(Object.entries(this.drafts())
     .filter(([id, patch]) => !id.startsWith("new-") || this.hasCapturedData(patch))));
-  readonly rows = computed<SheetRow[]>(() => this.canAppend()
-    ? [...this.savedRows(), ...this.slots()] : this.savedRows());
+  private readonly orderedSlots = computed<(SavedRow | null)[]>(() => {
+    const rows = this.savedRows();
+    if (!this.naturalOrder() || this.ordering().key || Object.keys(this.columnFilters()).length || this.workbookView()) return rows;
+    const placed = rows.filter(row => !("values" in row) && !!row.sheet_position)
+      .sort((a, b) => (a as Shipment).sheet_position! - (b as Shipment).sheet_position!);
+    if (!placed.length) return rows;
+    const ordered: (SavedRow | null)[] = [];
+    for (const row of placed) {
+      const position = Math.min(100000, (row as Shipment).sheet_position!);
+      while (ordered.length < position - 1) ordered.push(null);
+      ordered.push(row);
+    }
+    ordered.push(...rows.filter(row => "values" in row || !row.sheet_position));
+    return ordered;
+  });
+  readonly rows = computed<SheetRow[]>(() => {
+    if (!this.canAppend()) return this.savedRows();
+    const slots = this.slots(), ordered = this.orderedSlots();
+    let index = 0;
+    const rows: SheetRow[] = [];
+    for (const row of ordered) {
+      if (row) rows.push(row);
+      else if (slots[index]) rows.push(slots[index++]);
+    }
+    return [...rows, ...slots.slice(index)];
+  });
+  readonly firstNewIndex = computed(() => this.orderedSlots().length);
   readonly usedLength = computed(() => {
-    const drafts = this.pendingDrafts();
-    const slots = this.slots();
-    let count = this.canAppend() ? slots.length : 0;
-    while (count && !drafts[slots[count - 1].id]) count--;
-    return this.savedRows().length + count;
+    const drafts = this.pendingDrafts(), rows = this.rows();
+    let count = rows.length;
+    while (count && this.isNew(rows[count - 1]) && !drafts[rows[count - 1].id]) count--;
+    return count;
   });
   readonly currentRow = computed(() => this.rows()[this.active().row]);
   isNew(row: SheetRow | undefined): row is NewRow { return !!row && "pending" in row; }
@@ -453,6 +496,7 @@ export class MasterSheetComponent implements OnDestroy {
     this.resizeObserver?.disconnect();
     cancelAnimationFrame(this.focusFrame);
     this.stopDrag();
+    this.moveController?.abort();
   }
   readonly status = STATUS;
   readonly statusCodes = computed(() => [...new Set([
@@ -861,6 +905,233 @@ export class MasterSheetComponent implements OnDestroy {
     this.closeGoTo();
     this.pick(index, col);
   }
+  private selectionBounds(): SheetSelection {
+    const a = this.anchor(), b = this.active();
+    return {top: Math.min(a.row,b.row), bottom: Math.max(a.row,b.row),
+      left: Math.min(a.col,b.col), right: Math.max(a.col,b.col)};
+  }
+  private fullRows(range = this.selectionBounds()): boolean {
+    return range.left === 0 && range.right === this.columns().length - 1;
+  }
+  showRowMenu(event: MouseEvent, row: number) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.saving() || !this.commit()) return;
+    if (!this.fullRows() || row < this.selectionBounds().top || row > this.selectionBounds().bottom) this.selectRow(row);
+    this.rowMenuOpen.set(true);
+    this.showMenuAt(event);
+  }
+  private showMenuAt(event: MouseEvent | KeyboardEvent) {
+    this.toolsOpen.set(false);
+    this.changeDetector.detectChanges();
+    const menu = this.cellMenu().nativeElement;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const mouse = event instanceof MouseEvent && (event.clientX || event.clientY);
+    const x = mouse ? event.clientX : box.left + 12, y = mouse ? event.clientY : box.bottom;
+    menu.showPopover();
+    menu.style.left = Math.max(6, Math.min(x, window.innerWidth - menu.offsetWidth - 6)) + "px";
+    menu.style.top = Math.max(6, Math.min(y, window.innerHeight - menu.offsetHeight - 6)) + "px";
+    menu.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+  }
+  private rowRange(): {row: number; count: number} {
+    const b = this.selectionBounds();
+    return {row: b.top, count: this.fullRows(b) ? b.bottom-b.top+1 : 1};
+  }
+  insertRows(below: boolean) {
+    const {row, count} = this.rowRange();
+    void this.rowAction("insert", below ? row + count : row, count);
+  }
+  cutSelectedRows() {
+    if (!this.structureAllowed() || !this.commit()) return;
+    const {row, count} = this.rowRange();
+    const list = this.rows().slice(row,row+count);
+    if (!list.some(r => !this.isNew(r))) {
+      this.notice.set("Selecciona una fila guardada para cortarla."); return;
+    }
+    this.cellCut=undefined;
+    this.cutRows.set({ids:list.map(r=>r.id),start:row,count});
+    this.notice.set("Fila cortada. Selecciona el destino y usa Pegar fila o Ctrl+V.");
+    this.focus();
+  }
+  pasteRows() {
+    const cut = this.cutRows();
+    if (!cut) return;
+    if (this.rows().slice(cut.start,cut.start+cut.count).some((r,i)=>r.id!==cut.ids[i])) {
+      this.cutRows.set(null); this.error.set("La selección cambió. Vuelve a cortar las filas."); return;
+    }
+    void this.rowAction("move",cut.start,cut.count,this.selectionBounds().top);
+  }
+  clearSelectedRows() {
+    if (this.readOnly() || !this.commit()) return;
+    const {row,count}=this.rowRange();
+    if (!window.confirm("¿Limpiar el contenido de las filas seleccionadas? Los registros seguirán existiendo. Guarda para confirmar.")) return;
+    // Reference and SEC may be cleared using ordinary cell editing, but wiping a
+    // whole row must not silently erase the identity of an existing operation.
+    const cells = Array.from({length:count},(_,i)=>this.columns().flatMap((c,col)=>
+      ["reference_raw","master.sec","master.owner","company_code","business_unit","operation_code"].includes(c.key) ? [] : [{row:row+i,col,value:""}])).flat();
+    if (this.stage(cells)) this.notice.set("Contenido operativo limpiado. La identificación se conserva hasta que la edites expresamente.");
+    this.focus();
+  }
+  deleteSelectedRows() {
+    const {row,count}=this.rowRange();
+    if (window.confirm("¿Eliminar las filas seleccionadas del master? Las operaciones con movimientos financieros o referencias vinculadas están protegidas."))
+      void this.rowAction("delete",row,count);
+  }
+  restoreSelectedRows() {
+    const {row,count}=this.rowRange();
+    void this.rowAction("restore",row,count);
+  }
+  private async rowAction(action: RowAction, row: number, count: number, target?: number, targetOwner?: string) {
+    if (!this.structureAllowed() || this.saving() || !this.commit()) {
+      this.error.set("Quita los filtros y el orden de columnas para modificar la estructura del master."); return;
+    }
+    if (this.dirtyCount()) { this.error.set("Guarda o descarta primero las ediciones pendientes."); return; }
+    if (count > 1000) { this.error.set("Selecciona hasta 1,000 filas por acción."); return; }
+    const all = this.orderedSlots();
+    const records = this.rows().slice(row,row+count);
+    const versions = Object.fromEntries(records.filter((r): r is Shipment=> !this.isNew(r) && !("values" in r))
+      .map(r=>[r.id,r.row_version]));
+    if (row >= all.length) {
+      if (action === "insert") { this.pick(Math.min(row,this.rows().length-1),0); this.notice.set("Fila de captura disponible."); return; }
+      if (action === "delete" || action === "restore") {
+        const ids = new Set(records.map(r=>r.id));
+        this.drafts.update(d=>Object.fromEntries(Object.entries(d).filter(([id])=>!ids.has(id))));
+        this.notice.set("Fila vacía disponible."); return;
+      }
+    }
+    if (action==="transfer" && !window.confirm("¿Mover las operaciones a otro master? Conservarán su referencia e historial y recibirán el SEC del destino.")) return;
+    this.saving.set(true); this.error.set(""); this.notice.set("");
+    let transfer = false;
+    try {
+      const rows=await this.api.request<Shipment[]>(`/masters/${this.createOwner()}/row-actions`,"POST", {
+        action, row, count, target, target_owner_id:targetOwner,
+        snapshot: all.map(r=>r?.id ?? null), versions,
+      });
+      this.cutRows.set(null);
+      this.history=[]; this.forward=[];
+      this.drafts.set({});
+      this.rowsReplaced.emit(rows);
+      transfer=action==="transfer" && !!targetOwner;
+      this.notice.set(action==="restore"?"SEC y Owner recuperados si estaban vacíos.":action==="delete"?"Filas eliminadas de la hoja.":action==="insert"?"Fila disponible para capturar.":"Filas movidas.");
+      afterNextRender(()=>{
+        const position=action==="move" && target!==undefined? (target>row ? Math.min(target,all.length)-count:target):row;
+        if (!transfer && this.rows().length) this.pick(Math.min(Math.max(0,position),this.rows().length-1),0);
+      },{injector:this.injector});
+    } catch (error) {this.error.set(error instanceof Error?error.message:"No se pudo modificar la hoja.");}
+    finally { this.saving.set(false); }
+    if (transfer) this.switchMaster.emit(targetOwner!);
+  }
+  readonly moveHandle = computed(() => {
+    if (this.readOnly() || this.saving() || this.editing() || this.workbookView()) return null;
+    const bounds=this.selectionBounds();
+    return {row:bounds.top,col:bounds.left};
+  });
+  private rangeValues(range: SheetSelection): string[][] {
+    return Array.from({length:range.bottom-range.top+1},(_,r)=>
+      Array.from({length:range.right-range.left+1},(_,c)=>this.value(this.rows()[range.top+r],this.columns()[range.left+c])));
+  }
+  private canMoveCells(range: SheetSelection): boolean {
+    return !this.fullRows(range) && this.columns().slice(range.left,range.right+1).every(c=>
+      !["reference_raw","master.sec","master.owner","company_code","business_unit","operation_code"].includes(c.key));
+  }
+  private moveCells(range: SheetSelection, target: Position) {
+    if (!this.canMoveCells(range)) {this.error.set("Mueve las filas completas para conservar su identificación. Las celdas SEC, Owner, Reference, empresa, BU y TYPE no se trasladan por separado."); return;}
+    const {top,bottom,left,right}=range, h=bottom-top+1,w=right-left+1;
+    if (h*w>20000) {this.error.set("Selecciona un máximo de 20,000 celdas para mover.");return;}
+    if (target.row>=top && target.row<=bottom && target.col>=left && target.col<=right) return;
+    const cells: {row:number;col:number;value:string}[]=[];
+    const values=this.rangeValues(range);
+    let dest={...target};
+    if (target.col===left) {
+      if (target.row<top) {
+        for(let r=target.row;r<top;r++)for(let c=left;c<=right;c++)cells.push({row:r+h,col:c,value:this.value(this.rows()[r],this.columns()[c])});
+      } else {
+        if(target.row>this.rows().length-1)return;
+        for(let r=bottom+1;r<target.row;r++)for(let c=left;c<=right;c++)cells.push({row:r-h,col:c,value:this.value(this.rows()[r],this.columns()[c])});
+        dest.row=target.row-h;
+      }
+    } else if (target.row===top) {
+      if(target.col<left) {
+        for(let c=target.col;c<left;c++)for(let r=top;r<=bottom;r++)cells.push({row:r,col:c+w,value:this.value(this.rows()[r],this.columns()[c])});
+      } else {
+        for(let c=right+1;c<target.col;c++)for(let r=top;r<=bottom;r++)cells.push({row:r,col:c-w,value:this.value(this.rows()[r],this.columns()[c])});
+        dest.col=target.col-w;
+      }
+    } else {
+      if(target.row+h>this.rows().length || target.col+w>this.columns().length){this.error.set("El rango no cabe en el destino.");return;}
+      for(let r=target.row;r<target.row+h;r++)for(let c=target.col;c<target.col+w;c++)
+        if(!(r>=top&&r<=bottom&&c>=left&&c<=right)&&this.value(this.rows()[r],this.columns()[c])){
+          this.error.set("El destino tiene datos. Suelta en la misma fila o columna para insertarlos sin sobrescribir.");return;
+        }
+      for(let r=top;r<=bottom;r++)for(let c=left;c<=right;c++)
+        if(!(r>=target.row&&r<target.row+h&&c>=target.col&&c<target.col+w))cells.push({row:r,col:c,value:""});
+    }
+    for(let r=0;r<h;r++)for(let c=0;c<w;c++)cells.push({row:dest.row+r,col:dest.col+c,value:values[r][c]});
+    if(cells.some(cell=>!this.canMoveCells({top:cell.row,bottom:cell.row,left:cell.col,right:cell.col}))){
+      this.error.set("El destino cruza columnas de identificación protegidas.");return;
+    }
+    if(cells.length>20000){this.error.set("El desplazamiento supera 20,000 celdas.");return;}
+    const touched=new Set(cells.map(cell=>this.rows()[cell.row].id));
+    const saved=cells.some(cell=>!this.isNew(this.rows()[cell.row]));
+    const pending=cells.some(cell=>this.isNew(this.rows()[cell.row]));
+    if(saved && (pending || Object.keys(this.pendingDrafts()).some(id=>id.startsWith("new-")))){
+      this.error.set("Para mover datos guardados, usa un destino guardado y guarda primero las filas nuevas. Para trasladar una operación a una fila vacía, mueve la fila completa.");return;
+    }
+    if(saved && touched.size>1000){this.error.set("Mueve un máximo de 1,000 filas por rango.");return;}
+    if(this.stage(cells)){
+      this.atomicMovePending ||= saved;
+      this.anchor.set(dest);this.active.set({row:dest.row+h-1,col:dest.col+w-1});
+      this.notice.set("Celdas cortadas e insertadas. Guarda los cambios para confirmar.");
+      this.focus();
+    }
+  }
+  startMove(event: PointerEvent) {
+    if(event.button!==0||this.readOnly()||!this.commit())return;
+    event.preventDefault();event.stopPropagation();this.stopDrag();
+    this.moveController?.abort();
+    const start=this.selectionBounds(), whole=this.fullRows(start);
+    const controller=new AbortController();this.moveController=controller;
+    this.draggingRows.set(whole);this.moveDragActive.set(true);this.altDrag.set(event.altKey&&whole);
+    const finish=()=>{controller.abort();this.moveDragActive.set(false);this.altDrag.set(false);this.dragDestination.set(null);this.draggingRows.set(false);this.ignoreDragClick=true;};
+    const track=(e:PointerEvent)=>{
+      if(e.pointerId!==event.pointerId)return;
+      this.altDrag.set(e.altKey&&whole&&this.transferOwners().length>0);
+      this.changeDetector.detectChanges();
+      const viewport=this.viewport().nativeElement;
+      const box=viewport.getBoundingClientRect();
+      if(e.clientY>box.bottom-30&&e.clientY<box.bottom+12)viewport.scrollTop+=24;
+      if(e.clientY<box.top+75&&e.clientY>box.top)viewport.scrollTop-=24;
+      if(e.clientX>box.right-24&&e.clientX<box.right+12)viewport.scrollLeft+=24;
+      if(e.clientX<box.left+56&&e.clientX>box.left)viewport.scrollLeft-=24;
+      const el=document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>("[data-row][data-col], [data-row-target]");
+      if(el){
+        const row=Number(el.dataset["row"]??el.dataset["rowTarget"]),col=Number(el.dataset["col"]??0);
+        this.dragDestination.set({row,col});
+      }else this.dragDestination.set(null);
+    };
+    const opts={signal:controller.signal};
+    window.addEventListener("pointermove",track,opts);
+    window.addEventListener("pointerup",e=>{
+      if(e.pointerId!==event.pointerId)return;
+      track(e);
+      const owner=this.altDrag()?document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>("[data-transfer-owner]")?.dataset["transferOwner"]:undefined;
+      const dest=this.dragDestination();finish();
+      if(owner&&whole)void this.rowAction("transfer",start.top,start.bottom-start.top+1,undefined,owner);
+      else if(dest){
+        if(whole)void this.rowAction("move",start.top,start.bottom-start.top+1,dest.row);
+        else this.moveCells(start,dest);
+      }
+    },opts);
+    window.addEventListener("pointercancel",finish,opts);
+    window.addEventListener("blur",finish,opts);
+    window.addEventListener("keydown",e=>{if(e.key==="Escape")finish();else if(e.key==="Alt"&&whole){e.preventDefault();this.altDrag.set(this.transferOwners().length>0);}},opts);
+    window.addEventListener("keyup",e=>{if(e.key==="Alt")this.altDrag.set(false);},opts);
+  }
+  isMoveTarget(row:number,col:number):boolean {
+    const dest=this.dragDestination();
+    return !!dest&&dest.row===row&&(this.draggingRows()||dest.col===col);
+  }
+
   readonly fillHandle = computed(() => {
     const a = this.anchor(), b = this.active();
     if (this.editing() || this.readOnly() || this.saving() || a.col !== b.col ||
@@ -1255,18 +1526,10 @@ export class MasterSheetComponent implements OnDestroy {
     if (event.target instanceof Element && event.target.closest("input,select,button")) return;
     event.preventDefault();
     if (this.saving() || !this.commit()) return;
-    this.toolsOpen.set(false);
-    this.pick(row, col);
-    this.changeDetector.detectChanges();
-    this.focus(true);
-    const menu = this.cellMenu().nativeElement;
-    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const mouse = event instanceof MouseEvent && (event.clientX || event.clientY);
-    const x = mouse ? event.clientX : box.left + 12, y = mouse ? event.clientY : box.bottom;
-    menu.showPopover();
-    menu.style.left = Math.max(6, Math.min(x, window.innerWidth - menu.offsetWidth - 6)) + "px";
-    menu.style.top = Math.max(6, Math.min(y, window.innerHeight - menu.offsetHeight - 6)) + "px";
-    menu.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+    const rowSelection = event instanceof KeyboardEvent && this.fullRows();
+    this.rowMenuOpen.set(rowSelection);
+    if (!rowSelection) this.pick(row,col);
+    this.showMenuAt(event);
   }
   menuKey(event: KeyboardEvent) {
     const menu = this.cellMenu().nativeElement;
@@ -1326,6 +1589,29 @@ export class MasterSheetComponent implements OnDestroy {
       return;
     }
     const key = event.key.toLowerCase();
+    if (command && key === "x" && !this.readOnly()) {
+      event.preventDefault();
+      if (this.fullRows()) this.cutSelectedRows();
+      else {
+        const range=this.selectionBounds();
+        if(!this.canMoveCells(range)){this.error.set("Corta una fila completa para mover su identificación.");return;}
+        this.cellCut={range,ids:this.rows().slice(range.top,range.bottom+1).map(r=>r.id),values:this.rangeValues(range)};
+        this.cutRows.set(null);this.notice.set("Celdas cortadas. Selecciona el destino y pulsa Ctrl+V.");
+      }
+      return;
+    }
+    if(command&&key==="v"&&(this.cutRows()||this.cellCut)){
+      event.preventDefault();
+      if(this.cutRows())this.pasteRows();
+      else if(this.cellCut){
+        const cut=this.cellCut;this.cellCut=undefined;
+        if(this.rows().slice(cut.range.top,cut.range.bottom+1).some((r,i)=>r.id!==cut.ids[i])||
+          JSON.stringify(cut.values)!==JSON.stringify(this.rangeValues(cut.range)))this.error.set("El rango cambió. Vuelve a cortarlo.");
+        else this.moveCells(cut.range,this.active());
+      }
+      return;
+    }
+    if(event.key==="Escape"&&(this.cutRows()||this.cellCut)){event.preventDefault();this.cutRows.set(null);this.cellCut=undefined;this.notice.set("");return;}
     if (command && (key === "z" || key === "y")) {
       event.preventDefault();
       if (key === "y" || event.shiftKey) this.redo();
@@ -1447,8 +1733,9 @@ export class MasterSheetComponent implements OnDestroy {
   selectSheet() {
     this.selectBlock({row: 0, col: 0}, {row: Math.max(0, this.usedLength() - 1), col: this.columns().length - 1});
   }
-  selectRow(row: number) {
-    this.selectBlock({row, col: 0}, {row, col: this.columns().length - 1});
+  selectRow(row: number, extend = false) {
+    const prior = extend && this.fullRows() ? this.anchor().row : row;
+    this.selectBlock({row, col: 0}, {row:prior, col: this.columns().length - 1});
   }
   selectColumn(col: number) {
     this.selectBlock({row: 0, col}, {row: Math.max(0, this.usedLength() - 1), col});
@@ -1653,6 +1940,9 @@ export class MasterSheetComponent implements OnDestroy {
   }
   private clear(): void {
     this.drafts.set({});
+    this.cutRows.set(null);
+    this.cellCut=undefined;
+    this.atomicMovePending=false;
     this.blocked.update(ids => new Set([...ids].filter(id => !id.startsWith("new-"))));
     this.slots.set(this.makeSlots(Math.max(this.minimumSlots(), Math.ceil(this.viewportHeight() / this.rowHeight()) - this.savedRows().length)));
     this.history = [];
@@ -1687,6 +1977,30 @@ export class MasterSheetComponent implements OnDestroy {
     )
       return;
     const drafts = this.pendingDrafts();
+    if (this.atomicMovePending && !this.practice()) {
+      if (Object.keys(drafts).some(id=>id.startsWith("new-")) || Object.keys(drafts).length>1000) {
+        this.error.set("Guarda el movimiento por separado, sin altas nuevas y con un máximo de 1,000 filas.");return;
+      }
+      const originals=new Map(this.sourceRows().filter((r):r is Shipment=>!("values" in r)).map(r=>[r.id,r]));
+      const items=Object.entries(drafts).map(([id,patch])=>{
+        const values=shipmentValues(patch);
+        for(const prefix of ["carrier_broker","shipping_line"] as const){
+          const key=prefix+"_id";
+          if(key in values)Object.assign(values,supplierValues(values[key] as string|null,prefix,this.suppliers()));
+        }
+        return {id,patch:{...values,expected_version:originals.get(id)?.row_version}};
+      });
+      this.saving.set(true);this.error.set("");
+      try{
+        const rows=await this.api.request<Shipment[]>("/masters/shipments/batch-patch","POST",{items});
+        const updated=new Map(rows.map(r=>[r.id,r]));
+        this.rowsReplaced.emit(this.sourceRows().filter((r):r is Shipment=>!("values" in r)).map(r=>updated.get(r.id)??r));
+        this.drafts.set({});this.history=[];this.forward=[];this.atomicMovePending=false;
+        this.notice.set("Movimiento guardado. Todas las celdas se actualizaron juntas.");
+      }catch(e){this.error.set(e instanceof Error?e.message:"No se pudo guardar el movimiento. No se confirmó ningún cambio.");}
+      finally{this.saving.set(false);}
+      return;
+    }
     const additions = this.slots().filter(slot => drafts[slot.id]);
     if (additions.length && !this.canAppend()) {
       this.error.set("No tienes permiso para crear embarques en este master.");
@@ -1695,6 +2009,7 @@ export class MasterSheetComponent implements OnDestroy {
     // Check the whole batch locally before sending any write. Preserve sheet
     // order even if the user edited the last row first.
     const creation = new Map<string, RowPatch>();
+    const positions = new Map<string, number>();
     for (const slot of additions) {
       const patch = drafts[slot.id];
       const values = { ...newRowDefaults(patch, this.businessUnits()), ...patch };
@@ -1715,6 +2030,8 @@ export class MasterSheetComponent implements OnDestroy {
         return;
       }
       creation.set(slot.id, values);
+      const position=this.rows().indexOf(slot);
+      if(this.structureAllowed() && position < this.orderedSlots().length) positions.set(slot.id,position+1);
     }
     this.saving.set(true);
     this.error.set("");
@@ -1737,7 +2054,7 @@ export class MasterSheetComponent implements OnDestroy {
           if (key in values) Object.assign(values, supplierValues(values[key] as string | null, prefix, this.suppliers()));
         }
         if (!original) {
-          const row = await this.api.request<Shipment>("/shipments?append_to_sheet=true", "POST", {
+          const row = await this.api.request<Shipment>("/shipments?append_to_sheet=true" + (positions.has(id) ? "&sheet_position=" + positions.get(id) : ""), "POST", {
             ...values, owner_id: this.createOwner(), reference_year: Number(values["reference_year"]),
           });
           if (!row?.id || row.owner_id !== this.createOwner()) throw new ApiError(0, "Respuesta de alta no válida.");

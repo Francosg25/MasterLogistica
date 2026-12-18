@@ -61,6 +61,7 @@ export interface Identifier {
   normalized_value: string;
 }
 export interface Shipment {
+  sheet_position?: number | null;
   parent_shipment_id?: string | null;
   movement_number?: number | null;
   master_data?: Record<string, string | null>;

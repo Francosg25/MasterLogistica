@@ -86,7 +86,9 @@
             <div><dt>Extender serie</dt><dd>Arrastra dos enteros</dd></div>
           }
           <div><dt>Ajustar al contenido</dt><dd>Doble clic en el borde</dd></div>
-          <div><dt>Copiar / pegar</dt><dd>Ctrl+C / Ctrl+V</dd></div>
+          <div><dt>Copiar / cortar / pegar</dt><dd>Ctrl+C / Ctrl+X / Ctrl+V</dd></div>
+          <div><dt>Mover selección</dt><dd>Arrastra el borde azul</dd></div>
+          <div><dt>Acciones de fila</dt><dd>Clic derecho en número</dd></div>
           <div><dt>Editar / guardar</dt><dd>F2 / Ctrl+S</dd></div>
           <div><dt>Deshacer / rehacer</dt><dd>Ctrl+Z / Ctrl+Y</dd></div>
           @if (!workbookView()) {
@@ -298,7 +300,7 @@
           [attr.aria-rowindex]="r + 2"
           [class.current-row]="active().row === r"
           [class.new-sheet-row]="isNew(row)"
-          [class.first-new-row]="r === savedRows().length"
+          [class.first-new-row]="r === firstNewIndex()"
           [class.row-pending]="pendingDrafts()[row.id]"
           [class.row-failed]="issues()[row.id] || issue"
         >
@@ -306,9 +308,12 @@
             class="row-number"
             scope="row"
             [class.active-column]="active().row === r"
+            [attr.data-row-target]="r"
+            [class.row-cut]="cutRows() && r >= cutRows()!.start && r < cutRows()!.start + cutRows()!.count"
+            (contextmenu)="showRowMenu($event,r)"
           >
-            <button type="button" class="sheet-header-select" tabindex="-1" (click)="selectRow(r)"
-              [attr.title]="issue || 'Seleccionar fila ' + number">{{ number }}</button>
+            <button type="button" class="sheet-header-select" tabindex="-1" (click)="selectRow(r, $event.shiftKey)"
+              [attr.title]="issue || 'Seleccionar fila ' + number + ' · Clic derecho para acciones de fila'">{{ number }}</button>
           </th>
           @for (column of columns(); track column.key; let c = $index) {
             @let current = isActive(r, c);
@@ -328,6 +333,8 @@
               [attr.aria-readonly]="!writable"
               [class.selected-cell]="selected"
               [class.active-cell]="current"
+              [class.move-target]="isMoveTarget(r,c)"
+              [class.row-cut]="cutRows() && r >= cutRows()!.start && r < cutRows()!.start + cutRows()!.count"
               [class.search-match]="findOpen() && isMatch(r, c)"
               [class.dirty-cell]="isDirty(row, column)"
               [class.filled-cell]="!!fill"
@@ -402,6 +409,9 @@
                   <app-icon name="chevron" />
                 </button>
               }
+              @if (moveHandle()?.row === r && moveHandle()?.col === c) {
+                <span class="sheet-move-handle" title="Arrastra para cortar e insertar. Mantén Alt para mover filas a otro master." aria-label="Mover selección" (pointerdown)="startMove($event)" (click)="$event.stopPropagation()"></span>
+              }
               @if (fillHandle()?.row === r && fillHandle()?.col === c) {
                 <span class="sheet-fill-handle" aria-hidden="true" title="Arrastra hacia abajo para copiar o continuar dos números"></span>
               }
@@ -423,8 +433,23 @@
     (jump)="jumpToEntry($event)" (step)="stepRow($event)" (close)="closeInspector()" (revert)="revertEntry($event)" />
 }
 </div>
-<div #cellMenu class="cell-menu" popover="auto" role="menu" aria-label="Acciones de celda" (keydown)="menuKey($event)">
-  <strong>{{ address() }} · {{ activeColumn().label }}</strong>
+<div #cellMenu class="cell-menu" popover="auto" role="menu" [attr.aria-label]="rowMenuOpen() ? 'Acciones de fila' : 'Acciones de celda'" (keydown)="menuKey($event)">
+  <strong>{{ rowMenuOpen() ? 'Fila ' + rowNumber(currentRow(), active().row) : address() + ' · ' + activeColumn().label }}</strong>
+  @if (rowMenuOpen()) {
+    @if (structureAllowed()) {
+      <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); insertRows(false)">↑ Insertar fila arriba</button>
+      <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); insertRows(true)">↓ Insertar fila abajo</button>
+      <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); cutSelectedRows()">Cortar fila <kbd>Ctrl+X</kbd></button>
+      <button type="button" role="menuitem" [disabled]="!cutRows()" (click)="cellMenu.hidePopover(); pasteRows()">Pegar fila <kbd>Ctrl+V</kbd></button>
+      <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); restoreSelectedRows()">Recuperar SEC y Owner</button>
+      <button type="button" role="menuitem" class="row-delete-action" (click)="cellMenu.hidePopover(); deleteSelectedRows()">Eliminar fila</button>
+    } @else {
+      <p class="row-menu-help">Quita filtros y ordenación para modificar filas.</p>
+    }
+    @if (!readOnly()) {
+      <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); clearSelectedRows()">Limpiar contenido operativo</button>
+    }
+  } @else {
   @if (editable(active().row, active().col)) {
     <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); begin(active().row, active().col)">
       <app-icon name="edit" />Editar valor <kbd>F2</kbd>
@@ -453,7 +478,22 @@
       <app-icon name="document" />Abrir detalle <kbd>Ctrl+Enter</kbd>
     </button>
   }
+  }
 </div>
+@if (moveDragActive()) {
+  <div class="sheet-move-feedback" role="status">
+    @if (altDrag() && transferOwners().length) {
+      <strong>Suelta sobre el master de destino</strong>
+      <div class="sheet-transfer-owners">
+        @for (owner of transferOwners(); track owner.id) {
+          <span [attr.data-transfer-owner]="owner.id">{{ owner.name }}</span>
+        }
+      </div>
+    } @else {
+      <span>Arrastra para cortar e insertar{{ draggingRows() && transferOwners().length ? ' · Mantén Alt para cambiar de master' : '' }} · Esc para cancelar</span>
+    }
+  </div>
+}
 <p class="sr-only" id="master-edit-help">Escribe en una celda seleccionada y pulsa una flecha para confirmar y moverte. Usa F2 o doble clic para editar el valor actual con el cursor. Enter baja una fila y confirma la edición en curso. Mayús+Enter sube, Tab avanza de columna y Escape cancela la edición. Arrastra para seleccionar un rango. Ctrl+flecha salta entre datos, Mayús+flecha amplía la selección una celda y Ctrl+Mayús+flecha la amplía por bloques. Alt+G busca columnas por letra o nombre. Mayús+F10 abre las acciones de la celda. Ctrl+G va a una celda y Ctrl+F busca en toda la hoja. Ctrl+S guarda y Ctrl+Enter abre el detalle del embarque. Usa Espacio en la última fila para continuar o Ctrl y más para ir a la siguiente fila vacía.</p>
 <datalist id="master-status-options">
   @for (code of statusCodes(); track code) { <option [value]="status[code] || code">{{ code }}</option> }

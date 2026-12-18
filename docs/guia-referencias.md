@@ -34,3 +34,9 @@ Pulsa **Guardar cambios** o **Ctrl+S**. Espera a ver **Sin cambios pendientes** 
 Selecciona la fila y pulsa **Movimientos** para consultar sus provisiones, facturas e historial. Para abrir el detalle del embarque, usa **↗** o **Ctrl+Enter**.
 
 El botón **?** de la barra superior te orienta en cada sección y te lleva a otras tareas. Si ves **Solo lectura**, puedes buscar y filtrar. Para editar necesitas acceso al master.
+
+### Acciones de fila y desplazamiento de celdas
+
+En la vista de operaciones sin filtros ni ordenación, haz clic derecho en el número de fila para insertar arriba o abajo, cortar y pegar filas, recuperar SEC y Owner vacíos o eliminar una fila. Insertar una fila intermedia abre un hueco persistente sin dar de alta un embarque vacío. Eliminar retira la fila de la vista y conserva su historial; las referencias con provisiones, facturas o movimientos vinculados están protegidas. Limpiar contenido operativo conserva las columnas de identificación y requiere guardar.
+
+Selecciona un rango y arrastra su borde azul (el pequeño control de movimiento superior) para cortar e insertar las celdas. Suelta en la misma fila o columna para desplazar los datos intermedios sin sobrescribirlos; también puedes cortar y pegar con Ctrl+X y Ctrl+V. Las columnas de identificación se mueven como fila completa. Selecciona el número de fila para mover toda la operación en la misma hoja, conservando su referencia y SEC. Administración puede mantener Alt durante el arrastre de filas completas y soltar en otro master permitido, si sus columnas son compatibles y la operación no tiene vínculos financieros o de familia. En el destino se asigna su SEC y Owner, y se conserva la referencia y el historial. Las hojas de origen Excel no se modifican.

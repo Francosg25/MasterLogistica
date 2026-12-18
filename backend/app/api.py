@@ -25,6 +25,7 @@ from app.master_layouts import LAYOUTS, layout_code, merge_cell_fills, merge_mas
 from app.master_sequences import positive_sequence
 from app.models import (
     AccountingPeriod,
+    InvoiceLine,
     MasterPendingWorkbook,
     Provision,
     ReconciliationLog,
@@ -62,6 +63,8 @@ from app.schemas import (
     ProvisionPatch,
     ProvisionRead,
     ReferenceInput,
+    SheetRowAction,
+    ShipmentBatchPatch,
     ShipmentCreate,
     ShipmentExcelSource,
     ShipmentPatch,
@@ -73,6 +76,17 @@ from app.schemas import (
     UserPatch,
     UserRead,
     validate_total,
+)
+from app.sheet_rows import (
+    MAX_POSITION,
+    POSITION,
+    REMOVED,
+    active_sheet,
+    lock_sheet,
+    persist_positions,
+    sheet_order,
+    sheet_records,
+    sheet_slots,
 )
 from app.storage_types import QueryText
 
@@ -96,7 +110,9 @@ def owned(statement, user):
 
 
 def shipment_for(session, user, shipment_id):
-    shipment = session.scalar(owned(select(Shipment).where(Shipment.id == shipment_id), user))
+    shipment = session.scalar(
+        owned(select(Shipment).where(Shipment.id == shipment_id, active_sheet()), user)
+    )
     if shipment is None:
         raise HTTPException(404, "Shipment not found")
     return shipment
@@ -119,7 +135,17 @@ def page(session, statement, schema, limit, offset):
 
 
 def record_change(
-    session, request, user, action, obj, schema, *, before=None, shipment_id=None, provision_id=None
+    session,
+    request,
+    user,
+    action,
+    obj,
+    schema,
+    *,
+    before=None,
+    shipment_id=None,
+    provision_id=None,
+    commit_now=True,
 ):
     try:
         session.flush([obj])
@@ -138,8 +164,9 @@ def record_change(
                 request_id=UUID(request.state.request_id),
             )
         )
-        session.commit()
-        session.refresh(obj)
+        if commit_now:
+            session.commit()
+            session.refresh(obj)
     except StaleDataError:
         session.rollback()
         raise HTTPException(409, "Record changed; reload and retry") from None
@@ -208,7 +235,11 @@ def reference_catalogs(request: Request, user: Actor, session: DB):
     can_edit = can_edit_masters(user)
     units_configured = bool(request.app.state.settings.business_units)
     analyst_assigned = getattr(user, "analyst_code", None) is not None
-    companies = select(Shipment.company_code, Shipment.operation_code, Shipment.status).distinct()
+    companies = (
+        select(Shipment.company_code, Shipment.operation_code, Shipment.status)
+        .where(active_sheet())
+        .distinct()
+    )
     if user.role == "OPERATOR":
         companies = companies.where(Shipment.owner_id == user.id)
     catalog_rows = session.execute(companies).all()
@@ -361,7 +392,7 @@ def filtered_shipments(
 ):
     if ship_date_from and ship_date_to and ship_date_from > ship_date_to:
         raise HTTPException(422, "Start date must not be after end date")
-    statement = owned(select(Shipment), user)
+    statement = owned(select(Shipment).where(active_sheet()), user)
     for column, value in (
         (Shipment.status, status),
         (Shipment.business_unit, business_unit),
@@ -476,7 +507,6 @@ SORT_FIELDS = {
     **{field["key"]: field["kind"] for layout in LAYOUTS.values() for field in layout["fields"]},
 }
 MASTER_EXCEL = Shipment.source_metadata["master_import"]
-HAS_EXCEL_ROW = MASTER_EXCEL["excel_format"].as_integer() == 1
 
 
 def master_order(column, direction, dialect):
@@ -532,7 +562,9 @@ def master_reference_entries(session, user):
             MASTER_EXCEL["filename"].as_string().label("filename"),
             MASTER_EXCEL["sheet"].as_string().label("sheet"),
             MASTER_EXCEL["row"].as_integer().label("row"),
-        ).join(User, User.id == Shipment.owner_id),
+        )
+        .join(User, User.id == Shipment.owner_id)
+        .where(active_sheet()),
         user,
     )
     entries = []
@@ -586,14 +618,7 @@ def master_shipments(
     if sheet:
         # Inline entries follow the imported sheet in their original capture
         # order. Explicit column sorts still take precedence over this tie-break.
-        appended = Shipment.source_metadata["sheet_append"].as_boolean() == true()
-        statement = statement.order_by(
-            case((HAS_EXCEL_ROW, 1), (appended, 2), else_=0),
-            case((HAS_EXCEL_ROW, MASTER_EXCEL["filename"].as_string())),
-            case((HAS_EXCEL_ROW, MASTER_EXCEL["sheet"].as_string())),
-            case((HAS_EXCEL_ROW, MASTER_EXCEL["row"].as_integer())),
-            case((appended, Shipment.reference_sequence)),
-        )
+        statement = statement.order_by(*sheet_order())
     statement = statement.order_by(
         Shipment.created_at.desc(), *master_sort(Shipment.reference_sequence), Shipment.id
     )
@@ -651,6 +676,212 @@ def master_shipments(
             "excel_sheets": list(sheets),
         }
     return page(session, statement, ShipmentRead, limit, offset)
+
+
+@router.post("/masters/{owner_id}/row-actions", response_model=list[ShipmentRead], tags=["Masters"])
+def master_row_action(
+    owner_id: UUID, data: SheetRowAction, request: Request, session: DB, user: MasterWriter
+):
+    if user.role != "SUPER_ADMIN" and owner_id != user.id:
+        raise HTTPException(403, "No puedes modificar otro master")
+    owner = session.get(User, owner_id)
+    if owner is None or layout_code(owner) not in LAYOUTS:
+        raise HTTPException(422, "Selecciona un master válido")
+    destination = None
+    if data.action == "transfer":
+        if user.role != "SUPER_ADMIN":
+            raise HTTPException(403, "Solo Administración puede mover operaciones entre masters")
+        destination = session.get(User, data.target_owner_id) if data.target_owner_id else None
+        if (
+            not destination
+            or destination.id == owner_id
+            or not destination.is_active
+            or layout_code(destination) not in LAYOUTS
+        ):
+            raise HTTPException(422, "Selecciona otro master activo")
+    for uid in sorted({owner_id, *([destination.id] if destination else [])}):
+        lock_sheet(session, uid)
+    slots = sheet_slots(sheet_records(session, owner_id, lock=True))
+    if [row.id if row else None for row in slots] != data.snapshot:
+        raise HTTPException(
+            409, "La estructura del master cambió. Actualízalo y vuelve a intentar."
+        )
+    if data.row > len(slots):
+        if data.action == "insert":
+            return [row for row in slots if row]
+        raise HTTPException(422, "Selecciona una fila existente")
+    selected = slots[data.row : data.row + data.count]
+    actual = [row for row in selected if row]
+    for row in actual:
+        version_matches(row, data.versions.get(row.id))
+    before = {row.id: ShipmentRead.model_validate(row).model_dump(mode="json") for row in actual}
+    action = data.action
+    if action == "insert":
+        slots[data.row : data.row] = [None] * data.count
+    elif action == "move":
+        if not actual or data.target is None:
+            raise HTTPException(422, "Selecciona un rango de filas guardadas y un destino")
+        if data.row <= data.target <= data.row + len(selected):
+            return [r for r in slots if r]
+        target = min(data.target, len(slots))
+        del slots[data.row : data.row + len(selected)]
+        if target > data.row:
+            target -= len(selected)
+        slots[target:target] = selected
+    elif action in {"delete", "transfer"}:
+        for row in actual:
+            linked = (
+                row.parent_shipment_id is not None
+                or session.scalar(
+                    select(Shipment.id).where(Shipment.parent_shipment_id == row.id).limit(1)
+                )
+                or session.scalar(
+                    select(Provision.id).where(Provision.shipment_id == row.id).limit(1)
+                )
+                or session.scalar(
+                    select(InvoiceLine.id).where(InvoiceLine.shipment_id == row.id).limit(1)
+                )
+            )
+            if linked:
+                raise HTTPException(
+                    409,
+                    "La fila tiene facturas, provisiones o referencias vinculadas. No puedes eliminarla ni cambiar su master.",
+                )
+        if destination:
+            target_slots = sheet_slots(sheet_records(session, destination.id, lock=True))
+            allowed = {f["key"] for f in LAYOUTS[layout_code(destination)]["fields"]}
+            source_fields = {f["key"] for f in LAYOUTS[layout_code(owner)]["fields"]}
+            for row in actual:
+                data_values = row.master_data or {}
+                excel = (row.source_metadata or {}).get("master_import", {}).get("excel_values", {})
+                if (
+                    any(
+                        value and "master." + key not in allowed
+                        for key, value in data_values.items()
+                    )
+                    or any(value and key not in allowed for key, value in excel.items())
+                    or any(
+                        getattr(row, key, None)
+                        for key in source_fields - allowed
+                        if not key.startswith("master.")
+                    )
+                ):
+                    raise HTTPException(
+                        422,
+                        "El master de destino no tiene todas las columnas con datos. No se movió ninguna fila.",
+                    )
+                sequence = next_reference_sequence(session, destination)
+                row.owner_id = destination.id
+                row.reference_sequence = sequence
+                row.master_data = {
+                    **data_values,
+                    "sec": str(sequence),
+                    "owner": LAYOUTS[layout_code(destination)].get("owner_name")
+                    or destination.display_name,
+                }
+                metadata = dict(row.source_metadata or {})
+                imported = dict(metadata.get("master_import", {}))
+                if imported:
+                    imported["excel_values"] = {
+                        k: v for k, v in excel.items() if k not in {"master.sec", "master.owner"}
+                    }
+                    imported["edited_fields"] = sorted(
+                        set(imported.get("edited_fields", [])) | {"master.sec", "master.owner"}
+                    )
+                    metadata["master_import"] = imported
+                    row.source_metadata = metadata
+                target_slots.append(row)
+                session.flush()
+            persist_positions(target_slots)
+        else:
+            for row in actual:
+                row.status = "CANCELLED"
+                row.source_metadata = {**(row.source_metadata or {}), REMOVED: True}
+        del slots[data.row : data.row + len(selected)]
+    elif action == "restore":
+        if not actual:
+            raise HTTPException(422, "Selecciona una fila guardada")
+        for row in actual:
+            values = dict(row.master_data or {})
+            excel = dict((row.source_metadata or {}).get("master_import", {}))
+            raw = dict(excel.get("excel_values", {}))
+            if not (raw.get("master.sec", values.get("sec"))):
+                sec = 0
+                for log in session.scalars(
+                    select(ReconciliationLog)
+                    .where(ReconciliationLog.shipment_id == row.id)
+                    .order_by(ReconciliationLog.occurred_at.desc(), ReconciliationLog.id.desc())
+                ):
+                    previous = log.before_values or {}
+                    sec = positive_sequence(
+                        (previous.get("excel_cells") or {}).get("master.sec")
+                    ) or positive_sequence((previous.get("master_data") or {}).get("sec"))
+                    if sec:
+                        break
+                sec = (
+                    sec
+                    or positive_sequence(row.legacy_sec)
+                    or positive_sequence(row.reference_sequence)
+                )
+                # Never assign a number that another operation already uses.
+                used = (
+                    session.scalar(
+                        select(Shipment.id)
+                        .where(
+                            Shipment.owner_id == owner_id,
+                            Shipment.id != row.id,
+                            Shipment.master_data["sec"].as_string() == str(sec),
+                        )
+                        .limit(1)
+                    )
+                    if sec
+                    else None
+                )
+                values["sec"] = str(
+                    sec if sec and not used else next_reference_sequence(session, owner)
+                )
+                raw.pop("master.sec", None)
+            if not raw.get("master.owner", values.get("owner", owner.display_name)):
+                values["owner"] = (
+                    LAYOUTS[layout_code(owner)].get("owner_name") or owner.display_name
+                )
+                raw.pop("master.owner", None)
+            row.master_data = values
+            if excel:
+                row.source_metadata = {
+                    **row.source_metadata,
+                    "master_import": {**excel, "excel_values": raw},
+                }
+    if len(slots) > MAX_POSITION:
+        raise HTTPException(422, "La hoja excede el límite de filas")
+    if action != "restore":
+        persist_positions(slots)
+    try:
+        session.flush()
+        for row in actual:
+            session.add(
+                ReconciliationLog(
+                    actor_user_id=user.id,
+                    event_type="SHEET_ROW_" + action.upper(),
+                    severity="GREEN",
+                    rule_version="SHEET_ROWS_V1",
+                    shipment_id=row.id,
+                    evidence={
+                        "actor_name": user.display_name,
+                        "actor_email": user.email,
+                        "source_owner_id": str(owner_id),
+                        "target_owner_id": str(destination.id) if destination else None,
+                    },
+                    before_values=before[row.id],
+                    after_values=ShipmentRead.model_validate(row).model_dump(mode="json"),
+                    request_id=UUID(request.state.request_id),
+                )
+            )
+        session.commit()
+    except (IntegrityError, StaleDataError):
+        session.rollback()
+        raise HTTPException(409, "La hoja cambió mientras guardabas. Actualízala.") from None
+    return [row for row in slots if row]
 
 
 @router.get("/masters/summary", tags=["Masters"])
@@ -720,6 +951,7 @@ def create_shipment(
     session: DB,
     user: MasterWriter,
     append_to_sheet: bool = False,
+    sheet_position: Annotated[int | None, Query(ge=1, le=MAX_POSITION)] = None,
 ):
     owner = user
     if data.owner_id is not None and data.owner_id != user.id:
@@ -728,6 +960,14 @@ def create_shipment(
         owner = session.get(User, data.owner_id)
         if owner is None or not owner.is_active or owner.analyst_code not in range(1, 9):
             raise HTTPException(422, "Selecciona un responsable activo del master")
+    lock_sheet(session, owner.id)
+    if sheet_position is not None:
+        if not append_to_sheet:
+            raise HTTPException(422, "Selecciona una fila de captura")
+        slots = sheet_slots(sheet_records(session, owner.id, lock=True))
+        if sheet_position <= len(slots) and slots[sheet_position - 1] is not None:
+            raise HTTPException(409, "La fila fue ocupada. Actualiza el master antes de guardar.")
+        persist_positions(slots)
     catalog = request.app.state.settings.business_units
     if data.business_unit is not None and not catalog:
         raise HTTPException(503, "An approved business unit catalog must be configured")
@@ -776,6 +1016,8 @@ def create_shipment(
     values["master_data"].setdefault("sec", str(sequence))
     if append_to_sheet:
         values["source_metadata"] = {"sheet_append": True}
+        if sheet_position is not None:
+            values["source_metadata"][POSITION] = sheet_position
     row = Shipment(
         **values,
         owner_id=owner.id,
@@ -884,7 +1126,37 @@ def edit_reference(session, row, raw):
 def patch_shipment(
     shipment_id: UUID, data: ShipmentPatch, request: Request, session: DB, user: MasterWriter
 ):
+    return apply_shipment_patch(shipment_id, data, request, session, user)
+
+
+@router.post("/masters/shipments/batch-patch", response_model=list[ShipmentRead], tags=["Masters"])
+def patch_shipments_batch(
+    data: ShipmentBatchPatch, request: Request, session: DB, user: MasterWriter
+):
+    if len({item.id for item in data.items}) != len(data.items):
+        raise HTTPException(422, "El lote tiene filas repetidas")
+    records = []
+    try:
+        for item in sorted(data.items, key=lambda item: item.id):
+            records.append(
+                apply_shipment_patch(item.id, item.patch, request, session, user, commit_now=False)
+            )
+        session.commit()
+    except (StaleDataError, IntegrityError):
+        session.rollback()
+        raise HTTPException(409, "El rango cambió. No se guardó ninguna celda.") from None
+    return records
+
+
+def apply_shipment_patch(shipment_id, data, request, session, user, *, commit_now=True):
     row = shipment_for(session, user, shipment_id)
+    row = session.scalar(
+        lock_rows(
+            owned(select(Shipment).where(Shipment.id == row.id, active_sheet()), user), Shipment
+        ).execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise HTTPException(409, "La fila ya no está disponible")
     version_matches(row, data.expected_version)
     updates = data.model_dump(exclude_unset=True, exclude={"expected_version"})
     cell_fills = updates.pop("cell_fills", {})
@@ -977,6 +1249,7 @@ def patch_shipment(
         ShipmentRead,
         before=before,
         shipment_id=row.id,
+        commit_now=commit_now,
     )
 
 
@@ -1057,7 +1330,13 @@ def provision_detail(provision_id: UUID, session: DB, user: Actor):
 @router.post("/provisions", response_model=ProvisionRead, status_code=201, tags=["Provisions"])
 def create_provision(data: ProvisionCreate, request: Request, session: DB, user: Writer):
     shipment = shipment_for(session, user, data.shipment_id)
-    if shipment.status == "CANCELLED":
+    shipment = session.scalar(
+        lock_rows(
+            owned(select(Shipment).where(Shipment.id == shipment.id, active_sheet()), user),
+            Shipment,
+        ).execution_options(populate_existing=True)
+    )
+    if shipment is None or shipment.status == "CANCELLED":
         raise HTTPException(409, "Cannot add provisions to a cancelled shipment")
     supplier_valid(session, data.supplier_id)
     open_period(session, data.month_accrued)
