@@ -546,9 +546,10 @@ export class AppComponent implements OnInit {
   }
   async sortMaster(order: TableOrder) {
     if (!this.masterReady() || this.loading() || (this.sheet && !this.sheet.canLeave())) return;
+    const focusKey = order.key || this.ordering().key;
     this.ordering.set(order);
     this.filters.patchValue({ sort_by: order.key, sort_direction: order.direction });
-    await this.refreshAndFocusMaster(sheet => sheet.focusColumn(order.key));
+    await this.refreshAndFocusMaster(sheet => sheet.focusColumn(focusKey));
   }
   private async refreshAndFocusMaster(focus: (sheet: MasterSheetComponent) => void) {
     const request = this.listRequest + 1;

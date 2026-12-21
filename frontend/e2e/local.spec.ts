@@ -941,3 +941,44 @@ test("original master colors and personal column formatting persist independentl
   await expect(sec).not.toHaveCSS("background-color","rgb(211, 237, 194)");
   await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
 });
+
+test("three header clicks restore the persisted master sheet order without changing records", async ({page}) => {
+  await page.goto("/");
+  const owners = await (await page.request.get("/api/v1/masters/owners")).json();
+  const owner = owners.find((o: any) => o.display_name === "MAG");
+  const references = ["SORT-CYCLE-B","SORT-CYCLE-A","SORT-CYCLE-C"];
+  for (const reference_raw of references) {
+    const response = await page.request.post("/api/v1/shipments", {data:{
+      owner_id:owner.id, process_code:"RM", reference_year:2026, company_code:"MXG",
+      operation_code:"SI", business_unit:"M01", reference_raw,
+    }});
+    expect(response.status()).toBe(201);
+  }
+  await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
+  await page.getByLabel("Responsable del master",{exact:true}).selectOption(owner.id);
+  const grid = page.getByRole("grid",{name:"Embarques del master"});
+  const sort = grid.getByRole("button",{name:"Ordenar por Reference",exact:true});
+  const cells = grid.locator('tbody tr:not(.new-sheet-row) td[data-field="reference_raw"] .cell-text').filter({hasText:"SORT-CYCLE-"});
+  await expect(cells).toHaveCount(3);
+  const initial = await cells.allTextContents();
+  const mutations: string[] = [];
+  page.on("request", r => {
+    if (r.url().includes("/api/v1/") && ["POST","PATCH","PUT","DELETE"].includes(r.method())) mutations.push(r.url());
+  });
+  for (const direction of ["asc","desc",""] as const) {
+    const requested = page.waitForRequest(r => {
+      const url = new URL(r.url());
+      return url.pathname.endsWith("/masters/shipments") &&
+        (direction ? url.searchParams.get("sort_by") === "reference_raw" && url.searchParams.get("sort_direction") === direction : !url.searchParams.has("sort_by"));
+    });
+    await sort.click();
+    await requested;
+    await expect(cells).toHaveText(direction === "asc" ? [...references].sort() : direction === "desc" ? [...references].sort().reverse() : initial);
+    if (direction) await expect(sort.locator("..")).toHaveAttribute("aria-sort", direction === "asc" ? "ascending" : "descending");
+    else await expect(sort.locator("..")).not.toHaveAttribute("aria-sort");
+    await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  }
+  expect(mutations).toEqual([]);
+  await sort.click();
+  await expect(sort.locator("..")).toHaveAttribute("aria-sort","ascending");
+});

@@ -24,7 +24,7 @@ import { ColumnValueFilterComponent, FilterOption } from "./column-value-filter.
 import { ColumnResizeHandleComponent } from "./column-resize-handle.component";
 import { CELL_FILL_PREFIX, defaultOwner, masterOptions, masterValue, shipmentValues } from "./master-layout";
 import { MasterField, MasterLayout } from "./types";
-import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
+import { nextSortDirection, SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
 import { InspectorMode, SheetEntry, SheetInspectorComponent } from "./sheet-inspector.component";
 import { WorkbookSheetRow } from "./master-workbook";
 import { ColumnFormats, ColumnColors, FormatArea, contrastText, isColor, loadColumnFormats, resolveHeader, saveColumnFormats } from "./master-column-format";
@@ -953,14 +953,14 @@ export class MasterSheetComponent implements OnDestroy {
   columnOrder(key: string): SortDirection | "" {
     return this.ordering().key === key ? this.ordering().direction : "";
   }
-  firstOrder(column: Column): SortDirection {
-    return column.kind === "date" || column.kind === "sequence" ? "desc" : "asc";
+  sortColumn(key: string, direction: SortDirection | ""): void {
+    // Clearing only the order restores the stored sheet order; filters remain intact.
+    this.sorted.emit(direction ? { key, direction } : { key: "", direction: "asc" });
   }
   sortActiveColumn(): void {
-    const column = this.activeColumn();
-    const order = this.columnOrder(column.key);
+    const key = this.activeColumn().key;
     this.toolsOpen.set(false);
-    this.sorted.emit({ key: column.key, direction: order === "asc" ? "desc" : order === "desc" ? "asc" : this.firstOrder(column) });
+    this.sortColumn(key, nextSortDirection(this.columnOrder(key), "asc", true));
   }
   openGoTo(): void {
     if (!this.commit()) return;

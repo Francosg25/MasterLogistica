@@ -309,14 +309,14 @@
         @for (entry of filterableColumns(); track entry.column.key; let c = $index) {
           @let column = entry.column;
           @let headerColors = columnStyles()[column.key].header;
-          <th [sortHeader]="column.label" [direction]="columnOrder(column.key)" [first]="firstOrder(column)"
+          <th [sortHeader]="column.label" [direction]="columnOrder(column.key)" [allowClear]="true"
             [class.filterable-sheet-column]="showColumnFilters()"
             [class.current-heading]="active().col === c"
             [class.colored-heading]="!!headerColors.fill || !!headerColors.text"
             [style.background-color]="headerColors.fill || null"
             [style.color]="headerColors.text || null"
             (contextmenu)="openColumnFormat($event, column)"
-            [tabIndex]="-1" [disabled]="saving()" (sorted)="sorted.emit({key: column.key, direction: $event})">
+            [tabIndex]="-1" [disabled]="saving()" (sorted)="sortColumn(column.key, $event)" (cleared)="sortColumn(column.key, '')">
             @if (showColumnFilters()) {
               <column-value-filter [panelId]="'master-column-filter-' + c" [label]="column.label" [choices]="entry.choices"
                 [column]="true" [disabled]="saving()" [selected]="columnFilters()[column.key] ?? []"
