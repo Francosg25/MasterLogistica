@@ -1,6 +1,7 @@
 import { FormsModule } from "@angular/forms";
 import { Shipment, STATUS } from "./types";
 import { IconComponent } from "./icon.component";
+import { AutoDismissDirective } from "./auto-dismiss.directive";
 import { conceptLabel, InvoiceApplication } from "./finance.types";
 import {
   AfterViewInit,
@@ -48,7 +49,7 @@ interface Activity {
 @Component({
   selector: "reference-activity",
   standalone: true,
-  imports: [FormsModule, IconComponent],
+  imports: [FormsModule, IconComponent, AutoDismissDirective],
   templateUrl: "./reference-activity.component.html",
 })
 export class ReferenceActivityComponent implements AfterViewInit, OnDestroy {

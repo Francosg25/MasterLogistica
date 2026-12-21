@@ -2198,3 +2198,59 @@ test("a quick column selection after clearing all checks filters the intended ro
   await expect(page.locator(".sheet-total")).toHaveText("4 de 8 operaciones");
   await expect(cell(page, 0, "business_unit")).toHaveText("M01");
 });
+
+test("rejected cell moves show an animated warning that expires without shifting the grid", async ({page}) => {
+  await mock(page, {profiles:true, collapsed:true});
+  const view = page.locator(".sheet-scroll");
+  const before = await view.boundingBox();
+  const warn = async () => {
+    await cell(page, 0, "master.week").click();
+    await page.keyboard.press("Control+x");
+    await cell(page, 0, "reference_raw").click();
+    await page.keyboard.press("Control+v");
+  };
+  const warning = page.locator(".sheet-action-warning");
+  await warn();
+  await expect(warning.getByRole("alert")).toHaveText("El destino cruza columnas de identificación protegidas.");
+  await expect(warning).toBeVisible();
+  const after = await view.boundingBox();
+  expect(after!.y).toBe(before!.y);
+  expect(after!.height).toBe(before!.height);
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  // Listen for the real exit animation rather than race its short duration.
+  const exit = warning.evaluate(el => new Promise<string>(resolve => {
+    el.addEventListener("animationstart", (event: AnimationEvent) => {
+      if (event.animationName === "toast-out") resolve(event.animationName);
+    });
+  }));
+  expect(await exit).toBe("toast-out");
+  await expect(warning).toHaveCount(0);
+
+  // Hover/focus grants extra reading time; manual dismissal also leaves smoothly.
+  await warn();
+  await expect(warning).toBeVisible();
+  await warning.hover();
+  await page.waitForTimeout(7200);
+  await expect(warning).toBeVisible();
+  await warning.getByRole("button",{name:"Cerrar aviso de la hoja"}).click();
+  await expect(warning).toHaveCount(0);
+  await expect(cell(page, 0, "reference_raw")).toBeFocused();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+});
+
+test("reduced motion still dismisses action warnings while keeping validation errors visible", async ({page}) => {
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await mock(page, {profiles:true, collapsed:true});
+  await cell(page, 0, "reference_raw").click();
+  await page.keyboard.press("Control+x");
+  const warning = page.locator(".sheet-action-warning");
+  await expect(warning.getByRole("alert")).toContainText("Corta una fila completa");
+  expect(await warning.evaluate(el => getComputedStyle(el).animationName)).toBe("none");
+  await warning.getByRole("button",{name:"Cerrar aviso de la hoja"}).click();
+  await expect(warning).toHaveCount(0);
+  await pasteCells(page, 0, "master.sec", "99999");
+  const error = page.locator(".error.sheet-message:not(.sheet-action-warning)");
+  await expect(error).toContainText("No se permite asignar un SEC manualmente");
+  await page.waitForTimeout(7200);
+  await expect(error).toBeVisible();
+});

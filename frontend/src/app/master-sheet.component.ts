@@ -20,6 +20,7 @@ import { missingFields, NewRow, newRowDefaults, operationDirection, RowPatch } f
 import { Shipment, STATUS, Supplier, OPERATIONS, MASTER_TYPES, masterOperationValue, masterStatusValue, supplierValues } from "./types";
 import { MasterPracticeService } from "./master-practice.service";
 import { IconComponent } from "./icon.component";
+import { AutoDismissDirective } from "./auto-dismiss.directive";
 import { ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { ColumnResizeHandleComponent } from "./column-resize-handle.component";
 import { CELL_FILL_PREFIX, defaultOwner, masterOptions, masterValue, shipmentValues } from "./master-layout";
@@ -100,7 +101,7 @@ const ROW_OVERSCAN = 6;
 @Component({
   selector: "master-sheet",
   standalone: true,
-  imports: [IconComponent, SheetInspectorComponent, SortHeaderComponent, ColumnValueFilterComponent, ColumnResizeHandleComponent],
+  imports: [IconComponent, AutoDismissDirective, SheetInspectorComponent, SortHeaderComponent, ColumnValueFilterComponent, ColumnResizeHandleComponent],
   templateUrl: "./master-sheet.component.html",
 })
 export class MasterSheetComponent implements OnDestroy {
@@ -249,6 +250,15 @@ export class MasterSheetComponent implements OnDestroy {
   saving = signal(false);
   error = signal("");
   notice = signal("");
+  // Rejected local actions are informational; keep save/transport failures inline.
+  readonly actionWarning = signal<{ message: string } | null>(null);
+  warn(message: string): void {
+    this.actionWarning.set({ message });
+  }
+  dismissWarning(refocus = false): void {
+    this.actionWarning.set(null);
+    if (refocus) this.focus();
+  }
   issues = signal<Record<string, string>>({});
   private readonly blocked = signal<ReadonlySet<string>>(new Set());
   readonly savedRows = computed(() => {
@@ -337,7 +347,7 @@ export class MasterSheetComponent implements OnDestroy {
     if (!this.canAppend() || this.saving()) return index < this.rows().length;
     const count = index - this.savedRows().length + 1;
     if (count > MAX_NEW_ROWS) {
-      this.error.set("Guarda las filas nuevas antes de agregar más. El límite por captura es de 20,000 filas.");
+      this.warn("Guarda las filas nuevas antes de agregar más. El límite por captura es de 20,000 filas.");
       return false;
     }
     if (count >= this.slots().length && this.slots().length < MAX_NEW_ROWS) {
@@ -1049,7 +1059,7 @@ export class MasterSheetComponent implements OnDestroy {
     const cut = this.cutRows();
     if (!cut) return;
     if (this.rows().slice(cut.start,cut.start+cut.count).some((r,i)=>r.id!==cut.ids[i])) {
-      this.cutRows.set(null); this.error.set("La selección cambió. Vuelve a cortar las filas."); return;
+      this.cutRows.set(null); this.warn("La selección cambió. Vuelve a cortar las filas."); return;
     }
     void this.rowAction("move",cut.start,cut.count,this.selectionBounds().top);
   }
@@ -1075,10 +1085,10 @@ export class MasterSheetComponent implements OnDestroy {
   }
   private async rowAction(action: RowAction, row: number, count: number, target?: number, targetOwner?: string) {
     if (!this.structureAllowed() || this.saving() || !this.commit()) {
-      this.error.set("Quita los filtros y el orden de columnas para modificar la estructura del master."); return;
+      this.warn("Quita los filtros y el orden de columnas para modificar la estructura del master."); return;
     }
-    if (this.dirtyCount()) { this.error.set("Guarda o descarta primero las ediciones pendientes."); return; }
-    if (count > 1000) { this.error.set("Selecciona hasta 1,000 filas por acción."); return; }
+    if (this.dirtyCount()) { this.warn("Guarda o descarta primero las ediciones pendientes."); return; }
+    if (count > 1000) { this.warn("Selecciona hasta 1,000 filas por acción."); return; }
     const all = this.orderedSlots();
     const records = this.rows().slice(row,row+count);
     const versions = Object.fromEntries(records.filter((r): r is Shipment=> !this.isNew(r) && !("values" in r))
@@ -1092,7 +1102,7 @@ export class MasterSheetComponent implements OnDestroy {
       }
     }
     if (action==="transfer" && !window.confirm("¿Mover las operaciones a otro master? Conservarán su referencia e historial y recibirán el SEC del destino.")) return;
-    this.saving.set(true); this.error.set(""); this.notice.set("");
+    this.saving.set(true); this.error.set(""); this.dismissWarning(); this.notice.set("");
     let transfer = false;
     try {
       const rows=await this.api.request<Shipment[]>(`/masters/${this.createOwner()}/row-actions`,"POST", {
@@ -1127,9 +1137,9 @@ export class MasterSheetComponent implements OnDestroy {
       !["reference_raw","master.sec","master.owner","company_code","business_unit","operation_code"].includes(c.key));
   }
   private moveCells(range: SheetSelection, target: Position) {
-    if (!this.canMoveCells(range)) {this.error.set("Mueve las filas completas para conservar su identificación. Las celdas SEC, Owner, Reference, empresa, BU y TYPE no se trasladan por separado."); return;}
+    if (!this.canMoveCells(range)) {this.warn("Mueve las filas completas para conservar su identificación. Las celdas SEC, Owner, Reference, empresa, BU y TYPE no se trasladan por separado."); return;}
     const {top,bottom,left,right}=range, h=bottom-top+1,w=right-left+1;
-    if (h*w>20000) {this.error.set("Selecciona un máximo de 20,000 celdas para mover.");return;}
+    if (h*w>20000) {this.warn("Selecciona un máximo de 20,000 celdas para mover.");return;}
     if (target.row>=top && target.row<=bottom && target.col>=left && target.col<=right) return;
     const cells: {row:number;col:number;value:string}[]=[];
     const values=this.rangeValues(range);
@@ -1150,26 +1160,26 @@ export class MasterSheetComponent implements OnDestroy {
         dest.col=target.col-w;
       }
     } else {
-      if(target.row+h>this.rows().length || target.col+w>this.columns().length){this.error.set("El rango no cabe en el destino.");return;}
+      if(target.row+h>this.rows().length || target.col+w>this.columns().length){this.warn("El rango no cabe en el destino.");return;}
       for(let r=target.row;r<target.row+h;r++)for(let c=target.col;c<target.col+w;c++)
         if(!(r>=top&&r<=bottom&&c>=left&&c<=right)&&this.value(this.rows()[r],this.columns()[c])){
-          this.error.set("El destino tiene datos. Suelta en la misma fila o columna para insertarlos sin sobrescribir.");return;
+          this.warn("El destino tiene datos. Suelta en la misma fila o columna para insertarlos sin sobrescribir.");return;
         }
       for(let r=top;r<=bottom;r++)for(let c=left;c<=right;c++)
         if(!(r>=target.row&&r<target.row+h&&c>=target.col&&c<target.col+w))cells.push({row:r,col:c,value:""});
     }
     for(let r=0;r<h;r++)for(let c=0;c<w;c++)cells.push({row:dest.row+r,col:dest.col+c,value:values[r][c]});
     if(cells.some(cell=>!this.canMoveCells({top:cell.row,bottom:cell.row,left:cell.col,right:cell.col}))){
-      this.error.set("El destino cruza columnas de identificación protegidas.");return;
+      this.warn("El destino cruza columnas de identificación protegidas.");return;
     }
-    if(cells.length>20000){this.error.set("El desplazamiento supera 20,000 celdas.");return;}
+    if(cells.length>20000){this.warn("El desplazamiento supera 20,000 celdas.");return;}
     const touched=new Set(cells.map(cell=>this.rows()[cell.row].id));
     const saved=cells.some(cell=>!this.isNew(this.rows()[cell.row]));
     const pending=cells.some(cell=>this.isNew(this.rows()[cell.row]));
     if(saved && (pending || Object.keys(this.pendingDrafts()).some(id=>id.startsWith("new-")))){
-      this.error.set("Para mover datos guardados, usa un destino guardado y guarda primero las filas nuevas. Para trasladar una operación a una fila vacía, mueve la fila completa.");return;
+      this.warn("Para mover datos guardados, usa un destino guardado y guarda primero las filas nuevas. Para trasladar una operación a una fila vacía, mueve la fila completa.");return;
     }
-    if(saved && touched.size>1000){this.error.set("Mueve un máximo de 1,000 filas por rango.");return;}
+    if(saved && touched.size>1000){this.warn("Mueve un máximo de 1,000 filas por rango.");return;}
     if(this.stage(cells)){
       this.atomicMovePending ||= saved;
       this.anchor.set(dest);this.active.set({row:dest.row+h-1,col:dest.col+w-1});
@@ -1468,7 +1478,7 @@ export class MasterSheetComponent implements OnDestroy {
       if (this.history.length > 100) this.history.shift();
       this.drafts.set(next);
     }
-    this.error.set("");
+    this.error.set(""); this.dismissWarning();
     this.notice.set("");
   }
   paintCells(color: string | null, palette: HTMLElement): void {
@@ -1476,11 +1486,11 @@ export class MasterSheetComponent implements OnDestroy {
     palette.hidePopover();
     const rows = this.rows(), columns = this.columns(), cells = this.range();
     if (cells.some(({ row }) => this.isNew(rows[row]))) {
-      this.error.set("Guarda las filas nuevas antes de aplicarles un color.");
+      this.warn("Guarda las filas nuevas antes de aplicarles un color.");
       return;
     }
     if (cells.some(({ row }) => this.blocked().has(rows[row].id))) {
-      this.error.set("Recarga las filas con errores antes de cambiar su color.");
+      this.warn("Recarga las filas con errores antes de cambiar su color.");
       return;
     }
     this.stageChanges(cells.map(({ row, col }) => {
@@ -1520,7 +1530,7 @@ export class MasterSheetComponent implements OnDestroy {
     if (event.key === "Escape") {
       event.preventDefault();
       this.editing.set(null);
-      this.error.set("");
+      this.error.set(""); this.dismissWarning();
       this.changeDetector.detectChanges();
       this.focus(true);
       return;
@@ -1686,7 +1696,7 @@ export class MasterSheetComponent implements OnDestroy {
       if (this.fullRows()) this.cutSelectedRows();
       else {
         const range=this.selectionBounds();
-        if(!this.canMoveCells(range)){this.error.set("Corta una fila completa para mover su identificación.");return;}
+        if(!this.canMoveCells(range)){this.warn("Corta una fila completa para mover su identificación.");return;}
         this.cellCut={range,ids:this.rows().slice(range.top,range.bottom+1).map(r=>r.id),values:this.rangeValues(range)};
         this.cutRows.set(null);this.notice.set("Celdas cortadas. Selecciona el destino y pulsa Ctrl+V.");
       }
@@ -1698,7 +1708,7 @@ export class MasterSheetComponent implements OnDestroy {
       else if(this.cellCut){
         const cut=this.cellCut;this.cellCut=undefined;
         if(this.rows().slice(cut.range.top,cut.range.bottom+1).some((r,i)=>r.id!==cut.ids[i])||
-          JSON.stringify(cut.values)!==JSON.stringify(this.rangeValues(cut.range)))this.error.set("El rango cambió. Vuelve a cortarlo.");
+          JSON.stringify(cut.values)!==JSON.stringify(this.rangeValues(cut.range)))this.warn("El rango cambió. Vuelve a cortarlo.");
         else this.moveCells(cut.range,this.active());
       }
       return;
@@ -1940,7 +1950,7 @@ export class MasterSheetComponent implements OnDestroy {
       if (start.col + width > this.columns().length)
         throw new Error("El pegado excede las columnas de este master.");
       if (!this.ensureSpace(start.row + height - 1)) {
-        if (!this.canAppend()) this.error.set("El pegado excede las filas de esta hoja.");
+        if (!this.canAppend()) this.warn("El pegado excede las filas de esta hoja.");
         return;
       }
       const cells = [];
@@ -2008,7 +2018,7 @@ export class MasterSheetComponent implements OnDestroy {
       this.forward.push(this.drafts());
       this.drafts.set(previous);
     }
-    this.error.set("");
+    this.error.set(""); this.dismissWarning();
     this.notice.set("");
   }
   redo(): void {
@@ -2019,7 +2029,7 @@ export class MasterSheetComponent implements OnDestroy {
       this.history.push(this.drafts());
       this.drafts.set(next);
     }
-    this.error.set("");
+    this.error.set(""); this.dismissWarning();
     this.notice.set("");
   }
   discard(): void {
@@ -2040,7 +2050,7 @@ export class MasterSheetComponent implements OnDestroy {
     this.history = [];
     this.forward = [];
     this.editing.set(null);
-    this.error.set("");
+    this.error.set(""); this.dismissWarning();
     this.notice.set("");
   }
   canLeave(): boolean {
@@ -2082,7 +2092,7 @@ export class MasterSheetComponent implements OnDestroy {
         }
         return {id,patch:{...values,expected_version:originals.get(id)?.row_version}};
       });
-      this.saving.set(true);this.error.set("");
+      this.saving.set(true);this.error.set(""); this.dismissWarning();
       try{
         const rows=await this.api.request<Shipment[]>("/masters/shipments/batch-patch","POST",{items});
         const updated=new Map(rows.map(r=>[r.id,r]));
@@ -2126,7 +2136,7 @@ export class MasterSheetComponent implements OnDestroy {
       if(this.structureAllowed() && position < this.orderedSlots().length) positions.set(slot.id,position+1);
     }
     this.saving.set(true);
-    this.error.set("");
+    this.error.set(""); this.dismissWarning();
     this.notice.set("");
     this.history = [];
     this.forward = [];
@@ -2244,7 +2254,7 @@ export class MasterSheetComponent implements OnDestroy {
       this.blocked.update(ids => new Set([...ids].filter(id => id !== row.id)));
       this.history = [];
       this.forward = [];
-      this.error.set("");
+      this.error.set(""); this.dismissWarning();
     } catch (error) {
       this.error.set(
         error instanceof Error ? error.message : "No se pudo recargar la fila.",

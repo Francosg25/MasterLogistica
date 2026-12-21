@@ -27,8 +27,8 @@
     </details>
   }
   </div>
-  @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
-  @if (notice()) { <p class="success" role="status">{{ notice() }}</p> }
+  @if (error()) { <p class="error" role="alert" animate.enter="feedback-enter" animate.leave="feedback-leave">{{ error() }}</p> }
+  @if (notice()) { <p class="success" role="status" animate.enter="feedback-enter" animate.leave="feedback-leave">{{ notice() }}</p> }
   @if (busy() && !notice()) { <p class="import-progress" role="status">Revisando el archivo…</p> }
   @if (preview(); as p) {
 

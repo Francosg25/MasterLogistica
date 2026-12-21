@@ -54,10 +54,11 @@
     </p>
   }
   @if (error()) {
-    <div class="error" role="alert">{{ error() }}</div>
+    <div class="error" role="alert" animate.enter="feedback-enter" animate.leave="feedback-leave">{{ error() }}</div>
   }
   @if (notice()) {
-    <div class="success" role="status">{{ notice() }}</div>
+    <div class="success" role="status" animate.enter="feedback-enter" animate.leave="feedback-leave"
+      [autoDismiss]="notice().toLowerCase().includes('pendiente') ? 0 : 8000" [dismissKey]="notice()" (expired)="notice.set('')">{{ notice() }}</div>
   }
   @let financeList = !reportOpen() && (section === 'provisions' || section === 'invoices' && canReadInvoices);
   <form class="finance-filters" [hidden]="importOpen()" [class.history-filters]="section === 'history'" [class.money-filters]="section !== 'history' && !reportOpen()" [class.demo-filters]="demo" [formGroup]="filters" (ngSubmit)="apply()"

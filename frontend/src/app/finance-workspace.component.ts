@@ -26,6 +26,7 @@ import { InvoiceReconcileBatchComponent } from "./invoice-reconcile-batch.compon
 import { ProvisionImportComponent, ProvisionImportResult } from "./provision-import.component";
 import { ReferenceActivityComponent } from "./reference-activity.component";
 import { IconComponent } from "./icon.component";
+import { AutoDismissDirective } from "./auto-dismiss.directive";
 import { ColumnResize, ColumnResizeHandleComponent } from "./column-resize-handle.component";
 import { ReferencePickerComponent } from "./reference-picker.component";
 import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
@@ -91,7 +92,7 @@ const unassignedLabels: Record<string, string> = {
 @Component({
   selector: "finance-workspace",
   standalone: true,
-  imports: [MonthlyReportComponent, ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, InvoiceReconcileBatchComponent, ProvisionImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
+  imports: [AutoDismissDirective, MonthlyReportComponent, ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, InvoiceReconcileBatchComponent, ProvisionImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
   templateUrl: "./finance-workspace.component.html",
 })
 export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {

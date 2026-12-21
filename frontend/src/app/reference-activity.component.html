@@ -40,10 +40,10 @@
       <p role="status">Cargando referencia…</p>
     }
     @if (error()) {
-      <p class="error" role="alert">{{ error() }}</p>
+      <p class="error" role="alert" animate.enter="feedback-enter" animate.leave="feedback-leave">{{ error() }}</p>
     }
     @if (notice()) {
-      <p class="success" role="status">{{ notice() }}</p>
+      <p class="success" role="status" animate.enter="feedback-enter" animate.leave="feedback-leave" [autoDismiss]="8000" [dismissKey]="notice()" (expired)="notice.set('')">{{ notice() }}</p>
     }
     @if (demo) {
       <p class="notice">Demostración · Movimientos ficticios.</p>

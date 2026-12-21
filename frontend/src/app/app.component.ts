@@ -13,6 +13,7 @@ import {
 } from "@angular/core";
 import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
 import { IconComponent, IconName } from "./icon.component";
+import { AutoDismissDirective } from "./auto-dismiss.directive";
 import { AnalyticsComponent } from "./analytics.component";
 import { InvoiceSelection } from "./analytics.types";
 import { masterValue, operationLabel, ownerLayout } from "./master-layout";
@@ -51,7 +52,7 @@ import {
     ReactiveFormsModule,
     WorkspaceHomeComponent,
     CommandSearchComponent,
-    IconComponent,
+    IconComponent, AutoDismissDirective,
     ShipmentEditorComponent,
     MasterSheetComponent,
     FinanceWorkspaceComponent,

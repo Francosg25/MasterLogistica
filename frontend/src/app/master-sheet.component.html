@@ -55,7 +55,7 @@
   <div class="sheet-tools">
     <button class="button secondary" type="button" (click)="toolsOpen.set(!toolsOpen())" [attr.aria-expanded]="toolsOpen()" aria-controls="sheet-tools-menu"><app-icon name="keyboard" />Herramientas</button>
     @if (toolsOpen()) {
-      <div id="sheet-tools-menu" class="sheet-tools-menu" (keydown.escape)="toolsOpen.set(false)">
+      <div id="sheet-tools-menu" class="sheet-tools-menu" animate.enter="menu-enter" animate.leave="menu-leave" (keydown.escape)="toolsOpen.set(false)">
         <button type="button" (click)="openFind()">Buscar celdas <kbd>Ctrl+F</kbd></button>
         <button type="button" (click)="openGoTo()">Ir a celda <kbd>Ctrl+G</kbd></button>
         <button type="button" (click)="sortActiveColumn()" [disabled]="saving()">Ordenar la columna seleccionada</button>
@@ -106,7 +106,7 @@
   </button>
 </div>
 @if (findOpen()) {
-  <div class="sheet-find" role="search" aria-label="Buscar celdas del master">
+  <div class="sheet-find" role="search" animate.enter="feedback-enter" animate.leave="feedback-leave" aria-label="Buscar celdas del master">
     <app-icon name="search" />
     <label class="sr-only" for="sheet-find-text">Buscar en toda la hoja</label>
     <input id="sheet-find-text" type="search" [value]="findText()" (input)="updateFind($any($event.target).value)" (keydown)="findKey($event)" placeholder="Buscar en toda la hoja…" maxlength="160" />
@@ -120,7 +120,16 @@
   <p class="sheet-access-reason">{{ readOnlyReason() }}</p>
 }
 @if (error()) {
-  <p class="error sheet-message" role="alert">{{ error() }}</p>
+  <p class="error sheet-message" role="alert" animate.enter="feedback-enter" animate.leave="feedback-leave">{{ error() }}</p>
+}
+@if (actionWarning(); as warning) {
+  <div class="error sheet-message sheet-action-warning"
+    animate.enter="toast-enter" animate.leave="toast-leave"
+    [autoDismiss]="7000" [dismissKey]="warning" (expired)="dismissWarning()">
+    <app-icon name="warning" aria-hidden="true" />
+    <span role="alert">{{ warning.message }}</span>
+    <button type="button" class="icon-button" aria-label="Cerrar aviso de la hoja" (click)="dismissWarning(true)"><app-icon name="close" /></button>
+  </div>
 }
 @for (row of problemRows(); track row.id) {
     <div class="row-issue">
@@ -201,7 +210,7 @@
   @if (goToError()) {
     <span class="sheet-cell-notice sheet-message sheet-address-error" id="sheet-address-error" role="alert">{{ goToError() }}</span>
   } @else if (notice()) {
-    <span class="sheet-cell-notice sheet-message" role="status" [title]="notice()">{{ notice() }}</span>
+    <span class="sheet-cell-notice sheet-message" role="status" [title]="notice()" animate.enter="feedback-enter" animate.leave="feedback-leave" [autoDismiss]="7000" [dismissKey]="notice()" (expired)="notice.set('')">{{ notice() }}</span>
   }
   @if (canFormatColumns()) {
     <button class="button subtle sheet-column-format-trigger" type="button"

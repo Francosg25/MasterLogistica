@@ -392,7 +392,7 @@
                 <span class="master-order-label" [title]="sortLabel()">Orden: {{ sortLabel() }} · {{ ordering().direction === 'asc' ? 'ascendente' : 'descendente' }}</span>
               }
               @if (notice()) {
-                <span class="master-notice" role="status" [title]="notice()">
+                <span class="master-notice" role="status" [title]="notice()" animate.enter="feedback-enter" animate.leave="feedback-leave" [autoDismiss]="8000" [dismissKey]="notice()" (expired)="notice.set('')">
                   <span>{{ notice() }}</span>
                   <button class="icon-button" aria-label="Cerrar aviso" (click)="notice.set('')">×</button>
                 </span>
