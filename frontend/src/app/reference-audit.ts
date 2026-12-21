@@ -20,11 +20,11 @@ export interface ReferenceIssue {
 
 const processes = new Set(["RM", "AF", "FG", "CR", "FA"]);
 const operations = new Set(["AE", "AI", "SE", "SI", "LI", "LE", "PI", "PE", "VI", "VE", "A3", "F4", "F5", "R1"]);
-const units = new Set(["M00", "M01", "M19", "M20", "M23", "M45", "M46", "M65"]);
+const units = new Set(["M00", "M01", "M19", "M20", "M23", "M45", "M46", "MCS", "M62", "","M65"]);
 const departments = new Set(["PRJ", "MAT", "QUA", "MAI", "HUM", "FIX", "RAW", "CTM", "SCR"]);
 // Historical masters also separate the consecutive number and operation with a single hyphen.
 const shape = /^([A-Z]{2})([0-9])-([0-9]+)-?([A-Z0-9]{2})([0-9]{2})-([A-Z0-9]+(?:[-/,]M[0-9]{2})*)(?:-([A-Z]{3}))?(.*)$/;
-const suffix = /^(?:\.[1-9][0-9]*)?(?:\.(?:DMR|PFA|CS[0-9]+))?$/;
+const suffix = /^(?:\.[1-9][0-9]*)?(?:\.(?:DMR|PFA|ARRASTRE|CS[0-9]+))?$/;
 const clean = (value: string) => value.normalize("NFKC").replace(/\s/gu, "").toUpperCase();
 
 export function referenceFormatIssues(value: string): string[] {
@@ -46,7 +46,7 @@ export function referenceFormatIssues(value: string): string[] {
   }
   if (new Set(members).size !== members.length) issues.push("La BU está repetida dentro de la referencia.");
   if (!department || !departments.has(department)) issues.push(department ? "Departamento no reconocido: " + department + "." : "Falta el departamento usuario.");
-  if (!suffix.test(ending)) issues.push("Distintivo no reconocido. Se admite .1, .2…, .DMR, .PFA o .CS seguido de números.");
+  if (!suffix.test(ending)) issues.push("Distintivo no reconocido. Se admite .1, .2…, .DMR, .PFA, .ARRASTRE o .CS seguido de números.");
   return issues;
 }
 
