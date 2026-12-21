@@ -22,7 +22,8 @@ const processes = new Set(["RM", "AF", "FG", "CR", "FA"]);
 const operations = new Set(["AE", "AI", "SE", "SI", "LI", "LE", "PI", "PE", "VI", "VE", "A3", "F4", "F5", "R1"]);
 const units = new Set(["M00", "M01", "M19", "M20", "M23", "M45", "M46", "M65"]);
 const departments = new Set(["PRJ", "MAT", "QUA", "MAI", "HUM", "FIX", "RAW", "CTM", "SCR"]);
-const shape = /^([A-Z]{2})([0-9])-([0-9]+)([A-Z0-9]{2})([0-9]{2})-([A-Z0-9]+(?:[-/,]M[0-9]{2})*)(?:-([A-Z]{3}))?(.*)$/;
+// Historical masters also separate the consecutive number and operation with a single hyphen.
+const shape = /^([A-Z]{2})([0-9])-([0-9]+)-?([A-Z0-9]{2})([0-9]{2})-([A-Z0-9]+(?:[-/,]M[0-9]{2})*)(?:-([A-Z]{3}))?(.*)$/;
 const suffix = /^(?:\.[1-9][0-9]*)?(?:\.(?:DMR|PFA|CS[0-9]+))?$/;
 const clean = (value: string) => value.normalize("NFKC").replace(/\s/gu, "").toUpperCase();
 
@@ -52,7 +53,8 @@ export function referenceFormatIssues(value: string): string[] {
 export function referenceDuplicateKey(value: string): string {
   const normalized = clean(value);
   const parts = shape.exec(normalized);
-  // Leading zeros in the sequence are presentation, not a new operation.
+  // Leading zeros and the optional hyphen after the sequence are presentation,
+  // not a new operation. This key is only for audit alerts, not financial matching.
   // Preserve BU, department and all movement/distinction suffixes.
   if (!parts || !suffix.test(parts[8])) return normalized;
   const [, process, analyst, sequence, operation, year, unit, department, ending] = parts;

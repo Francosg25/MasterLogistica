@@ -532,6 +532,7 @@ test("metrics demo splits shared BU and preserves the original invoice", () => {
 test("home shows per-master alert counters and a color-coded reference review dialog", async ({ page }) => {
   const deni = demoOwners.find(o => o.display_name === "DENI")!;
   const mag = demoOwners.find(o => o.display_name === "MAG")!;
+  const nat = demoOwners.find(o => o.display_name === "NAT")!;
   const valid = "RM3-0001SI26-M23-MAT";
   const records: ReferenceEntry[] = [
     { id: "deni-1", owner_id: deni.id, master: deni.display_name, reference: valid, sec: "10", row: 11 },
@@ -542,12 +543,14 @@ test("home shows per-master alert counters and a color-coded reference review di
     { id: "deni-6", owner_id: deni.id, master: deni.display_name, reference: "RM1-0041LI26-M19 / M45 /M23-MAT.1", sec: "15", row: 16 },
     { id: "mag-1", owner_id: mag.id, master: mag.display_name, reference: valid, sec: "3", row: 5 },
     { id: "mag-2", owner_id: mag.id, master: mag.display_name, reference: "RM1-0003XX26-M23-MAT", sec: "4", row: 6 },
+    { id: "nat-1", owner_id: nat.id, master: nat.display_name, reference: "RM5-0123-PI26-M46-MAI", sec: "8", row: 9 },
   ];
   await setup(page, { referenceEntries: records });
   const deniButton = page.getByRole("button", { name: "Ver avisos de DENI: 3", exact: true });
   await expect(deniButton).toHaveClass(/has-duplicates/);
   await expect(page.getByRole("button", { name: "Ver avisos de MAG: 2", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Ver avisos de ANDREA: 0", exact: true })).toHaveClass(/is-clear/);
+  await expect(page.getByRole("button", { name: "Ver avisos de NAT: 0", exact: true })).toHaveClass(/is-clear/);
   await deniButton.click();
   const dialog = page.getByRole("dialog", { name: "Avisos de DENI" });
   await expect(dialog).toBeVisible();
