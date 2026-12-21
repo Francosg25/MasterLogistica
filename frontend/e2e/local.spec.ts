@@ -41,8 +41,7 @@ test("local configuration creates and edits real records without corporate login
   await page.locator('td[data-row="0"][data-field="eta"]').click();
   await page.keyboard.type("27/10/2026");
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Guardar cambios", exact: false }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   // A fresh browser context has no localStorage/sessionStorage from the editing context.
   const context = await browser.newContext();
   const reopened = await context.newPage();
@@ -161,8 +160,8 @@ test("all identification cells and the detail form persist real corrections on t
     } else await page.keyboard.type(value);
     await page.keyboard.press("Enter");
   }
-  await page.getByRole("button", { name: "Guardar cambios" }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   const response = await page.request.get(`/api/v1/shipments/${before.id}`);
   const after = await response.json();
   expect(after).toMatchObject({ id: before.id, reference_raw: "REFERENCIA MANUAL DE PRUEBA", business_unit: "M19", operation_code: "R1", company_code: "MXT", service_category: "COMPLIANCE" });
@@ -207,8 +206,8 @@ test("manual master capture survives a new browser and preserves catalog links w
   await page.locator('td[data-row="0"][data-field="ship_date"]').dblclick();
   await page.getByLabel("Editar SHIP DATE", { exact: true }).fill("1-8-2025");
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Guardar cambios", exact: false }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   const path = `/api/v1/shipments/${before.id}`;
   const after = await (await page.request.get(path)).json();
   expect(after).toMatchObject({ id: before.id, reference_raw: before.reference_raw, ship_date: "2025-08-01", operation_code: values["operation_code"], status: values["status"], transport_mode: "LAND", direction: "I", carrier_broker_id: null, carrier_broker_name: values["carrier_broker_id"], shipping_line_id: null, shipping_line_name: values["shipping_line_id"] });
@@ -221,8 +220,8 @@ test("manual master capture survives a new browser and preserves catalog links w
   await reopened.locator('td[data-row="0"][data-field="carrier_broker_id"]').dblclick();
   await reopened.getByLabel("Editar Carrier / Broker", { exact: true }).fill("Proveedor local de ejemplo");
   await reopened.keyboard.press("Enter");
-  await reopened.getByRole("button", { name: "Guardar cambios", exact: false }).click();
-  await expect(reopened.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await reopened.keyboard.press("Control+s");
+  await expect(reopened.locator(".save-state")).toHaveText("Cambios guardados");
   const linked = await (await reopened.request.get(path)).json();
   expect(linked.carrier_broker_id).toBe("f0000000-0000-0000-0000-000000000003");
   expect(linked.carrier_broker_name).toBeNull();
@@ -282,8 +281,8 @@ test("each real master uses its Excel columns and its own create and edit form",
     await target.dblclick();
     await page.locator(".cell-input").fill(example.value + " editado");
     await page.keyboard.press("Enter");
-    await page.getByRole("button", { name: "Guardar cambios", exact: false }).click();
-    await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+    await page.keyboard.press("Control+s");
+    await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
     // Navigate past Z, back to the original first business column and keep the reference usable.
     await target.click();
     await page.keyboard.press("End");
@@ -675,8 +674,8 @@ test("inline rows persist with real SEC, inferred fields and generated reference
     await page.locator(".cell-input").selectOption("MXT");
     await page.keyboard.press("Enter");
     if (name === "DENI") await page.screenshot({path:"test-results/local/inline-deni.png"});
-    await page.getByRole("button", {name:/Guardar cambios/}).click();
-    await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+    await page.keyboard.press("Control+s");
+    await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
     const row = page.locator("tbody tr").filter({hasText:ref});
     await expect(row.locator('[data-field="master.sec"]')).toHaveText(/^\d+$/);
     await expect(row.locator('[data-field="master.owner"]')).toHaveText(analyst);
@@ -695,8 +694,8 @@ test("inline rows persist with real SEC, inferred fields and generated reference
   await page.locator(`td[data-row="${index}"][data-field="ship_date"]`).dblclick();
   await page.locator(".cell-input").fill("15/11/2025");
   await page.keyboard.press("Enter");
-  await page.getByRole("button", {name:/Guardar cambios/}).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await page.reload();
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
   await owner.selectOption({label: "NAT"});
@@ -757,12 +756,12 @@ test("each real master preloads 20,000 rows and optional fields persist empty", 
     await page.keyboard.press("Delete");
   }
   const post = page.waitForResponse(r => r.url().includes("/shipments?append_to_sheet=true") && r.request().method() === "POST");
-  await page.getByRole("button", {name:/Guardar cambios/}).click();
+  await page.keyboard.press("Control+s");
   const response = await post;
   expect(response.status()).toBe(201);
   const saved = await response.json();
   expect(saved).toMatchObject({reference_raw: "PREFILL-OPTIONAL-REAL", company_code:"", business_unit:null, operation_code:null, master_data:{sec:null,owner:null}});
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await page.reload();
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
   await selector.selectOption({label:"NAT"});
@@ -797,13 +796,13 @@ test("row menu inserts, fills, restores, moves and deletes without recreating re
   await expect(ref(0)).not.toContainText(initial!);
   await ref(0).click();await page.keyboard.type("ROW-ACTIONS-GAP");await page.keyboard.press("Enter");
   const post=page.waitForResponse(r=>r.url().includes("sheet_position=1")&&r.request().method()==="POST");
-  await page.getByRole("button",{name:"Guardar cambios",exact:false}).click();
+  await page.keyboard.press("Control+s");
   expect((await post).status()).toBe(201);
   await expect(ref(0)).toContainText("ROW-ACTIONS-GAP");
   await grid.locator('td[data-row="0"][data-field="master.sec"]').click();await page.keyboard.press("Delete");
   await grid.locator('td[data-row="0"][data-field="master.owner"]').click();await page.keyboard.press("Delete");
-  await page.getByRole("button",{name:"Guardar cambios",exact:false}).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await number(0).click({button:"right"});
   await menu.getByRole("menuitem",{name:"Recuperar SEC y Owner"}).click();
   await expect(grid.locator('td[data-row="0"][data-field="master.sec"]')).toHaveText(/^\d+$/);
@@ -850,9 +849,9 @@ test("dragging cell contents inserts and saves a complete range together", async
   await expect(origin(0)).toHaveText(second);
   await expect(origin(1)).toHaveText(first);
   const save=page.waitForResponse(r=>r.url().includes("/masters/shipments/batch-patch")&&r.request().method()==="POST");
-  await page.getByRole("button",{name:"Guardar cambios",exact:false}).click();
+  await page.keyboard.press("Control+s");
   expect((await save).status()).toBe(200);
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
 });
 
 test("Alt drag transfers a complete compatible row and opens the destination master",async({page})=>{
@@ -919,7 +918,7 @@ test("original master colors and personal column formatting persist independentl
   await expect(sec).toHaveCSS("background-color","rgb(211, 237, 194)");
   await expect(sec).toHaveCSS("color","rgb(36, 104, 36)");
   await panel.getByRole("button",{name:"Cerrar formato de columna"}).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await sec.click();
   await page.keyboard.press("Control+g");
   await page.getByLabel("Dirección de celda",{exact:true}).fill("B20000");
@@ -939,7 +938,7 @@ test("original master colors and personal column formatting persist independentl
   await panel.getByRole("button",{name:"Celdas de columna"}).click();
   await panel.getByRole("button",{name:"Restaurar celdas"}).click();
   await expect(sec).not.toHaveCSS("background-color","rgb(211, 237, 194)");
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
 });
 
 test("three header clicks restore the persisted master sheet order without changing records", async ({page}) => {
@@ -976,7 +975,7 @@ test("three header clicks restore the persisted master sheet order without chang
     await expect(cells).toHaveText(direction === "asc" ? [...references].sort() : direction === "desc" ? [...references].sort().reverse() : initial);
     if (direction) await expect(sort.locator("..")).toHaveAttribute("aria-sort", direction === "asc" ? "ascending" : "descending");
     else await expect(sort.locator("..")).not.toHaveAttribute("aria-sort");
-    await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+    await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   }
   expect(mutations).toEqual([]);
   await sort.click();

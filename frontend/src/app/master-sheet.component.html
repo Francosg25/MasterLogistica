@@ -2,14 +2,6 @@
   <div class="save-actions">
     @if (!readOnly()) {
       <button
-        class="button primary"
-        title="Guardar cambios · Ctrl+S"
-        (click)="save()"
-        [disabled]="saving() || (!dirtyCount() && !editing())"
-      >
-        <app-icon name="save" />{{ saving() ? "Guardando…" : "Guardar cambios" }}
-      </button>
-      <button
         class="button subtle"
         title="Deshacer · Ctrl+Z" aria-label="Deshacer"
         (click)="undo()"
@@ -21,20 +13,29 @@
       <button
         class="button subtle"
         (click)="discard()"
-        [disabled]="saving() || (!dirtyCount() && !editing())"
+        [disabled]="saving() || (!dirtyCount() && !editing() && !recoveryUnavailable())"
       >
         Descartar
       </button>
     }
-    @if (dirtyCount()) {
-      <button type="button" class="save-state pending" aria-label="Revisar cambios sin guardar"
-        [attr.aria-expanded]="inspector() === 'changes'" title="Revisar cambios antes de guardar"
-        [disabled]="saving()" (click)="toggleInspector('changes')">
-        <app-icon name="changes" />{{ cellCount() === 1 ? "1 celda sin guardar" : cellCount() + " celdas sin guardar" }}
+    @if (dirtyCount() && !saving()) {
+      <button type="button" class="save-state pending" [class.save-attention]="savePaused() || connectionLost()"
+        aria-label="Revisar cambios sin guardar"
+        [attr.aria-expanded]="inspector() === 'changes'" title="Revisar cambios pendientes · Ctrl+S para guardar ahora"
+        (click)="toggleInspector('changes')">
+        <app-icon name="changes" /><span role="status">{{ saveLabel() }}</span>
         <app-icon name="chevron" />
       </button>
     } @else {
-      <span class="save-state" role="status">{{ readOnly() ? "Solo lectura" : "Sin cambios pendientes" }}</span>
+      <span class="save-state autosave-state" [class.saving]="saving()" [class.saved]="!saving() && !readOnly() && !editing()"
+        role="status" aria-live="polite" title="Autoguardado · Ctrl+S para guardar ahora">
+        @if (saving()) { <app-icon class="autosave-spinner" name="refresh" /> }
+        @else if (!readOnly() && !editing()) { <app-icon name="check" /> }
+        {{ saveLabel() }}
+      </span>
+    }
+    @if (!readOnly() && dirtyCount() && savePaused() && !saving() && !connectionLost()) {
+      <button class="button subtle" type="button" (click)="save()" title="Reintentar los cambios que no tienen conflicto"><app-icon name="refresh" />Reintentar</button>
     }
   </div>
   @if (practice()) { <span class="practice-label">Práctica · Guardado local</span> }
@@ -89,7 +90,7 @@
           <div><dt>Copiar / cortar / pegar</dt><dd>Ctrl+C / Ctrl+X / Ctrl+V</dd></div>
           <div><dt>Mover selección</dt><dd>Arrastra el borde azul</dd></div>
           <div><dt>Acciones de fila</dt><dd>Clic derecho en número</dd></div>
-          <div><dt>Editar / guardar</dt><dd>F2 / Ctrl+S</dd></div>
+          <div><dt>Editar / guardar ahora</dt><dd>F2 / Ctrl+S</dd></div>
           <div><dt>Deshacer / rehacer</dt><dd>Ctrl+Z / Ctrl+Y</dd></div>
           @if (!workbookView()) {
             <div><dt>Detalle de referencia</dt><dd>Ctrl+Enter</dd></div>
@@ -118,6 +119,9 @@
 }
 @if (readOnly()) {
   <p class="sheet-access-reason">{{ readOnlyReason() }}</p>
+}
+@if (recoveryUnavailable()) {
+  <p class="error sheet-message" role="alert">No se pudo proteger el borrador en esta pestaña. No cierres ni recargues la página con cambios pendientes. <button type="button" class="button subtle" (click)="downloadRecovery()">Descargar borrador</button></p>
 }
 @if (error()) {
   <p class="error sheet-message" role="alert" animate.enter="feedback-enter" animate.leave="feedback-leave">{{ error() }}</p>

@@ -98,7 +98,7 @@ test("practice edits persist only in the browser, survive reopening and can be r
     }
     await page.keyboard.press("Enter");
   }
-  await page.getByRole("button", { name: "Guardar cambios", exact: false }).click();
+  await page.keyboard.press("Control+s");
   await expect(page.locator(".sheet-message")).toContainText("en este navegador");
   await page.reload();
   await page.getByText("Opciones de prueba", { exact: true }).click();
@@ -140,9 +140,9 @@ test("practice retains unsaved cells when browser storage cannot confirm the wri
       return setItem.call(this, key, value);
     };
   });
-  await page.getByRole("button", { name: "Guardar cambios", exact: false }).click();
+  await page.keyboard.press("Control+s");
   await expect(page.getByRole("alert")).toContainText("No se pudo guardar en este navegador");
-  await expect(page.locator(".save-state")).toContainText("1 celda sin guardar");
+  await expect(page.locator(".save-state")).toContainText("pendiente de revisión");
   await expect(page.locator('td[data-row="0"][data-field="origin"]')).toHaveText("Conservar este cambio");
 });
 
@@ -156,5 +156,5 @@ test("corrupted practice reports the problem and can recover without touching th
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Restablecer práctica", exact: true }).click();
   await expect(page.locator(".sheet-total")).toHaveText("96 operaciones");
-  await expect(page.getByRole("button", { name: "Guardar cambios", exact: false })).toBeDisabled();
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
 });

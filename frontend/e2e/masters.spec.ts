@@ -17,12 +17,12 @@ test("profile columns past Z paste and export with their real headers", async ({
   await pasteCells(page, 0, "master.weight", "100 kg\t40 HC\n200 kg\t20 DC");
   await expect(page.locator(".save-state")).toHaveText("4 celdas sin guardar");
   await expect(page.locator(".cell-address")).toHaveText("BA2");
-  await page.getByRole("button", { name: "Guardar cambios" }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
-  expect(requests.filter(req => req.method === "PATCH").map(req => req.body)).toEqual([
-    { expected_version: 1, master_data: { weight: "100 kg", container_type: "40 HC" } },
-    { expected_version: 1, master_data: { weight: "200 kg", container_type: "20 DC" } },
-  ]);
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  expect(requests.find(req => req.path === "/masters/shipments/batch-patch")?.body).toEqual({items: [
+    { id: "shipment-0", patch: { expected_version: 1, master_data: { weight: "100 kg", container_type: "40 HC" } } },
+    { id: "shipment-1", patch: { expected_version: 1, master_data: { weight: "200 kg", container_type: "20 DC" } } },
+  ]});
   const pending = page.waitForEvent("download");
   await page.getByRole("button", { name: "Exportar hoja CSV" }).click();
   const download = await pending, stream = await download.createReadStream();
@@ -59,19 +59,15 @@ test("customs appointments display and export Excel dates without losing notes",
   expect(csv).toContain(",Pendiente,");
 });
 
-test("changing a profile preserves pending edits when leaving is cancelled", async ({ page }) => {
-  await mock(page, { role: "SUPER_ADMIN", mixed: true, profiles: true, collapsed: true });
+test("changing a profile flushes pending edits before opening the next master", async ({ page }) => {
+  const requests = await mock(page, { role: "SUPER_ADMIN", mixed: true, profiles: true, collapsed: true });
   await pasteCells(page, 0, "master.vessel", "Buque sin guardar");
-  page.once("dialog", dialog => dialog.dismiss());
   const owner = page.getByLabel("Responsable del master", { exact: true });
-  await owner.selectOption("owner-5");
-  await expect(owner).toHaveValue("owner-1");
-  await expect(cell(page, 0, "master.vessel")).toHaveText("Buque sin guardar");
-  page.once("dialog", dialog => dialog.accept());
   await owner.selectOption("owner-5");
   await expect(cell(page, 0, "master.part_number")).toHaveCount(1);
   await expect(cell(page, 0, "master.vessel")).toHaveCount(0);
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  expect(requests.find(r => r.method === "PATCH")?.body).toMatchObject({master_data: {vessel: "Buque sin guardar"}});
   await page.getByRole("button", { name: "Nuevo embarque", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.locator(".profile-form")).toHaveAttribute("data-layout", "ALEXA");
@@ -140,8 +136,19 @@ async function mock(
     excelCells?: Shipment["excel_cells"][];
     referenceEntries?: ReferenceEntry[];
     allSourceWorkbooks?: boolean;
+    realAutosave?: boolean;
+    loseConfirmedResponse?: boolean;
   } = {},
 ) {
+  if (!options.realAutosave) {
+    // Legacy sheet interaction tests exercise the draft phase explicitly. Keep
+    // the debounce from racing assertions; autosave scenarios below use real time.
+    await page.addInitScript(() => {
+      const schedule = window.setTimeout.bind(window);
+      window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: any[]) =>
+        schedule(handler, timeout === 800 ? 60_000 : timeout, ...args)) as typeof window.setTimeout;
+    });
+  }
   let rows = options.empty
     ? []
     : Array.from({ length: options.count ?? 8 }, (_, i) => ({
@@ -171,6 +178,7 @@ async function mock(
     normalized_value: string;
   }[] = [];
   let pendingSaved = false;
+  let lostResponse = false;
   const pendingRow = {
     row: 7, sec: 103, reference: "SIN EMPRESA", status: "REVIEW",
     review_state: "NEEDS_ACTION",
@@ -250,7 +258,7 @@ async function mock(
         owner_id: options.profiles ? body.owner_id : "owner-1",
         reference_raw: options.profiles && body.reference_raw ? body.reference_raw : `RM1-0009${body.operation_code}26-M01-MAT`,
       };
-      rows = [row, ...rows];
+      rows = url.searchParams.has("append_to_sheet") ? [...rows, row] : [row, ...rows];
       return json(row, 201);
     }
     if (options.masterImport && path === "/shipments/imported-1/excel-source") {
@@ -259,15 +267,31 @@ async function mock(
         cells: [{ column: "A", header: "Nota", value: "Dato adicional de Excel", formula: false }],
       });
     }
+    const patchRow = (row: typeof rows[number], patch: Record<string, any>) => ({
+      ...row, ...patch, row_version: row.row_version + 1,
+      master_data: { ...row.master_data, ...patch.master_data },
+      cell_fills: { ...row.cell_fills, ...patch.cell_fills },
+    });
+    if (path === "/masters/shipments/batch-patch" && req.method() === "POST") {
+      const items = body.items as { id: string; patch: Record<string, any> }[];
+      if (options.networkFailure) return route.abort("failed");
+      if (items.some(item => options.conflict || options.conflictId === item.id ||
+          rows.find(row => row.id === item.id)?.row_version !== item.patch.expected_version))
+        return json({ detail: "Record changed" }, 409);
+      const updated = items.map(item => patchRow(rows.find(row => row.id === item.id)!, item.patch));
+      rows = rows.map(row => updated.find(item => item.id === row.id) ?? row);
+      return json(updated);
+    }
     if (path.startsWith("/shipments/") && path !== "/shipments/summary") {
       const id = path.split("/").pop(),
         row = rows.find((row) => row.id === id);
       if (req.method() === "PATCH") {
         if (options.networkFailure) return route.abort("failed");
-        if (options.conflict || options.conflictId === id)
+        if (options.conflict || options.conflictId === id || (body.expected_version !== undefined && row?.row_version !== body.expected_version))
           return json({ detail: "Record changed" }, 409);
-        const updated = { ...row, ...body, ...(options.profiles ? { master_data: { ...row?.master_data, ...body.master_data } } : {}), row_version: 2 };
+        const updated = patchRow(row!, body);
         rows = rows.map((r) => (r.id === id ? updated : r));
+        if (options.loseConfirmedResponse && !lostResponse) { lostResponse = true; return route.abort("failed"); }
         return json(updated);
       }
       return row ? json(row) : json({ detail: "Not found" }, 404);
@@ -411,7 +435,7 @@ test("the Excel worksheet preserves original sheet order, hidden rows and duplic
   await expect(excel.getByRole("rowheader")).toHaveText(["5", "6"]);
   await page.getByRole("button", { name: /Vista de operaciones/ }).click();
   await expect(page.getByRole("grid", { name: "Embarques del master" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Guardar cambios", exact: true })).toBeVisible();
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
 });
 
 test("filters and reset retain the selected master", async ({ page }) => {
@@ -461,8 +485,8 @@ test("reference search and column filters reach every row of the selected master
   await choices.getByRole("button", { name: "Aceptar" }).click();
   await expect(page.locator(".sheet-total")).toHaveText("1 de 1731 operaciones");
   await expect(cell(page, 0, "reference_raw")).toContainText("RM1-1700SI26-M01-MAT");
-  await page.getByRole("button", { name: /Guardar cambios/ }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   expect(requests.filter(req => req.method === "PATCH")).toEqual([
     expect.objectContaining({ path: "/shipments/shipment-0", body: { origin: "Editada antes de filtrar", expected_version: 1 } }),
   ]);
@@ -636,7 +660,7 @@ test("a large master scrolls, searches and edits as one continuous sheet", async
   await expect(cell(page, 1699, "reference_raw")).toBeInViewport();
   await pasteCells(page, 1699, "origin", "Origen de la fila 1700");
   await page.keyboard.press("Control+s");
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   expect(requests.find(req => req.method === "PATCH")).toMatchObject({ path: "/shipments/shipment-1699", body: { origin: "Origen de la fila 1700" } });
 
   await expect(cell(page, 1699, "origin")).toBeFocused();
@@ -780,7 +804,7 @@ test("typing in a selected cell edits text, dates and catalog values immediately
   await expect(page.locator(".save-state")).toContainText("4 celdas sin guardar");
   expect(requests.filter(r => r.method === "PATCH")).toHaveLength(0);
   await page.keyboard.press("Control+s");
-  await expect(page.locator(".save-state")).toContainText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toContainText("Cambios guardados");
   expect((await page.locator("tbody tr").first().boundingBox())!.y).toBe(firstRowTop);
   expect(requests.find(r => r.method === "PATCH")?.body).toEqual({
     sender: "Proveedor escrito directamente", ship_date: "2026-10-25", status: "DELIVERED",
@@ -804,7 +828,7 @@ test("date validation and Escape preserve the previous cell value", async ({ pag
   await cell(page, 0, "operation_code").click();
   await page.keyboard.type("XX");
   await page.keyboard.press("Escape");
-  await expect(page.locator(".save-state")).toContainText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toContainText("Cambios guardados");
   expect(requests.filter(r => r.method === "PATCH")).toHaveLength(0);
 });
 
@@ -886,9 +910,9 @@ test("sheet stages keyboard edits and saves only changed fields with row version
     "2 celdas sin guardar",
   );
   expect(requests.filter((r) => r.method === "PATCH")).toHaveLength(0);
-  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await page.keyboard.press("Control+s");
   await expect(page.locator(".save-state")).toContainText(
-    "Sin cambios pendientes",
+    "Cambios guardados",
   );
   expect(requests.find((r) => r.method === "PATCH")?.body).toEqual({
     sender: "Proveedor actualizado",
@@ -896,9 +920,9 @@ test("sheet stages keyboard edits and saves only changed fields with row version
     expected_version: 1,
   });
   await pasteCells(page, 0, "origin", "Saltillo, MX");
-  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await page.keyboard.press("Control+s");
   await expect(page.locator(".save-state")).toContainText(
-    "Sin cambios pendientes",
+    "Cambios guardados",
   );
   expect(
     requests.filter((r) => r.method === "PATCH")[1].body?.["expected_version"],
@@ -923,7 +947,7 @@ test("paste from Excel stages a rectangular range and undo restores it", async (
   await page.keyboard.press("Control+z");
   await expect(cell(page, 0, "ship_date")).toHaveText("01/10/2026");
   await expect(page.locator(".save-state")).toContainText(
-    "Sin cambios pendientes",
+    "Cambios guardados",
   );
   expect(requests.filter((r) => r.method === "PATCH")).toHaveLength(0);
 });
@@ -941,7 +965,7 @@ test("invalid dates, catalog values and oversized pastes do not partially stage 
   await pasteCells(page, 7, "comments", "A\tB");
   await expect(page.getByRole("alert")).toContainText("excede");
   await expect(page.locator(".save-state")).toContainText(
-    "Sin cambios pendientes",
+    "Cambios guardados",
   );
 });
 
@@ -974,74 +998,39 @@ test("422 responses show the server validation detail", async ({ page }) => {
       : route.fallback(),
   );
   await pasteCells(page, 0, "sender", "Proveedor corregido");
-  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await page.keyboard.press("Control+s");
   await expect(page.getByRole("alert")).toContainText("El campo de prueba no es válido.");
 });
 
-test("partial save preserves failed rows and prevents retrying a stale version", async ({
-  page,
-}) => {
+test("a conflicting batch preserves every draft and does not overwrite the server", async ({page}) => {
   const requests = await mock(page, { conflictId: "shipment-1" });
   await pasteCells(page, 0, "sender", "Proveedor A\nProveedor B\nProveedor C");
-  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await page.keyboard.press("Control+s");
   await expect(page.getByRole("alert")).toContainText("conflicto");
-  await expect(page.locator(".save-state")).toContainText(
-    "2 celdas sin guardar",
-  );
-  await expect(cell(page, 0, "sender")).not.toHaveClass(/dirty-cell/);
+  await expect(page.locator(".save-state")).toContainText("pendiente de revisión");
+  await expect(cell(page, 0, "sender")).toHaveClass(/dirty-cell/);
   await expect(cell(page, 1, "sender")).toHaveText("Proveedor B");
-  await page.getByRole("button", { name: "Guardar cambios" }).click();
-  await expect(page.locator(".save-state")).toContainText(
-    "1 celda sin guardar",
-  );
-  expect(
-    requests.filter(
-      (r) => r.method === "PATCH" && r.path.endsWith("shipment-1"),
-    ),
-  ).toHaveLength(1);
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Recargar fila" }).click();
-  await expect(cell(page, 1, "sender")).toHaveText("Suministros Norte");
-  await expect(page.locator(".save-state")).toContainText(
-    "Sin cambios pendientes",
-  );
+  await page.keyboard.press("Control+s");
+  expect(requests.filter(r => r.path === "/masters/shipments/batch-patch")).toHaveLength(1);
+  await expect(page.getByRole("button", {name:"Recargar fila"})).toHaveCount(3);
 });
 
-test("unconfirmed network writes are retained and not submitted twice", async ({
-  page,
-}) => {
-  const requests = await mock(page, { networkFailure: true });
-  await pasteCells(page, 0, "origin", "Saltillo");
-  await page.getByRole("button", { name: "Guardar cambios" }).click();
-  await expect(page.getByRole("alert")).toContainText("sin confirmar");
-  await page.getByRole("button", { name: "Guardar cambios" }).click();
-  expect(requests.filter((r) => r.method === "PATCH")).toHaveLength(1);
-  await expect(cell(page, 0, "origin")).toHaveText("Saltillo");
-  await expect(
-    page.getByRole("button", { name: "Recargar fila" }),
-  ).toBeVisible();
-});
-
-test("pending edits survive scrolling, a canceled refresh and a canceled master switch", async ({
-  page,
-}) => {
-  await mock(page, { role: "SUPER_ADMIN", count: 55, mixed: true });
+test("an offline draft survives scrolling and prevents a master switch", async ({ page }) => {
+  await mock(page, { role: "SUPER_ADMIN", count: 55, mixed: true, realAutosave: true });
+  await page.context().setOffline(true);
   await pasteCells(page, 0, "origin", "Cambio pendiente");
-  page.on("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("region", { name: "Hoja del master" }).evaluate(el => { el.scrollTop = el.scrollHeight; });
   await expect(cell(page, 54, "origin")).toBeInViewport();
-  await expect(page.locator(".save-state")).toHaveText("1 celda sin guardar");
+  await expect(page.locator(".save-state")).toContainText("Sin conexión");
   await page.keyboard.press("Control+Home");
   await expect(cell(page, 0, "origin")).toHaveText("Cambio pendiente");
   await page.getByRole("button", { name: "Actualizar", exact: true }).click();
   await expect(cell(page, 0, "origin")).toHaveText("Cambio pendiente");
-  await page
-    .getByLabel("Responsable del master", { exact: true })
-    .selectOption("owner-2");
-  await expect(
-    page.getByLabel("Responsable del master", { exact: true }),
-  ).toHaveValue("owner-1");
+  await page.getByLabel("Responsable del master", { exact: true }).selectOption("owner-2");
+  await expect(page.getByLabel("Responsable del master", { exact: true })).toHaveValue("owner-1");
   await expect(cell(page, 0, "origin")).toHaveText("Cambio pendiente");
+  await page.context().setOffline(false);
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
 });
 
 test("read-only roles cannot stage or submit spreadsheet changes", async ({
@@ -1100,7 +1089,7 @@ test("cell actions support touch editing, Escape and save without leaving the ed
     .fill("Proveedor final");
   await page.keyboard.press("Control+s");
   await expect(page.locator(".save-state")).toContainText(
-    "Sin cambios pendientes",
+    "Cambios guardados",
   );
   await expect
     .poll(() => requests.filter((r) => r.method === "PATCH").length)
@@ -1275,10 +1264,10 @@ test("every master column allows editing and a pasted reference identity survive
   await pasteCells(page, 0, "reference_raw", "REFERENCIA MANUAL 2026\tProgramado\tM46\tR1\tMXT");
   await expect(page.locator(".save-state")).toContainText("5 celdas sin guardar");
   await cell(page, 0, "business_unit").dblclick();
-  await expect(page.getByLabel("Editar BU", { exact: true }).locator("option")).toHaveText(["Selecciona una BU", "M00", "M01", "M19", "M20", "M23", "M45", "M46", "M65"]);
+  await expect(page.getByLabel("Editar BU", { exact: true }).locator("option")).toHaveText(["Sin asignar", "M00", "M01", "M19", "M20", "M23", "M45", "M46", "M65"]);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Guardar cambios" }).click();
-  await expect(page.locator(".save-state")).toContainText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toContainText("Cambios guardados");
   expect(requests.find(r => r.method === "PATCH")?.body).toEqual({
     reference_raw: "REFERENCIA MANUAL 2026", status: "PLANNED", business_unit: "M46", operation_code: "R1", company_code: "MXT", expected_version: 1,
   });
@@ -1296,8 +1285,8 @@ test("shipment detail edits reference and all identification fields instead of s
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Referencia", { exact: true }).fill("REFERENCIA DEL DETALLE");
   await dialog.getByLabel("Empresa", { exact: true }).selectOption("MXG");
-  await dialog.getByLabel("Business unit *", { exact: true }).selectOption("M19");
-  await dialog.getByLabel("Tipo de operación *", { exact: true }).selectOption("AI");
+  await dialog.getByLabel("Business unit", { exact: true }).selectOption("M19");
+  await dialog.getByLabel("Tipo de operación", { exact: true }).selectOption("AI");
   await dialog.getByLabel("Proceso *", { exact: true }).selectOption("AF");
   await dialog.getByLabel("Departamento", { exact: true }).selectOption("FIX");
   await dialog.getByLabel("Año de operación *", { exact: true }).fill("2027");
@@ -1326,8 +1315,8 @@ test("operation dropdown and manual status and suppliers save and refresh", asyn
     await page.locator(".cell-input").press("Enter");
   }
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await page.getByRole("button", { name: "Guardar cambios", exact: false }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   expect(requests.find(r => r.method === "PATCH")?.body).toEqual({
     operation_code: "LI", status: "On Water-Loaded",
     carrier_broker_id: null, carrier_broker_name: "Agente manual de prueba",
@@ -1344,8 +1333,8 @@ test("operation dropdown and manual status and suppliers save and refresh", asyn
   await cell(page, 0, "status").dblclick();
   await page.getByLabel("Editar Estado", { exact: true }).fill("");
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Guardar cambios", exact: false }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   expect(requests.filter(r => r.method === "PATCH").at(-1)?.body?.["status"]).toBe("");
 });
 
@@ -1353,7 +1342,7 @@ test("shipment detail uses operation choices and accepts manual state and suppli
   const requests = await mock(page);
   await page.locator(".reference-link").first().click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Tipo de operación *", { exact: true }).selectOption("VI");
+  await dialog.getByLabel("Tipo de operación", { exact: true }).selectOption("VI");
   await dialog.getByLabel("Estado", { exact: true }).fill("En despacho");
   await dialog.getByLabel("Carrier / Agente aduanal", { exact: true }).fill("Agente temporal de prueba");
   await dialog.getByLabel("Naviera", { exact: true }).fill("Naviera temporal de prueba");
@@ -1405,8 +1394,8 @@ test("SEC can be cleared while choice cells support dropdown edits and validated
     await page.locator(".cell-input").selectOption(value);
     await page.keyboard.press("Enter");
   }
-  await page.getByRole("button", { name: "Guardar cambios", exact: false }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   expect(requests.find(request => request.method === "PATCH")?.body).toEqual({
     master_data: { sec: null, owner: "Titular de prueba", currency: "USD", io: "O" }, company_code: "MXT", operation_code: "AE", expected_version: 1,
   });
@@ -1471,19 +1460,19 @@ test("cell fill is saved for a selected range and follows undo and redo", async 
   await expect(second).not.toHaveCSS("background-color", yellow);
   await page.getByRole("button", { name: "Rehacer", exact: true }).click();
   await expect(first).toHaveCSS("background-color", yellow);
-  await page.getByRole("button", { name: /Guardar cambios/ }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
-  expect(requests.filter(req => req.method === "PATCH").map(req => req.body)).toEqual([
-    { expected_version: 1, cell_fills: { reference_raw: "#fff2b3" } },
-    { expected_version: 1, cell_fills: { reference_raw: "#fff2b3" } },
-  ]);
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  expect(requests.find(req => req.path === "/masters/shipments/batch-patch")?.body).toEqual({items: [
+    { id: "shipment-0", patch: { expected_version: 1, cell_fills: { reference_raw: "#fff2b3" } } },
+    { id: "shipment-1", patch: { expected_version: 1, cell_fills: { reference_raw: "#fff2b3" } } },
+  ]});
   await first.click();
   await paint.click();
   await palette.getByRole("button", { name: "Sin relleno" }).click();
   await expect(first).not.toHaveCSS("background-color", yellow);
   await expect(second).toHaveCSS("background-color", yellow);
-  await page.getByRole("button", { name: /Guardar cambios/ }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   expect(requests.filter(req => req.method === "PATCH").at(-1)?.body).toEqual({
     expected_version: 2, cell_fills: { reference_raw: null },
   });
@@ -1616,18 +1605,13 @@ test("Go to cell uses the source letter and jumps to a distant row", async ({ pa
   await expect(cell(page, 54, "master.vessel")).toBeFocused();
 });
 
-test("sorting from a master header respects pending edits and the current filter", async ({ page }) => {
+test("sorting from a master header flushes pending edits and preserves the filter", async ({ page }) => {
   const requests = await mock(page, { profiles: true, collapsed: true });
   await pasteCells(page, 0, "origin", "Pendiente");
   const sort = page.getByRole("button", { name: "Ordenar por Origin", exact: true });
-  page.once("dialog", dialog => dialog.dismiss());
-  await sort.click();
-  await expect(cell(page, 0, "origin")).toHaveText("Pendiente");
-  expect(requests.filter(r => r.query.has("sort_by"))).toHaveLength(0);
-  page.once("dialog", dialog => dialog.accept());
   await sort.click();
   await expect(sort.locator("..")).toHaveAttribute("aria-sort", "ascending");
-  await expect(cell(page, 0, "origin")).toBeFocused();
+  expect(requests.find(r => r.method === "PATCH")?.body).toMatchObject({origin:"Pendiente"});
   const query = requests.filter(r => r.path === "/masters/shipments").at(-1)!.query;
   expect(Object.fromEntries(query)).toMatchObject({ owner_id: "owner-1", sheet: "true", sort_by: "origin", sort_direction: "asc" });
 });
@@ -1667,7 +1651,7 @@ test("Enter moves down without editing and navigation can continue below the las
   for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowDown");
   await expect(cell(page, 7, "master.sec")).toBeFocused();
   await expect(page.locator(".sheet-total")).toHaveText("1 operación");
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await page.keyboard.press("Control+End");
   await expect(page.locator('td[data-row="0"].active-cell')).toBeFocused();
   expect(requests.filter(r => r.path === "/shipments")).toHaveLength(0);
@@ -1679,7 +1663,7 @@ test("Excel paste extends the grid, validates the batch and saves in sheet order
   await pasteCells(page, 1, "reference_raw", refs.join("\r\n"));
   await expect(cell(page, 5, "reference_raw")).toHaveText(refs[4]);
   await page.keyboard.press("Control+z");
-  await expect(page.locator(".save-state")).toContainText("Sin cambios");
+  await expect(page.locator(".save-state")).toContainText("Cambios guardados");
   await page.keyboard.press("Control+y");
   expect(requests.filter(r => r.path === "/shipments")).toHaveLength(0);
   await cell(page, 1, "company_code").click();
@@ -1691,7 +1675,7 @@ test("Excel paste extends the grid, validates the batch and saves in sheet order
     el.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles: true, cancelable: true}));
   });
   await page.keyboard.press("Control+s");
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await expect(page.locator(".sheet-total")).toHaveText("6 operaciones");
   const bodies = requests.filter(r => r.path === "/shipments").map(r => r.body);
   expect(bodies).toEqual(refs.map(reference_raw => ({
@@ -1723,7 +1707,7 @@ test("content bar edits, validates, cancels and submits the active cell", async 
   await expect(page.getByRole("alert")).toContainText("Fecha de embarque");
   await bar.fill("02/12/2026");
   await bar.press("Control+s");
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   expect(requests.find(r => r.method === "PATCH")?.body).toEqual({ expected_version: 1, origin: "Puerto de Veracruz", ship_date: "2026-12-02" });
 });
 
@@ -1756,10 +1740,9 @@ test("uncertain inline creation cannot be retried blindly", async ({page}) => {
   await page.route("**/api/v1/shipments?append_to_sheet=true", route => { posts++; return route.abort(); });
   await pasteCells(page, 0, "reference_raw", "RM3-0050SI26-M01");
   await pasteCells(page, 0, "company_code", "MXG");
-  const save = page.getByRole("button", {name:/Guardar cambios/});
-  await save.click();
+  await page.keyboard.press("Control+s");
   await expect(page.getByRole("alert")).toContainText("Guardado sin confirmar");
-  await save.click();
+  await page.keyboard.press("Control+s");
   await expect(cell(page, 0, "reference_raw")).toHaveText("RM3-0050SI26-M01");
   expect(posts).toBe(1);
 });
@@ -1803,7 +1786,6 @@ test("inline partial saves retain rejected rows and only retry unsaved shipments
   await page.keyboard.press("Control+s");
   await expect(page.getByRole("alert")).toContainText("Fila 2 · La referencia ya pertenece");
   await expect(page.locator(".sheet-total")).toHaveText("1 operación");
-  await expect(cell(page, 1, "reference_raw")).toBeFocused();
   await pasteCells(page, 1, "reference_raw", "RM3-0004SI26-M19");
   await page.keyboard.press("Control+s");
   await expect(page.locator(".sheet-total")).toHaveText("2 operaciones");
@@ -1822,8 +1804,9 @@ test("column fit, today shortcut and draft clearing work without saving", async 
   await page.keyboard.press("Control+;");
   await expect(cell(page, 8, "ship_date")).toHaveText(/\d\d\/\d\d\/20\d\d/);
   await page.keyboard.press("Shift+Space");
+  page.once("dialog", dialog => dialog.accept());
   await page.keyboard.press("Delete");
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   expect(requests.filter(r => r.path === "/shipments")).toHaveLength(0);
 });
 
@@ -1890,13 +1873,13 @@ test("home counters reflect saved edits without adding warnings to the sheet", a
   await pasteCells(page, 1, "reference_raw", "REFERENCIA MANUAL");
   await expect(page.locator(".reference-warning-mark, .reference-review-toggle, .sheet-reference-notice")).toHaveCount(0);
   await page.getByRole("button", { name: "Deshacer", exact: true }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await home.click();
   await expect(page.getByRole("button", { name: "Ver avisos de Analista de prueba: 0", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Abrir master de Analista de prueba", exact: true }).click();
   await pasteCells(page, 1, "reference_raw", "REFERENCIA MANUAL");
-  await page.getByRole("button", {name:"Guardar cambios"}).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await home.click();
   await page.getByRole("button", { name: "Ver avisos de Analista de prueba: 1", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Avisos de Analista de prueba" })).toContainText("REFERENCIA MANUAL");
@@ -1955,7 +1938,7 @@ test("TYPE and Owner preserve imported cells, accept Excel and Spanish names and
   await cell(page, 0, "operation_code").dblclick();
   await expect(page.locator(".cell-input")).toHaveValue("SI");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await pasteCells(page, 2, "reference_raw", "RM-A-160-SI26-M46-L\nFG1-0018LE26-M01-MAT.1.PFA");
   await expect(cell(page, 2, "business_unit")).toHaveText("M46");
   await expect(cell(page, 2, "operation_code")).toHaveText("SEA IMPO");
@@ -1968,8 +1951,8 @@ test("TYPE and Owner preserve imported cells, accept Excel and Spanish names and
   const csv = readFileSync(await download.path(), "utf8");
   expect(csv).toContain(",MXG,M19,AIR IMPO,");
   expect(csv).toContain(",MXT,M01,SEA EXPO,");
-  await page.getByRole("button", {name:/Guardar cambios/}).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   expect(requests.filter(req => req.method === "POST" && req.path === "/shipments").map(req => req.body)).toMatchObject([
     {reference_raw: "RM-A-160-SI26-M46-L", business_unit: "M19", operation_code: "AI", reference_year: 2026},
     {reference_raw: "FG1-0018LE26-M01-MAT.1.PFA", business_unit: "M01", operation_code: "SE", department_code: "MAT"},
@@ -2023,8 +2006,8 @@ test("review a filtered change and restore one value without losing other edits"
   await expect(changes).toContainText("100 kg");
   await page.getByRole("button", { name: "Rehacer", exact: true }).click();
   await expect(changes).not.toContainText("100 kg");
-  await page.getByRole("button", { name: "Guardar cambios" }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   expect(requests.filter(req => req.method === "PATCH").map(req => req.body)).toEqual([
     { expected_version: 1, master_data: { container_type: "40 HC" } },
   ]);
@@ -2063,7 +2046,7 @@ test("selecting a multiple of the copied block repeats it and undo restores the 
   await expect(cell(page, 2, "master.weight")).toHaveText("20 kg");
   await expect(cell(page, 3, "master.container_type")).toHaveText("40 HC");
   await page.keyboard.press("Control+z");
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await page.keyboard.press("Control+y");
   await expect(page.locator(".save-state")).toHaveText("8 celdas sin guardar");
 });
@@ -2105,7 +2088,7 @@ test("twenty thousand prefilled rows are virtual, editable and save only capture
   expect(await grid.locator("tbody tr[aria-rowindex]").count()).toBeLessThan(60);
   await page.keyboard.press("Delete");
   await expect(cell(page, 19999, "master.sec")).toHaveText("");
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await cell(page, 19999, "master.owner").click();
   await page.keyboard.press("Delete");
   await pasteCells(page, 19999, "reference_raw", "FG1-0067LE26-M19-MAT");
@@ -2114,8 +2097,8 @@ test("twenty thousand prefilled rows are virtual, editable and save only capture
   await cell(page, 19999, "operation_code").click();
   await page.keyboard.press("Delete");
   await expect(page.getByRole("button", { name: /Ir al dato faltante/ })).toHaveCount(0);
-  await page.getByRole("button", { name: /Guardar cambios/ }).click();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   const posts = requests.filter(req => req.path === "/shipments" && req.method === "POST");
   expect(posts).toHaveLength(1);
   expect(posts[0].body).toMatchObject({
@@ -2126,21 +2109,15 @@ test("twenty thousand prefilled rows are virtual, editable and save only capture
   await expect(page.locator(".sheet-total")).toHaveText("9 operaciones");
 });
 
-test("quick guide routes by task and honors unsaved changes", async ({ page }) => {
-  await mock(page, { profiles: true, collapsed: true });
+test("quick guide saves pending changes before navigating away", async ({ page }) => {
+  const requests = await mock(page, { profiles: true, collapsed: true });
   await pasteCells(page, 0, "master.weight", "70 kg");
-  const help = page.getByRole("button", { name: "Guía rápida" });
+  await page.getByRole("button", { name: "Guía rápida" }).click();
   const guide = page.getByRole("region", { name: "Guía rápida" });
-  await help.click();
   await expect(guide).toContainText("Ctrl+S");
-  page.once("dialog", dialog => dialog.dismiss());
-  await guide.getByRole("button", { name: /Ver mis masters/ }).click();
-  await expect(cell(page, 0, "master.weight")).toHaveText("70 kg");
-  await expect(page.locator(".save-state")).toHaveText("1 celda sin guardar");
-  await page.getByRole("button", { name: "Deshacer", exact: true }).click();
-  await help.click();
   await guide.getByRole("button", { name: /Ver mis masters/ }).click();
   await expect(page.getByRole("heading", { name: "Masters", exact: true })).toBeVisible();
+  expect(requests.find(r => r.method === "PATCH")?.body).toMatchObject({master_data:{weight:"70 kg"}});
 });
 
 test("copy above, color review and save from the panel keep just the intended cells", async ({ page }) => {
@@ -2159,7 +2136,7 @@ test("copy above, color review and save from the panel keep just the intended ce
   await expect(cell(page, 1, "master.weight")).toHaveText("");
   await expect(cell(page, 1, "master.weight")).not.toHaveCSS("background-color", "rgb(255, 242, 179)");
   await panel.getByRole("searchbox").press("Control+s");
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   expect(requests.filter(req => req.method === "PATCH").map(req => req.body)).toEqual([
     { expected_version: 1, master_data: { weight: "120 kg" } },
   ]);
@@ -2216,7 +2193,7 @@ test("rejected cell moves show an animated warning that expires without shifting
   const after = await view.boundingBox();
   expect(after!.y).toBe(before!.y);
   expect(after!.height).toBe(before!.height);
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   // Listen for the real exit animation rather than race its short duration.
   const exit = warning.evaluate(el => new Promise<string>(resolve => {
     el.addEventListener("animationstart", (event: AnimationEvent) => {
@@ -2235,7 +2212,7 @@ test("rejected cell moves show an animated warning that expires without shifting
   await warning.getByRole("button",{name:"Cerrar aviso de la hoja"}).click();
   await expect(warning).toHaveCount(0);
   await expect(cell(page, 0, "reference_raw")).toBeFocused();
-  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
 });
 
 test("reduced motion still dismisses action warnings while keeping validation errors visible", async ({page}) => {
@@ -2253,4 +2230,129 @@ test("reduced motion still dismisses action warnings while keeping validation er
   await expect(error).toContainText("No se permite asignar un SEC manualmente");
   await page.waitForTimeout(7200);
   await expect(error).toBeVisible();
+});
+
+test("autosave batches cells, preserves undo after confirmation and redoes with fresh versions", async ({page}) => {
+  const requests = await mock(page, {profiles:true, collapsed:true, realAutosave:true});
+  await expect(page.getByRole("button", {name:"Guardar cambios", exact:true})).toHaveCount(0);
+  await pasteCells(page, 0, "origin", "AUTO UNO\nAUTO DOS");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  const batches = () => requests.filter(r => r.path === "/masters/shipments/batch-patch");
+  expect(batches()).toHaveLength(1);
+  expect(batches()[0].body).toMatchObject({items:[
+    {id:"shipment-0",patch:{origin:"AUTO UNO",expected_version:1}},
+    {id:"shipment-1",patch:{origin:"AUTO DOS",expected_version:1}},
+  ]});
+  await page.keyboard.press("Control+z");
+  await expect(cell(page,0,"origin")).not.toHaveText("AUTO UNO");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  expect(batches()).toHaveLength(2);
+  expect(batches()[1].body).toMatchObject({items:[
+    {id:"shipment-0",patch:{expected_version:2}},
+    {id:"shipment-1",patch:{expected_version:2}},
+  ]});
+  await page.keyboard.press("Control+y");
+  await expect(cell(page,0,"origin")).toHaveText("AUTO UNO");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  expect(batches()).toHaveLength(3);
+  expect(batches()[2].body).toMatchObject({items:[
+    {id:"shipment-0",patch:{expected_version:3}},
+    {id:"shipment-1",patch:{expected_version:3}},
+  ]});
+});
+
+test("autosave waits until the active editor is committed", async ({page}) => {
+  const requests = await mock(page,{realAutosave:true,collapsed:true});
+  await cell(page,0,"origin").dblclick();
+  await page.locator(".cell-input").fill("Captura activa");
+  await page.waitForTimeout(1100);
+  expect(requests.filter(r=>r.method==="PATCH")).toHaveLength(0);
+  await page.locator(".cell-input").press("Enter");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  expect(requests.filter(r=>r.method==="PATCH")).toHaveLength(1);
+});
+
+test("autosave recovers a network failure on existing rows with the original version",async({page})=>{
+  const requests=await mock(page,{realAutosave:true,collapsed:true});
+  await page.route("**/api/v1/shipments/shipment-0", route=>{
+    if(route.request().method()==="PATCH")return route.abort("failed");
+    return route.fallback();
+  },{times:1});
+  await pasteCells(page,0,"origin","Reintento seguro");
+  await expect(page.getByRole("alert")).toContainText("se reintentará");
+  await expect(cell(page,0,"origin")).toHaveText("Reintento seguro");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados",{timeout:10000});
+  expect(requests.filter(r=>r.method==="PATCH")).toHaveLength(1);
+  expect(requests.find(r=>r.method==="PATCH")?.body).toMatchObject({expected_version:1,origin:"Reintento seguro"});
+});
+
+test("autosave recovers an unsent draft after reloading the same tab",async({page})=>{
+  const requests=await mock(page,{realAutosave:true,collapsed:true});
+  await page.context().setOffline(true);
+  await pasteCells(page,0,"origin","Recuperación de borrador");
+  await expect(page.locator(".save-state")).toContainText("Sin conexión");
+  await expect.poll(()=>page.evaluate(()=>Object.keys(sessionStorage).some(k=>k.startsWith("masterlogistica.sheet-draft.v1:") && sessionStorage.getItem(k)?.includes("Recuperación de borrador")))).toBe(true);
+  // Bring the browser back online only for loading the page. The old tab has
+  // not had time to fire its debounce before navigation.
+  await page.context().setOffline(false);
+  page.on("dialog",dialog=>dialog.accept());
+  await page.reload();
+  await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
+  await expect(cell(page,0,"origin")).toHaveText("Recuperación de borrador");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  expect(requests.filter(r=>r.method==="PATCH")).toHaveLength(1);
+});
+
+test("autosave never retries an uncertain creation",async({page})=>{
+  await mock(page,{realAutosave:true,profiles:true,collapsed:true,empty:true});
+  let posts=0;
+  await page.route("**/api/v1/shipments?append_to_sheet=true",route=>{posts++;return route.abort("failed");});
+  await pasteCells(page,0,"reference_raw","RM3-0099SI26-M01-MAT");
+  await expect(page.getByRole("alert")).toContainText("Guardado sin confirmar");
+  await page.waitForTimeout(3500);
+  await page.keyboard.press("Control+s");
+  expect(posts).toBe(1);
+  await expect(cell(page,0,"reference_raw")).toHaveText("RM3-0099SI26-M01-MAT");
+});
+
+test("autosave asks for confirmation before mass clearing",async({page})=>{
+  const requests=await mock(page,{realAutosave:true,profiles:true,collapsed:true});
+  await cell(page,0,"origin").click();
+  await page.keyboard.press("Control+a");
+  page.once("dialog",dialog=>dialog.dismiss());
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  expect(requests.filter(r=>r.method==="PATCH" || r.path==="/masters/shipments/batch-patch")).toHaveLength(0);
+});
+
+
+test("autosave refuses to overwrite a version when the previous confirmation was lost", async ({page})=>{
+  const requests=await mock(page,{realAutosave:true,collapsed:true,loseConfirmedResponse:true});
+  await pasteCells(page,0,"origin","Guardado sin respuesta");
+  await expect(page.getByRole("alert")).toContainText("se reintentará");
+  await expect(page.getByRole("alert")).toContainText("conflicto",{timeout:10000});
+  const writes=requests.filter(r=>r.method==="PATCH");
+  expect(writes).toHaveLength(2);
+  expect(writes.map(r=>r.body?.expected_version)).toEqual([1,1]);
+  await expect(page.locator(".save-state")).toContainText("pendiente de revisión");
+  await expect(cell(page,0,"origin")).toHaveText("Guardado sin respuesta");
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"Recargar fila"}).click();
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  await expect(cell(page,0,"origin")).toHaveText("Guardado sin respuesta");
+});
+
+test("autosave creates a complete capture and leaves incomplete rows pending", async ({page})=>{
+  const requests=await mock(page,{realAutosave:true,profiles:true,collapsed:true,empty:true});
+  await pasteCells(page,0,"ship_date","2026-12-21");
+  await expect(page.locator(".save-state")).toHaveText("Filas por completar");
+  await page.waitForTimeout(1100);
+  expect(requests.filter(r=>r.path==="/shipments" && r.method==="POST")).toHaveLength(0);
+  await pasteCells(page,0,"reference_raw","RM3-0988SI26-M01-MAT");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  expect(requests.filter(r=>r.path==="/shipments" && r.method==="POST")).toHaveLength(1);
+  expect(requests.find(r=>r.path==="/shipments"&&r.method==="POST")?.body)
+    .toMatchObject({reference_raw:"RM3-0988SI26-M01-MAT",ship_date:"2026-12-21"});
+  await expect(page.locator(".sheet-total")).toHaveText("1 operación");
+  await expect(cell(page,1,"master.sec")).toHaveText("2");
 });

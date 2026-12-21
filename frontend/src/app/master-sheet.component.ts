@@ -7,6 +7,7 @@ import {
   OnDestroy,
   afterNextRender,
   computed,
+  effect,
   inject,
   input,
   linkedSignal,
@@ -37,6 +38,13 @@ const SPARE_ROWS = 3;
 const GROW_BY = 20;
 const MASTER_ROW_TARGET = 20_000;
 const MAX_NEW_ROWS = 20_000;
+const AUTOSAVE_DELAY = 800;
+const MAX_BATCH_ROWS = 1000;
+const MAX_CREATE_PER_CYCLE = 20;
+interface DraftRecovery {
+  rows: { id: string; version?: number; slot?: number; patch: RowPatch; uncertain?: boolean }[];
+  atomic: boolean;
+}
 // Keep the original Excel headings on the grid. The navigator also understands Spanish.
 const FIELD_NAMES: Readonly<Record<string, string>> = {
   "master.sec": "Consecutivo", "master.owner": "Responsable", reference_raw: "Referencia",
@@ -248,6 +256,33 @@ export class MasterSheetComponent implements OnDestroy {
   columnResized = output<{ key: string; width: number }>();
   drafts = signal<Changes>({});
   saving = signal(false);
+  readonly savePaused = signal(false);
+  readonly connectionLost = signal(!navigator.onLine);
+  readonly retrying = signal(false);
+  readonly recoveryUnavailable = signal(false);
+  private readonly recoveryReady = signal(false);
+  private readonly inFlight = new Set<string>();
+  private recoveryFailed = false;
+  private saveTimer?: ReturnType<typeof setTimeout>;
+  private retryDelay = AUTOSAVE_DELAY;
+  private saveTask?: Promise<void>;
+  private readonly recoveryKey = computed(() => this.formatScope() && !this.practice() && !this.workbookView()
+    ? "masterlogistica.sheet-draft.v1:" + this.formatScope() : "");
+  readonly eligibleCount = computed(() => {
+    const incomplete = new Set(this.incompleteRows().map(item => item.slot.id));
+    return Object.keys(this.pendingDrafts()).filter(id => !incomplete.has(id) && !this.blocked().has(id)).length;
+  });
+  readonly saveLabel = computed(() => {
+    if (this.readOnly()) return "Solo lectura";
+    if (this.saving()) return "Guardando…";
+    if (this.dirtyCount() && this.connectionLost()) return "Sin conexión · cambios pendientes";
+    if (this.dirtyCount() && this.retrying()) return "Reintentando guardado…";
+    if (this.dirtyCount() && (this.savePaused() || Object.keys(this.pendingDrafts()).some(id => this.blocked().has(id)))) return "Guardado pendiente de revisión";
+    if (this.dirtyCount() && !this.eligibleCount()) return "Filas por completar";
+    if (this.dirtyCount()) return this.cellCount() === 1 ? "1 celda sin guardar" : this.cellCount() + " celdas sin guardar";
+    if (this.editing()) return "Editando…";
+    return "Cambios guardados";
+  });
   error = signal("");
   notice = signal("");
   // Rejected local actions are informational; keep save/transport failures inline.
@@ -543,7 +578,24 @@ export class MasterSheetComponent implements OnDestroy {
       : [];
   });
   constructor() {
+    effect(() => {
+      const ready = this.recoveryReady();
+      const editing = this.editing(), saving = this.saving(), paused = this.savePaused();
+      const eligible = this.eligibleCount(), offline = this.connectionLost();
+      // Re-arm after every completed cell edit, even when the count is unchanged.
+      this.drafts();
+      clearTimeout(this.saveTimer);
+      if (ready && !this.readOnly() && !editing && !saving && !paused && eligible && !offline) {
+        this.saveTimer = setTimeout(() => void this.save(false), this.retryDelay);
+      }
+    });
+    effect(() => {
+      this.drafts(); this.blocked(); this.sourceRows(); this.recoveryReady(); this.recoveryKey();
+      untracked(() => this.persistRecovery());
+    });
     afterNextRender(() => {
+      this.restoreRecovery();
+      this.recoveryReady.set(true);
       const viewport = this.viewport().nativeElement;
       const measure = () => {
         this.viewportHeight.set(viewport.clientHeight);
@@ -595,6 +647,8 @@ export class MasterSheetComponent implements OnDestroy {
     this.resizeColumn(column.key, Math.min(cap, Math.ceil(width)));
   }
   ngOnDestroy(): void {
+    clearTimeout(this.saveTimer);
+    this.persistRecovery();
     this.resizeObserver?.disconnect();
     cancelAnimationFrame(this.focusFrame);
     this.stopDrag();
@@ -913,6 +967,7 @@ export class MasterSheetComponent implements OnDestroy {
   editable(row: number, col: number): boolean {
     return (
       !this.readOnly() &&
+      !this.recoveryFailed &&
       !this.saving() &&
       !!this.rows()[row] &&
       !!this.columns()[col] &&
@@ -1066,7 +1121,7 @@ export class MasterSheetComponent implements OnDestroy {
   clearSelectedRows() {
     if (this.readOnly() || !this.commit()) return;
     const {row,count}=this.rowRange();
-    if (!window.confirm("¿Limpiar el contenido de las filas seleccionadas? Los registros seguirán existiendo. Guarda para confirmar.")) return;
+    if (!window.confirm("¿Limpiar el contenido de las filas seleccionadas? Los registros seguirán existiendo. Los cambios se guardarán automáticamente.")) return;
     // Reference and SEC may be cleared using ordinary cell editing, but wiping a
     // whole row must not silently erase the identity of an existing operation.
     const cells = Array.from({length:count},(_,i)=>this.columns().flatMap((c,col)=>
@@ -1087,7 +1142,12 @@ export class MasterSheetComponent implements OnDestroy {
     if (!this.structureAllowed() || this.saving() || !this.commit()) {
       this.warn("Quita los filtros y el orden de columnas para modificar la estructura del master."); return;
     }
-    if (this.dirtyCount()) { this.warn("Guarda o descarta primero las ediciones pendientes."); return; }
+    if (this.dirtyCount()) {
+      await this.save();
+      if (this.dirtyCount()) { this.warn("Resuelve los cambios pendientes antes de modificar las filas."); return; }
+      this.warn("Cambios guardados. Vuelve a seleccionar las filas para confirmar la acción.");
+      return;
+    }
     if (count > 1000) { this.warn("Selecciona hasta 1,000 filas por acción."); return; }
     const all = this.orderedSlots();
     const records = this.rows().slice(row,row+count);
@@ -1183,7 +1243,7 @@ export class MasterSheetComponent implements OnDestroy {
     if(this.stage(cells)){
       this.atomicMovePending ||= saved;
       this.anchor.set(dest);this.active.set({row:dest.row+h-1,col:dest.col+w-1});
-      this.notice.set("Celdas cortadas e insertadas. Guarda los cambios para confirmar.");
+      this.notice.set("Celdas cortadas e insertadas. Se guardará automáticamente.");
       this.focus();
     }
   }
@@ -1477,6 +1537,8 @@ export class MasterSheetComponent implements OnDestroy {
       this.forward = [];
       if (this.history.length > 100) this.history.shift();
       this.drafts.set(next);
+      this.savePaused.set(false);
+      this.persistRecovery();
     }
     this.error.set(""); this.dismissWarning();
     this.notice.set("");
@@ -1486,7 +1548,7 @@ export class MasterSheetComponent implements OnDestroy {
     palette.hidePopover();
     const rows = this.rows(), columns = this.columns(), cells = this.range();
     if (cells.some(({ row }) => this.isNew(rows[row]))) {
-      this.warn("Guarda las filas nuevas antes de aplicarles un color.");
+      this.warn("Espera a que se guarden las filas nuevas antes de aplicarles un color.");
       return;
     }
     if (cells.some(({ row }) => this.blocked().has(rows[row].id))) {
@@ -1813,6 +1875,9 @@ export class MasterSheetComponent implements OnDestroy {
     }
     if (["Delete", "Backspace"].includes(event.key)) {
       event.preventDefault();
+      if (this.readOnly() || this.saving()) return;
+      const { rows, columns } = this.selectionSize();
+      if (rows * columns >= 50 && !window.confirm(`¿Vaciar ${rows * columns} celdas? El cambio se guardará automáticamente.`)) return;
       this.stage(this.range().map((cell) => ({ ...cell, value: "" })));
       return;
     }
@@ -2017,6 +2082,9 @@ export class MasterSheetComponent implements OnDestroy {
     if (previous) {
       this.forward.push(this.drafts());
       this.drafts.set(previous);
+      this.savePaused.set(false);
+      if (!this.dirtyCount()) this.atomicMovePending = false;
+      this.persistRecovery();
     }
     this.error.set(""); this.dismissWarning();
     this.notice.set("");
@@ -2028,6 +2096,8 @@ export class MasterSheetComponent implements OnDestroy {
     if (next) {
       this.history.push(this.drafts());
       this.drafts.set(next);
+      this.savePaused.set(false);
+      this.persistRecovery();
     }
     this.error.set(""); this.dismissWarning();
     this.notice.set("");
@@ -2035,13 +2105,18 @@ export class MasterSheetComponent implements OnDestroy {
   discard(): void {
     if (
       this.saving() ||
-      !window.confirm("¿Descartar los cambios pendientes de esta hoja?")
+      !window.confirm("¿Descartar únicamente los cambios aún no guardados? Los cambios confirmados permanecerán en la base de datos.")
     )
       return;
+    this.recoveryFailed = false;
     this.clear();
+    this.persistRecovery();
   }
   private clear(): void {
     this.drafts.set({});
+    this.savePaused.set(false);
+    this.retrying.set(false);
+    this.inFlight.clear();
     this.cutRows.set(null);
     this.cellCut=undefined;
     this.atomicMovePending=false;
@@ -2053,178 +2128,316 @@ export class MasterSheetComponent implements OnDestroy {
     this.error.set(""); this.dismissWarning();
     this.notice.set("");
   }
-  canLeave(): boolean {
-    if (this.saving()) return false;
-    if (
-      (this.dirtyCount() || this.editing()) &&
-      !window.confirm("Hay cambios sin guardar. ¿Descartarlos y continuar?")
-    )
+  async canLeave(): Promise<boolean> {
+    if (this.saveTask) await this.saveTask;
+    if (this.recoveryFailed) { this.warn("No se pudo recuperar el borrador. Revisa el aviso antes de salir."); return false; }
+    if (this.saving() || !this.commit()) return false;
+    // Drain bounded creation cycles when a navigation explicitly requests a flush.
+    while (this.dirtyCount() && !this.savePaused() && navigator.onLine) {
+      const previous = this.dirtyCount();
+      await this.save();
+      if (this.dirtyCount() >= previous) break;
+    }
+    if (this.dirtyCount()) {
+      this.warn("Hay cambios pendientes. Completa las filas, recupera la conexión o descarta expresamente los cambios antes de salir.");
       return false;
+    }
     this.clear();
+    this.persistRecovery();
     return true;
+  }
+
+  @HostListener("window:offline")
+  onOffline(): void { this.connectionLost.set(true); }
+  @HostListener("window:online")
+  onOnline(): void {
+    this.connectionLost.set(false);
+    this.retryDelay = AUTOSAVE_DELAY;
+    // Validation/conflict errors require a deliberate correction, not a blind replay.
   }
   @HostListener("window:beforeunload", ["$event"])
   beforeUnload(event: BeforeUnloadEvent): void {
-    if (this.dirtyCount() || this.editing() || this.saving()) {
+    // Persist completed and valid active edits before the browser prompts.
+    if (!this.saving()) this.commit();
+    this.persistRecovery();
+    if (Object.keys(this.drafts()).length || this.editing() || this.saving()) {
       event.preventDefault();
       event.returnValue = "";
     }
   }
-  async save(): Promise<void> {
-    if (
-      this.readOnly() ||
-      this.saving() ||
-      !this.commit() ||
-      !this.dirtyCount()
-    )
-      return;
-    const drafts = this.pendingDrafts();
-    if (this.atomicMovePending && !this.practice()) {
-      if (Object.keys(drafts).some(id=>id.startsWith("new-")) || Object.keys(drafts).length>1000) {
-        this.error.set("Guarda el movimiento por separado, sin altas nuevas y con un máximo de 1,000 filas.");return;
+
+  private persistRecovery(): void {
+    const key = this.recoveryKey();
+    if (!key || !this.recoveryReady() || this.readOnly() || this.recoveryFailed) return;
+    try {
+      const drafts = this.drafts();
+      if (!Object.keys(drafts).length) {
+        sessionStorage.removeItem(key);
+      } else {
+        const records = new Map(this.sourceRows().map(row => [row.id, row]));
+        const entries: DraftRecovery["rows"] = Object.entries(drafts).map(([id, patch]) => {
+          const row = records.get(id);
+          return { id, patch,
+            version: row && !("values" in row) ? row.row_version : undefined,
+            slot: this.slotIndex().get(id),
+            uncertain: this.inFlight.has(id) || this.blocked().has(id) };
+        });
+        sessionStorage.setItem(key, JSON.stringify({ rows: entries, atomic: this.atomicMovePending } satisfies DraftRecovery));
       }
-      const originals=new Map(this.sourceRows().filter((r):r is Shipment=>!("values" in r)).map(r=>[r.id,r]));
-      const items=Object.entries(drafts).map(([id,patch])=>{
-        const values=shipmentValues(patch);
-        for(const prefix of ["carrier_broker","shipping_line"] as const){
-          const key=prefix+"_id";
-          if(key in values)Object.assign(values,supplierValues(values[key] as string|null,prefix,this.suppliers()));
+      this.recoveryUnavailable.set(false);
+    } catch { this.recoveryUnavailable.set(true); }
+  }
+  downloadRecovery(): void {
+    try {
+      const key = this.recoveryKey();
+      const data = key ? sessionStorage.getItem(key) : null;
+      if (!data) { this.warn("No existe un borrador recuperable. Exporta la hoja CSV si necesitas conservar los cambios visibles."); return; }
+      const url = URL.createObjectURL(new Blob([data], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "master-borrador.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { this.warn("No se pudo leer el borrador. Exporta la hoja CSV antes de salir."); }
+  }
+  private restoreRecovery(): void {
+    const key = this.recoveryKey();
+    if (!key || this.readOnly()) return;
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (!raw) return;
+      const recovery = JSON.parse(raw) as DraftRecovery;
+      const records = new Map(this.sourceRows().map(row => [row.id, row]));
+      const drafts: Changes = {}, issues: Record<string, string> = {};
+      const blocked = new Set<string>();
+      for (const entry of recovery.rows) {
+        let id = entry.id;
+        if (entry.slot !== undefined) {
+          if (entry.slot >= this.slots().length || !this.canAppend()) {
+            throw new Error("No se puede recuperar una fila de captura en esta vista.");
+          }
+          id = this.slots()[entry.slot].id;
+          if (entry.uncertain) blocked.add(id);
+        } else {
+          const row = records.get(id);
+          if (!row || "values" in row) {
+            throw new Error("Abre el master completo para recuperar los cambios de sus filas.");
+          }
+          if (row.row_version !== entry.version || entry.uncertain) {
+            blocked.add(id);
+            issues[id] = "Comprueba la versión del servidor antes de reintentar este guardado.";
+          }
         }
-        return {id,patch:{...values,expected_version:originals.get(id)?.row_version}};
-      });
-      this.saving.set(true);this.error.set(""); this.dismissWarning();
-      try{
-        const rows=await this.api.request<Shipment[]>("/masters/shipments/batch-patch","POST",{items});
-        const updated=new Map(rows.map(r=>[r.id,r]));
-        this.rowsReplaced.emit(this.sourceRows().filter((r):r is Shipment=>!("values" in r)).map(r=>updated.get(r.id)??r));
-        this.drafts.set({});this.history=[];this.forward=[];this.atomicMovePending=false;
-        this.notice.set("Movimiento guardado. Todas las celdas se actualizaron juntas.");
-      }catch(e){this.error.set(e instanceof Error?e.message:"No se pudo guardar el movimiento. No se confirmó ningún cambio.");}
-      finally{this.saving.set(false);}
-      return;
+        drafts[id] = entry.patch;
+      }
+      this.drafts.set(drafts);
+      this.issues.set(issues);
+      this.blocked.set(blocked);
+      this.atomicMovePending = recovery.atomic;
+      this.savePaused.set(!!blocked.size);
+      if (blocked.size) this.error.set("Se recuperaron cambios de un guardado no confirmado. Revisa las filas antes de continuar; no se repetirán automáticamente.");
+      else this.notice.set("Cambios pendientes recuperados de esta pestaña.");
+    } catch {
+      this.recoveryFailed = true;
+      this.recoveryUnavailable.set(true);
+      this.error.set("No se pudo recuperar el borrador de esta pestaña. No se sobrescribirá automáticamente.");
+      this.savePaused.set(true);
     }
-    const additions = this.slots().filter(slot => drafts[slot.id]);
-    if (additions.length && !this.canAppend()) {
-      this.error.set("No tienes permiso para crear embarques en este master.");
-      return;
+  }
+
+  // Rebase local undo/redo snapshots onto the newly confirmed server values.
+  // Undoing an existing cell is another version-checked edit, not a database rollback.
+  // Alta/estructura are intentionally not undone by deleting persisted records.
+  private rebaseHistory(changes: { before: Shipment; after: Shipment; patch: RowPatch }[]): void {
+    const columns = new Map(this.columns().map(column => [column.key, column]));
+    const stored = (row: Shipment, key: string): string | null => {
+      if (key.startsWith(CELL_FILL_PREFIX)) return row.cell_fills?.[key.slice(CELL_FILL_PREFIX.length)] ?? null;
+      const column = columns.get(key);
+      return column ? this.storedValue(row, column) || null : null;
+    };
+    const deltas = changes.map(({before, after, patch}) => ({
+      id: before.id, cells: Object.keys(patch).map(key => ({
+        key, before: stored(before, key), after: stored(after, key),
+      })),
+    }));
+    const rebase = (snapshot: Changes): Changes => {
+      const result = { ...snapshot };
+      for (const { id, cells } of deltas) {
+        const values = { ...snapshot[id] };
+        for (const {key, before, after} of cells) {
+          const desired = key in values ? values[key] : before;
+          if (desired === after) delete values[key];
+          else values[key] = desired;
+        }
+        if (Object.keys(values).length) result[id] = values;
+        else delete result[id];
+      }
+      return result;
+    };
+    this.history = this.history.map(rebase);
+    this.forward = this.forward.map(rebase);
+  }
+
+  async save(commitEditor = true): Promise<void> {
+    if (this.saveTask) return this.saveTask;
+    if (this.readOnly() || this.recoveryFailed || this.saving() || (commitEditor ? !this.commit() : !!this.editing())) return;
+    if (!this.dirtyCount()) return;
+    if (!navigator.onLine) { this.connectionLost.set(true); return; }
+    clearTimeout(this.saveTimer);
+    this.connectionLost.set(false);
+    this.savePaused.set(false);
+    this.retrying.set(false);
+    const task = this.performSave();
+    this.saveTask = task;
+    try { await task; }
+    finally { this.saveTask = undefined; }
+  }
+  private async performSave(): Promise<void> {
+    const drafts = this.pendingDrafts();
+    if (this.atomicMovePending && (Object.keys(drafts).some(id => id.startsWith("new-")) || Object.keys(drafts).length > MAX_BATCH_ROWS)) {
+      this.error.set("Resuelve el movimiento por separado, sin altas nuevas y con un máximo de 1,000 filas.");
+      this.savePaused.set(true); return;
     }
-    // Check the whole batch locally before sending any write. Preserve sheet
-    // order even if the user edited the last row first.
+    if (this.atomicMovePending && Object.keys(drafts).some(id => this.blocked().has(id))) {
+      this.savePaused.set(true); return;
+    }
+    const originals = new Map(this.sourceRows().filter((r): r is Shipment => !("values" in r)).map(row => [row.id, row]));
+    const existing = Object.entries(drafts).filter(([id]) => originals.has(id) && !this.blocked().has(id));
     const creation = new Map<string, RowPatch>();
     const positions = new Map<string, number>();
-    for (const slot of additions) {
+    const rowPositions = new Map(this.rows().map((row, i) => [row.id, i]));
+    for (const slot of this.slots()) {
       const patch = drafts[slot.id];
+      if (!patch || !this.canAppend() || this.blocked().has(slot.id)) continue;
       const values = { ...newRowDefaults(patch, this.businessUnits()), ...patch };
-      if (this.layout()) {
-        for (const key of ["master.owner"]) {
-          if (!(key in patch) && this.columns().some(column => column.key === key)) values[key] = this.prefilledValue(slot, key);
-        }
-      }
-      const missing = missingFields(values);
-      if (missing.length || this.blocked().has(slot.id)) {
-        const index = this.rows().indexOf(slot);
-        const key = missing[0]?.[0] ?? "reference_raw";
-        const column = key === "reference_year" ? "master.year" : key;
-        this.pick(index, Math.max(0, this.columns().findIndex(c => c.key === column)));
-        this.error.set(this.blocked().has(slot.id)
-          ? "Guardado sin confirmar. Exporta tus cambios y actualiza el master para verificar el registro antes de repetirlo."
-          : `Fila ${index + 1} · Completa ${missing.map(([, label]) => label).join(", ")} en la hoja.`);
-        return;
-      }
+      if (this.layout() && !("master.owner" in patch) && this.columns().some(c => c.key === "master.owner"))
+        values["master.owner"] = this.prefilledValue(slot, "master.owner");
+      if (missingFields(values).length) continue;
+      if (creation.size >= MAX_CREATE_PER_CYCLE) break;
       creation.set(slot.id, values);
-      const position=this.rows().indexOf(slot);
-      if(this.structureAllowed() && position < this.orderedSlots().length) positions.set(slot.id,position+1);
+      const position = rowPositions.get(slot.id)!;
+      if (this.structureAllowed() && position < this.orderedSlots().length) positions.set(slot.id, position + 1);
     }
-    this.saving.set(true);
-    this.error.set(""); this.dismissWarning();
-    this.notice.set("");
-    this.history = [];
-    this.forward = [];
-    let saved = 0;
-    const created = new Map<string, Shipment>();
-    const originals = new Map(this.sourceRows().map(row => [row.id, row]));
-    const changes = [...Object.entries(drafts).filter(([id]) => !creation.has(id)), ...creation];
-    for (const [id, patch] of changes) {
-      if (this.blocked().has(id)) continue;
-      const original = originals.get(id);
-      if (original && "values" in original) continue;
-      if (!original && !creation.has(id)) continue;
-      try {
-        const values = shipmentValues(patch);
-        for (const prefix of ["carrier_broker", "shipping_line"] as const) {
-          const key = prefix + "_id";
-          if (key in values) Object.assign(values, supplierValues(values[key] as string | null, prefix, this.suppliers()));
-        }
-        if (!original) {
-          const row = await this.api.request<Shipment>("/shipments?append_to_sheet=true" + (positions.has(id) ? "&sheet_position=" + positions.get(id) : ""), "POST", {
-            ...values, owner_id: this.createOwner(), reference_year: Number(values["reference_year"]),
-          });
-          if (!row?.id || row.owner_id !== this.createOwner()) throw new ApiError(0, "Respuesta de alta no válida.");
-          created.set(id, row);
-          saved++;
-          continue;
-        }
-        const row = this.practice() ? this.practiceStore.save(original, values) : await this.api.request<Shipment>(
-          `/shipments/${id}`,
-          "PATCH",
-          { ...values, expected_version: original.row_version },
-        );
-        this.updated.emit(row);
-        this.drafts.update((items) => {
-          const next = { ...items };
-          delete next[id];
-          return next;
-        });
-        this.issues.update((items) => {
-          const next = { ...items };
-          delete next[id];
-          return next;
-        });
-        saved++;
-      } catch (error) {
-        if (!original) {
-          const index = this.rows().findIndex(row => row.id === id);
-          const uncertain = !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
-          if (uncertain) this.blocked.update(ids => new Set(ids).add(id));
-          this.pick(index, Math.max(0, this.columns().findIndex(c => c.key === "reference_raw")));
-          this.error.set(`Fila ${index + 1} · ${uncertain
-            ? "Guardado sin confirmar. Exporta los cambios y actualiza el master antes de repetir el alta."
-            : error.message}`);
-          break;
-        }
-        const message =
-          error instanceof ApiError && error.status === 0
-            ? "Guardado sin confirmar. Recarga esta fila para comprobar su estado antes de volver a editar."
-            : error instanceof Error
-              ? error.message
-              : "No se pudo guardar.";
-        this.issues.update((items) => ({ ...items, [id]: message }));
-        if (error instanceof ApiError && [0, 409].includes(error.status))
-          this.blocked.update(ids => new Set(ids).add(id));
-        this.error.set(`No se guardó ${original.reference_raw}: ${message}`);
-        break;
+    if (!existing.length && !creation.size) return;
+    const valuesFor = (patch: RowPatch) => {
+      const values = shipmentValues(patch);
+      for (const prefix of ["carrier_broker", "shipping_line"] as const) {
+        const key = prefix + "_id";
+        if (key in values) Object.assign(values, supplierValues(values[key] as string | null, prefix, this.suppliers()));
       }
+      return values;
+    };
+    this.saving.set(true);
+    this.error.set(""); this.dismissWarning(); this.notice.set("");
+    const created = new Map<string, Shipment>();
+    const confirmed = new Map<string, Shipment>();
+    let saved = 0;
+    let activeIds: string[] = [];
+    let creating = false;
+    try {
+      // Existing rows are saved together in bounded, version-checked transactions.
+      // New rows use the existing append/position API, which allocates SEC on the server.
+      const batchSize = this.practice() ? 1 : MAX_BATCH_ROWS;
+      for (let offset = 0; offset < existing.length; offset += batchSize) {
+        const group = existing.slice(offset, offset + batchSize);
+        activeIds = group.map(([id]) => id);
+        activeIds.forEach(id => this.inFlight.add(id));
+        this.persistRecovery();
+        const items = group.map(([id, patch]) => ({
+          id, patch: { ...valuesFor(patch), expected_version: originals.get(id)!.row_version },
+        }));
+        let result: Shipment[];
+        if (this.practice()) result = group.map(([id, patch]) => this.practiceStore.save(originals.get(id)!, valuesFor(patch)));
+        else if (items.length === 1 && !this.atomicMovePending) result = [
+          await this.api.request<Shipment>(`/shipments/${items[0].id}`, "PATCH", items[0].patch)
+        ];
+        else result = await this.api.request<Shipment[]>("/masters/shipments/batch-patch", "POST", { items });
+        const byId = new Map(result.map(row => [row.id, row]));
+        if (byId.size !== group.length || group.some(([id]) => byId.get(id)?.owner_id !== originals.get(id)!.owner_id))
+          throw new ApiError(0, "Respuesta de guardado no válida.");
+        this.rebaseHistory(group.map(([id, patch]) => ({
+          before: originals.get(id)!, after: byId.get(id)!, patch,
+        })));
+        for (const [id] of group) {
+          confirmed.set(id, byId.get(id)!);
+          if (this.practice()) this.updated.emit(byId.get(id)!);
+          this.inFlight.delete(id);
+          saved++;
+        }
+        if (!this.practice()) this.rowsReplaced.emit([...originals.values()].map(row => confirmed.get(row.id) ?? row));
+        this.drafts.update(items => { const next = { ...items }; for (const id of activeIds) delete next[id]; return next; });
+        this.issues.update(items => { const next = { ...items }; for (const id of activeIds) delete next[id]; return next; });
+        this.persistRecovery();
+      }
+      this.atomicMovePending = false;
+      creating = true;
+      for (const [id, patch] of creation) {
+        activeIds = [id]; this.inFlight.add(id); this.persistRecovery();
+        const values = valuesFor(patch);
+        const row = await this.api.request<Shipment>("/shipments?append_to_sheet=true" + (positions.has(id) ? "&sheet_position=" + positions.get(id) : ""), "POST", {
+          ...values, owner_id: this.createOwner(), reference_year: Number(values["reference_year"]),
+        });
+        if (!row?.id || row.owner_id !== this.createOwner()) throw new ApiError(0, "Respuesta de alta no válida.");
+        created.set(id, row);
+        this.drafts.update(items => { const next = { ...items }; delete next[id]; return next; });
+        this.inFlight.delete(id);
+        this.persistRecovery();
+        saved++;
+      }
+      this.retryDelay = AUTOSAVE_DELAY;
+      this.retrying.set(false);
+    } catch (error) {
+      const status = error instanceof ApiError ? error.status : 0;
+      const uncertain = status === 0 || status >= 500;
+      const retryable = !creating && uncertain && !this.practice();
+      // For existing records the same expected_version is safe to retry: a
+      // previously committed write will conflict, not overwrite a later edit.
+      // Creation is not idempotent; never retry an uncertain POST automatically.
+      if (status === 409 || (creating && uncertain)) {
+        this.blocked.update(ids => new Set([...ids, ...activeIds]));
+        if (!creating) this.issues.update(items => ({
+          ...items, ...Object.fromEntries(activeIds.map(id => [id, "Recarga la fila para revisar la versión confirmada por el servidor."])),
+        }));
+      }
+      this.savePaused.set(!retryable);
+      this.retrying.set(retryable);
+      if (retryable) this.retryDelay = Math.min(30_000, Math.max(3000, this.retryDelay * 2));
+      if (!navigator.onLine) this.connectionLost.set(true);
+      this.error.set(creating && uncertain
+        ? "Guardado sin confirmar. Exporta los cambios y verifica el alta antes de descartarla. No se repetirá automáticamente."
+        : retryable
+          ? "No se confirmó el guardado. Los cambios se conservan; se reintentará con la misma versión."
+          : error instanceof Error ? (creating ? `Fila ${(rowPositions.get(activeIds[0]) ?? 0) + 1} · ` : "") + error.message : "No se pudo guardar.");
+    } finally {
+      if (!this.retrying()) this.inFlight.clear();
+      if (created.size) {
+        const selected = this.currentRow()?.id;
+        const targetId = created.get(selected)?.id ?? selected;
+        const prune = (snapshot: Changes) => Object.fromEntries(Object.entries(snapshot).filter(([id]) => !created.has(id)));
+        const current = JSON.stringify(this.drafts());
+        const compact = (stack: Changes[]) => {
+          const result: Changes[] = [];
+          let next = current;
+          for (const snapshot of stack.map(prune).reverse()) {
+            const value = JSON.stringify(snapshot);
+            if (value !== next) result.push(snapshot);
+            next = value;
+          }
+          return result.reverse();
+        };
+        this.history = compact(this.history);
+        this.forward = compact(this.forward);
+        this.slots.update(rows => [...rows.filter(slot => !created.has(slot.id)), ...this.makeSlots(created.size)]);
+        this.created.emit([...created.values()]);
+        afterNextRender(() => {
+          const index = this.rows().findIndex(item => item.id === targetId);
+          if (index >= 0 && !this.editing()) this.pick(index, this.active().col);
+        }, { injector: this.injector });
+      }
+      this.saving.set(false);
+      this.persistRecovery();
+      if (saved && !this.error()) this.notice.set(`${saved} ${saved === 1 ? "fila guardada" : "filas guardadas"}${this.practice() ? " en este navegador" : ""}.`);
     }
-    if (created.size) {
-      const selected = this.currentRow()?.id;
-      const targetId = created.get(selected)?.id ?? selected;
-      const next = { ...this.drafts() };
-      for (const id of created.keys()) delete next[id];
-      this.drafts.set(next);
-      this.slots.update(rows => [...rows.filter(slot => !created.has(slot.id)), ...this.makeSlots(created.size)]);
-      this.created.emit([...created.values()]);
-      // The parent will supply the saved rows on its next render. Follow the
-      // confirmed record (or the failed draft) by identity, even with filters.
-      afterNextRender(() => {
-        const row = this.rows().findIndex(item => item.id === targetId);
-        if (row >= 0 && !this.editing()) this.pick(row, this.active().col);
-      }, { injector: this.injector });
-    }
-    this.saving.set(false);
-    if (saved)
-      this.notice.set(
-        `${saved} ${saved === 1 ? "fila guardada" : "filas guardadas"}${this.practice() ? " en este navegador" : ""}.${this.dirtyCount() ? ` Quedan ${this.dirtyCount()} pendientes.` : ""}`,
-      );
   }
   async reloadRow(row: Shipment): Promise<void> {
     if (
@@ -2254,6 +2467,7 @@ export class MasterSheetComponent implements OnDestroy {
       this.blocked.update(ids => new Set([...ids].filter(id => id !== row.id)));
       this.history = [];
       this.forward = [];
+      this.savePaused.set(false);
       this.error.set(""); this.dismissWarning();
     } catch (error) {
       this.error.set(

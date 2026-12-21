@@ -115,10 +115,10 @@ export class AppComponent implements OnInit {
   }
   openReference(target: { id: string; reference: string }) { this.activity.set({ id: target.id, reference_raw: target.reference } as Shipment); this.commandOpen.set(false); }
   captureTarget = signal<{kind:"provision"|"invoice";reference:string;company:string}|null>(null);
-  captureFinance(target:{kind:"provision"|"invoice";reference:string;company:string}) {
+  async captureFinance(target:{kind:"provision"|"invoice";reference:string;company:string}) {
     const section=target.kind === "provision" ? "provisions" : "invoices";
     if(section === this.section() && this.finance && !this.finance.canLeave()) return;
-    this.changeSection(section);
+    await this.changeSection(section);
     if(this.section() === section) {this.activity.set(null);this.captureTarget.set(target);}
   }
   movementCreated() { if (this.section() === "masters") void this.refresh(); }
@@ -152,7 +152,7 @@ export class AppComponent implements OnInit {
         if (this.showExcelMaster()) return "Esta hoja conserva el Excel original. Para trabajar con los datos del sistema, elige Vista de operaciones en la parte inferior.";
         if (this.showPendingMaster()) return "Revisa los datos que faltan en cada fila. Para volver a la tabla, elige Vista de operaciones.";
         if (!this.canEditSheet()) return "Puedes consultar la hoja. Usa Ir a columna para buscar un campo en español o por su letra de Excel.";
-        return "Selecciona una celda y escribe. Enter baja una fila y Tab avanza a la derecha. Revisa las celdas sin guardar y usa Ctrl+S para guardar.";
+        return "Selecciona una celda y escribe. Enter baja una fila y Tab avanza a la derecha. Tus cambios se guardan automáticamente. Ctrl+S permite guardarlos de inmediato.";
       case "analytics": return "Elige el periodo y revisa el desglose. Selecciona un importe para consultar las facturas que lo componen.";
       case "consolidate": return this.canConsolidate()
         ? "Elige el Excel del consolidado. Revisa las referencias y los importes antes de registrar las facturas."
@@ -163,18 +163,18 @@ export class AppComponent implements OnInit {
       case "history": return "Busca una referencia y acota las fechas para encontrar el movimiento y quién lo registró.";
     }
   });
-  openMonthlyReport(month: string) {
-    this.changeSection("reports");
+  async openMonthlyReport(month: string) {
+    await this.changeSection("reports");
     if (this.section() === "reports") this.reportMonth.set(month.slice(0, 7));
   }
-  openAnalyticsInvoices(selection: InvoiceSelection) {
-    this.changeSection("invoices");
+  async openAnalyticsInvoices(selection: InvoiceSelection) {
+    await this.changeSection("invoices");
     if (this.section() === "invoices") this.invoiceSelection.set(selection);
   }
-  changeSection(section: Section) {
-    if (section === this.section() || this.saving() || this.sheet?.saving() || this.batchMasterUpdate())
+  async changeSection(section: Section) {
+    if (section === this.section() || this.saving() || this.batchMasterUpdate())
       return;
-    if (this.sheet && !this.sheet.canLeave()) return;
+    if (this.sheet && !await this.sheet.canLeave()) return;
     if (this.finance && !this.finance.canLeave()) return;
     const returningToMetrics = section === "analytics" ? this.invoiceSelection() : null;
     this.reportMonth.set("");
@@ -290,8 +290,8 @@ export class AppComponent implements OnInit {
       (owner) => !this.logisticsOwners().some((item) => item.id === owner.id),
     ),
   );
-  resetMaster(): boolean {
-    if (this.sheet && !this.sheet.canLeave()) {
+  async resetMaster(): Promise<boolean> {
+    if (this.sheet && !await this.sheet.canLeave()) {
       this.masterSelection.patchValue({
         owner_id: this.masterOwner(),
       });
@@ -326,7 +326,7 @@ export class AppComponent implements OnInit {
     if (id) this.masterSelection.controls.owner_id.setValue(id);
     const selection = this.masterSelection.getRawValue();
     const owner = selection.owner_id;
-    if (!this.resetMaster()) return;
+    if (!await this.resetMaster()) return;
     if (!owner) {
       return;
     }
@@ -403,7 +403,7 @@ export class AppComponent implements OnInit {
   }
   async logout(): Promise<void> {
     if (this.finance && !this.finance.canLeave()) return;
-    if (this.sheet && !this.sheet.canLeave()) return;
+    if (this.sheet && !await this.sheet.canLeave()) return;
     if (this.demo()) {
       this.demo.set(false);
       this.practice.set(false);
@@ -441,7 +441,7 @@ export class AppComponent implements OnInit {
     this.catalog.set(canonicalCatalogs(catalog));
     this.owners.set(owners);
     this.suppliers.set(suppliers);
-    this.resetMaster();
+    await this.resetMaster();
     let previous = "";
     try { previous = localStorage.getItem("masterlogistica.last-master." + this.user()!.id) ?? ""; } catch { /* Optional preference. */ }
     this.masterSelection.reset({owner_id: this.logisticsOwners().some(owner => owner.id === previous) ? previous : this.consolidated() ? "" : this.user()!.id});
@@ -468,13 +468,13 @@ export class AppComponent implements OnInit {
     this.activeStatus.set("");
     this.error.set("");
     this.notice.set("");
-    this.resetMaster();
+    await this.resetMaster();
     this.masterSelection.reset();
     this.phase.set("workspace");
     if (practice) await this.enablePractice();
   }
   async enablePractice(): Promise<void> {
-    if (!this.demo() || (this.sheet && !this.sheet.canLeave())) return;
+    if (!this.demo() || (this.sheet && !await this.sheet.canLeave())) return;
     this.invoiceSelection.set(null);
     this.section.set("masters");
     try {
@@ -488,7 +488,7 @@ export class AppComponent implements OnInit {
     } catch (error) { this.error.set(this.message(error)); }
   }
   async resetPractice(): Promise<void> {
-    if (!this.demo() || (this.sheet && !this.sheet.canLeave())) return;
+    if (!this.demo() || (this.sheet && !await this.sheet.canLeave())) return;
     if (!window.confirm("¿Restablecer los datos ficticios? Se borrarán solo los cambios de práctica de este navegador.")) return;
     try {
       const data = await import("./demo");
@@ -508,7 +508,7 @@ export class AppComponent implements OnInit {
       this.error.set("La fecha inicial no puede ser posterior a la final.");
       return;
     }
-    if (this.sheet && !this.sheet.canLeave()) return;
+    if (this.sheet && !await this.sheet.canLeave()) return;
     values.q = referenceQuery.trim();
     this.filters.controls.q.setValue(values.q);
     this.activeStatus.set(values.status);
@@ -541,12 +541,12 @@ export class AppComponent implements OnInit {
     this.showMasterColumnFilters.update(visible => !visible);
     if (!this.showMasterColumnFilters()) this.clearMasterColumnFilters();
   }
-  selectMasterSheet(view: "operations" | "excel" | "pending"): void {
-    if (this.loading() || view === this.masterSheetView() || (this.sheet && !this.sheet.canLeave())) return;
+  async selectMasterSheet(view: "operations" | "excel" | "pending"): Promise<void> {
+    if (this.loading() || view === this.masterSheetView() || (this.sheet && !await this.sheet.canLeave())) return;
     this.masterSheetView.set(view);
   }
   async sortMaster(order: TableOrder) {
-    if (!this.masterReady() || this.loading() || (this.sheet && !this.sheet.canLeave())) return;
+    if (!this.masterReady() || this.loading() || (this.sheet && !await this.sheet.canLeave())) return;
     const focusKey = order.key || this.ordering().key;
     this.ordering.set(order);
     this.filters.patchValue({ sort_by: order.key, sort_direction: order.direction });
@@ -562,14 +562,14 @@ export class AppComponent implements OnInit {
     }, { injector: this.injector });
   }
   async clear(): Promise<void> {
-    if (this.sheet && !this.sheet.canLeave()) return;
+    if (this.sheet && !await this.sheet.canLeave()) return;
     this.filters.reset();
     this.clearMasterColumnFilters();
     await this.apply();
   }
   async refresh(): Promise<void> {
     if (!this.masterReady()) return;
-    if (this.sheet && !this.sheet.canLeave()) return;
+    if (this.sheet && !await this.sheet.canLeave()) return;
     this.abort?.abort();
     const controller = new AbortController();
     this.abort = controller;
@@ -660,9 +660,9 @@ export class AppComponent implements OnInit {
       this.selectMasterSheet("pending");
     }
   }
-  openCreate(): void {
+  async openCreate(): Promise<void> {
     if (!this.canCreate()) return;
-    if (this.sheet && !this.sheet.canLeave()) return;
+    if (this.sheet && !await this.sheet.canLeave()) return;
     this.selected.set(null);
     this.resetEditor();
     this.modal.set(true);
@@ -674,7 +674,7 @@ export class AppComponent implements OnInit {
     this.identifiers.set([]);
   }
   async open(row: Shipment): Promise<void> {
-    if (this.sheet && !this.sheet.canLeave()) return;
+    if (this.sheet && !await this.sheet.canLeave()) return;
     const request = ++this.detailRequest;
     this.detailLoading.set(true);
     this.error.set("");
