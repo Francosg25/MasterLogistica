@@ -203,6 +203,12 @@
   } @else if (notice()) {
     <span class="sheet-cell-notice sheet-message" role="status" [title]="notice()">{{ notice() }}</span>
   }
+  @if (canFormatColumns()) {
+    <button class="button subtle sheet-column-format-trigger" type="button"
+      aria-label="Formato de columna" title="Formato de columna · también con clic derecho en el encabezado"
+      (click)="openColumnFormat($event)"><app-icon name="paint" /> <span>Colores</span></button>
+
+  }
   @if (readOnly()) {
     <span class="locked-label">Solo lectura</span>
   } @else {
@@ -227,6 +233,36 @@
     </button>
   }
 </div>
+@if (canFormatColumns()) {
+    <div #columnFormatPanel class="column-format-panel" popover role="group" aria-label="Formato de columna">
+      <div class="column-format-title">
+        <div><strong>Formato de columna</strong><small>{{ formatTarget().source_column || '' }} · {{ formatTarget().label }}</small></div>
+        <button type="button" class="column-format-close" aria-label="Cerrar formato de columna" (click)="columnFormatPanel.hidePopover()">×</button>
+      </div>
+      <div class="column-format-tabs" role="group" aria-label="Aplicar formato a">
+        <button type="button" [attr.aria-pressed]="formatArea() === 'header'" (click)="formatArea.set('header')">Encabezado</button>
+        <button type="button" [attr.aria-pressed]="formatArea() === 'body'" (click)="formatArea.set('body')">Celdas de columna</button>
+      </div>
+      <div class="column-format-preview" [style.background-color]="formatPreviewFill()" [style.color]="formatPreviewText()">{{ formatTarget().label }}</div>
+      <div class="column-format-controls">
+        <label>Color de fondo<input type="color" aria-label="Color de fondo de columna" [value]="formatPreviewFill()" (input)="setColumnColor('fill', $any($event.target).value)" /></label>
+        <label>Color de letra<input type="color" aria-label="Color de letra de columna" [value]="formatPreviewText()" (input)="setColumnColor('text', $any($event.target).value)" /></label>
+      </div>
+      <div class="column-format-swatches" role="group" aria-label="Colores rápidos de fondo">
+        @for (entry of columnFormatPalette; track entry.color) {
+          <button type="button" [style.background-color]="entry.color" [title]="entry.label"
+            [attr.aria-label]="'Fondo: ' + entry.label" [attr.aria-pressed]="formatColors().fill === entry.color"
+            (click)="setColumnColor('fill', entry.color)"></button>
+        }
+      </div>
+      <div class="column-format-actions">
+        <button type="button" (click)="setColumnColor('text', null)">Letra automática</button>
+        <button type="button" [disabled]="!hasCustomFormat()" (click)="resetColumnFormat()">Restaurar {{ formatArea() === 'header' ? 'encabezado' : 'celdas' }}</button>
+      </div>
+      <button class="column-format-reset" type="button" [disabled]="!hasAnyCustomFormat()" (click)="resetMasterFormats()">Restaurar colores del master</button>
+      <small class="column-format-note" role="status">{{ formatFeedback() || 'Solo cambia tu vista. No modifica los datos de las celdas.' }}</small>
+    </div>
+}
 <div class="sheet-body">
 <div
   #sheetViewport
@@ -262,6 +298,7 @@
         @for (column of columns(); track column.key; let c = $index) {
           <th
             [class.active-column]="active().col === c"
+            (contextmenu)="openColumnFormat($event, column)"
           >
             <button type="button" class="sheet-header-select" tabindex="-1" (click)="selectColumn(c)" [attr.title]="'Seleccionar columna ' + letter(c)">{{ letter(c) }}</button>
           </th>
@@ -271,9 +308,14 @@
         <th class="row-number" scope="col">#</th>
         @for (entry of filterableColumns(); track entry.column.key; let c = $index) {
           @let column = entry.column;
+          @let headerColors = columnStyles()[column.key].header;
           <th [sortHeader]="column.label" [direction]="columnOrder(column.key)" [first]="firstOrder(column)"
             [class.filterable-sheet-column]="showColumnFilters()"
             [class.current-heading]="active().col === c"
+            [class.colored-heading]="!!headerColors.fill || !!headerColors.text"
+            [style.background-color]="headerColors.fill || null"
+            [style.color]="headerColors.text || null"
+            (contextmenu)="openColumnFormat($event, column)"
             [tabIndex]="-1" [disabled]="saving()" (sorted)="sorted.emit({key: column.key, direction: $event})">
             @if (showColumnFilters()) {
               <column-value-filter [panelId]="'master-column-filter-' + c" [label]="column.label" [choices]="entry.choices"
@@ -321,6 +363,8 @@
             @let writable = editable(r, c);
             @let shown = display(row, column);
             @let fill = cellFill(row, column);
+            @let bodyColors = columnStyles()[column.key].body;
+            @let textColor = bodyColumnText(bodyColors, fill);
             <td
               role="gridcell"
               [attr.data-row]="r"
@@ -337,8 +381,10 @@
               [class.row-cut]="cutRows() && r >= cutRows()!.start && r < cutRows()!.start + cutRows()!.count"
               [class.search-match]="findOpen() && isMatch(r, c)"
               [class.dirty-cell]="isDirty(row, column)"
-              [class.filled-cell]="!!fill"
-              [style.background-color]="fill"
+              [class.filled-cell]="!!fill || !!bodyColors.fill"
+              [class.column-text-color]="!!textColor"
+              [style.background-color]="fill || bodyColors.fill || null"
+              [style.color]="textColor"
               [class.date-cell]="column.kind === 'date'"
               (pointerdown)="startRange($event, r, c)"
               (click)="clickCell($event, r, c)"

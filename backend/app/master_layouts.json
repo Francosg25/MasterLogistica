@@ -14,7 +14,9 @@
           "max": 40,
           "width": 110,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.owner",
@@ -24,7 +26,9 @@
           "max": 250,
           "width": 210,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "reference_raw",
@@ -34,7 +38,9 @@
           "max": 160,
           "width": 310,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.week",
@@ -44,7 +50,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.day",
@@ -54,7 +62,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.month",
@@ -64,7 +74,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.year",
@@ -74,7 +86,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "ship_date",
@@ -84,7 +98,9 @@
           "max": 10,
           "width": 180,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "sender",
@@ -94,7 +110,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "origin",
@@ -104,7 +122,9 @@
           "max": 150,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "destination",
@@ -114,7 +134,9 @@
           "max": 150,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "consignee",
@@ -124,7 +146,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.io",
@@ -144,7 +168,9 @@
               "value": "O",
               "label": "O"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.amount",
@@ -154,7 +180,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.currency",
@@ -174,7 +202,9 @@
               "value": "USD",
               "label": "USD"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.extra_charges",
@@ -184,7 +214,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "carrier_broker_id",
@@ -194,7 +226,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.pedimento",
@@ -204,7 +238,9 @@
           "max": 1000,
           "width": 310,
           "section": "Documentos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.transport_document",
@@ -214,7 +250,9 @@
           "max": 1000,
           "width": 310,
           "section": "Documentos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "company_code",
@@ -234,7 +272,9 @@
               "value": "MXT",
               "label": "MXT"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "business_unit",
@@ -244,7 +284,9 @@
           "max": 3,
           "width": 110,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "operation_code",
@@ -254,7 +296,9 @@
           "max": 100,
           "width": 210,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "delivery_date",
@@ -264,7 +308,9 @@
           "max": 10,
           "width": 180,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.damaged_material",
@@ -274,7 +320,9 @@
           "max": 100,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.usd_standard_cost",
@@ -284,7 +332,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.scs_security_status",
@@ -294,7 +344,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "status",
@@ -304,7 +356,9 @@
           "max": 100,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.arrival_port",
@@ -314,7 +368,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.container_number",
@@ -324,7 +380,9 @@
           "max": 1000,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.ocean_bl",
@@ -334,7 +392,9 @@
           "max": 1000,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.vessel",
@@ -344,7 +404,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "shipping_line_id",
@@ -354,7 +416,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.etd_origin_port",
@@ -364,7 +428,9 @@
           "max": 10,
           "width": 180,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.actual_departure_port",
@@ -374,7 +440,9 @@
           "max": 10,
           "width": 180,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.eta_arrival_port",
@@ -384,7 +452,9 @@
           "max": 10,
           "width": 180,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.actual_arrival_port",
@@ -394,7 +464,9 @@
           "max": 10,
           "width": 180,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.days_at_port",
@@ -404,7 +476,9 @@
           "max": 100,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#ffc000",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.customs_appointment",
@@ -414,7 +488,9 @@
           "max": 100,
           "width": 180,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "eta",
@@ -424,7 +500,9 @@
           "max": 10,
           "width": 180,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.haulage_type",
@@ -434,7 +512,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.actual_transit_time",
@@ -444,7 +524,9 @@
           "max": 100,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "comments",
@@ -454,7 +536,9 @@
           "max": 10000,
           "width": 310,
           "section": "Comentarios",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.file_record",
@@ -464,7 +548,9 @@
           "max": 1000,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.guarantee_payment",
@@ -474,7 +560,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_report",
@@ -484,7 +572,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_user",
@@ -494,7 +584,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_amount",
@@ -504,7 +596,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_status",
@@ -514,7 +608,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_comments",
@@ -524,7 +620,9 @@
           "max": 10000,
           "width": 310,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.weight",
@@ -534,7 +632,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.container_type",
@@ -544,7 +644,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         }
       ]
     },
@@ -561,7 +663,9 @@
           "max": 40,
           "width": 110,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.owner",
@@ -571,7 +675,9 @@
           "max": 250,
           "width": 210,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "reference_raw",
@@ -581,7 +687,9 @@
           "max": 160,
           "width": 310,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.week",
@@ -591,7 +699,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.day",
@@ -601,7 +711,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.month",
@@ -611,7 +723,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.year",
@@ -621,7 +735,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "ship_date",
@@ -631,7 +747,9 @@
           "max": 10,
           "width": 180,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "sender",
@@ -641,7 +759,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "origin",
@@ -651,7 +771,9 @@
           "max": 150,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "destination",
@@ -661,7 +783,9 @@
           "max": 150,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "consignee",
@@ -671,7 +795,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.io",
@@ -691,7 +817,9 @@
               "value": "O",
               "label": "O"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.amount",
@@ -701,7 +829,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.currency",
@@ -721,7 +851,9 @@
               "value": "USD",
               "label": "USD"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.extra_charges",
@@ -731,7 +863,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "carrier_broker_id",
@@ -741,7 +875,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.pedimento",
@@ -751,7 +887,9 @@
           "max": 1000,
           "width": 310,
           "section": "Documentos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.transport_document",
@@ -761,7 +899,9 @@
           "max": 1000,
           "width": 310,
           "section": "Documentos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "company_code",
@@ -781,7 +921,9 @@
               "value": "MXT",
               "label": "MXT"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "business_unit",
@@ -791,7 +933,9 @@
           "max": 3,
           "width": 110,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "operation_code",
@@ -801,7 +945,9 @@
           "max": 100,
           "width": 210,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "delivery_date",
@@ -811,7 +957,9 @@
           "max": 10,
           "width": 180,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.damaged_material",
@@ -821,7 +969,9 @@
           "max": 100,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.usd_standard_cost",
@@ -831,7 +981,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.scs_security_status",
@@ -841,7 +993,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "comments",
@@ -851,7 +1005,9 @@
           "max": 10000,
           "width": 310,
           "section": "Comentarios",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_report",
@@ -861,7 +1017,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_amount",
@@ -871,7 +1029,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_user",
@@ -881,7 +1041,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_status",
@@ -891,7 +1053,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_comments",
@@ -901,7 +1065,9 @@
           "max": 10000,
           "width": 310,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         }
       ]
     },
@@ -918,7 +1084,9 @@
           "max": 40,
           "width": 110,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.owner",
@@ -928,7 +1096,9 @@
           "max": 250,
           "width": 210,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "reference_raw",
@@ -938,7 +1108,9 @@
           "max": 160,
           "width": 310,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.week",
@@ -948,7 +1120,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.day",
@@ -958,7 +1132,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.month",
@@ -968,7 +1144,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.year",
@@ -978,7 +1156,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "ship_date",
@@ -988,7 +1168,9 @@
           "max": 10,
           "width": 180,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "sender",
@@ -998,7 +1180,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "origin",
@@ -1008,7 +1192,9 @@
           "max": 150,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "destination",
@@ -1018,7 +1204,9 @@
           "max": 150,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "consignee",
@@ -1028,7 +1216,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.io",
@@ -1048,7 +1238,9 @@
               "value": "O",
               "label": "O"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.amount",
@@ -1058,7 +1250,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.currency",
@@ -1078,7 +1272,9 @@
               "value": "USD",
               "label": "USD"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.extra_charges",
@@ -1088,7 +1284,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "carrier_broker_id",
@@ -1098,7 +1296,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.pedimento",
@@ -1108,7 +1308,9 @@
           "max": 1000,
           "width": 310,
           "section": "Documentos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.transport_document",
@@ -1118,7 +1320,9 @@
           "max": 1000,
           "width": 310,
           "section": "Documentos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "company_code",
@@ -1138,7 +1342,9 @@
               "value": "MXT",
               "label": "MXT"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "business_unit",
@@ -1148,7 +1354,9 @@
           "max": 3,
           "width": 110,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "operation_code",
@@ -1158,7 +1366,9 @@
           "max": 100,
           "width": 210,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "delivery_date",
@@ -1168,7 +1378,9 @@
           "max": 10,
           "width": 180,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.damaged_material",
@@ -1178,7 +1390,9 @@
           "max": 100,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.usd_standard_cost",
@@ -1188,7 +1402,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.scs_security_status",
@@ -1198,7 +1414,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "comments",
@@ -1208,7 +1426,9 @@
           "max": 10000,
           "width": 310,
           "section": "Comentarios",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "status",
@@ -1218,7 +1438,9 @@
           "max": 100,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.export_invoice",
@@ -1228,7 +1450,9 @@
           "max": 1000,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_report",
@@ -1238,7 +1462,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_amount",
@@ -1248,7 +1474,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_user",
@@ -1258,7 +1486,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_status",
@@ -1268,7 +1498,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_comments",
@@ -1278,7 +1510,9 @@
           "max": 10000,
           "width": 310,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         }
       ]
     },
@@ -1295,7 +1529,9 @@
           "max": 40,
           "width": 110,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.owner",
@@ -1305,7 +1541,9 @@
           "max": 250,
           "width": 210,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "reference_raw",
@@ -1315,7 +1553,9 @@
           "max": 160,
           "width": 310,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.week",
@@ -1325,7 +1565,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.day",
@@ -1335,7 +1577,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.month",
@@ -1345,7 +1589,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.year",
@@ -1355,7 +1601,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "ship_date",
@@ -1365,7 +1613,9 @@
           "max": 10,
           "width": 180,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "sender",
@@ -1375,7 +1625,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "origin",
@@ -1385,7 +1637,9 @@
           "max": 150,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "destination",
@@ -1395,7 +1649,9 @@
           "max": 150,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "consignee",
@@ -1405,7 +1661,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.io",
@@ -1425,7 +1683,9 @@
               "value": "O",
               "label": "O"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.amount",
@@ -1435,7 +1695,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.currency",
@@ -1455,7 +1717,9 @@
               "value": "USD",
               "label": "USD"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.extra_charges",
@@ -1465,7 +1729,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "carrier_broker_id",
@@ -1475,7 +1741,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.pedimento",
@@ -1485,7 +1753,9 @@
           "max": 1000,
           "width": 310,
           "section": "Documentos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.transport_document",
@@ -1495,7 +1765,9 @@
           "max": 1000,
           "width": 310,
           "section": "Documentos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "company_code",
@@ -1515,7 +1787,9 @@
               "value": "MXT",
               "label": "MXT"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "business_unit",
@@ -1525,7 +1799,9 @@
           "max": 3,
           "width": 110,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "operation_code",
@@ -1535,7 +1811,9 @@
           "max": 100,
           "width": 210,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "delivery_date",
@@ -1545,7 +1823,9 @@
           "max": 10,
           "width": 180,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.damaged_material",
@@ -1555,7 +1835,9 @@
           "max": 100,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.usd_standard_cost",
@@ -1565,7 +1847,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.scs_security_status",
@@ -1575,7 +1859,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "status",
@@ -1585,7 +1871,9 @@
           "max": 100,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.arrival_port",
@@ -1595,7 +1883,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.container_number",
@@ -1605,7 +1895,9 @@
           "max": 1000,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.ocean_bl",
@@ -1615,7 +1907,9 @@
           "max": 1000,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.vessel",
@@ -1625,7 +1919,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "shipping_line_id",
@@ -1635,7 +1931,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.etd_origin_port",
@@ -1645,7 +1943,9 @@
           "max": 10,
           "width": 180,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.actual_departure_port",
@@ -1655,7 +1955,9 @@
           "max": 10,
           "width": 180,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.eta_arrival_port",
@@ -1665,7 +1967,9 @@
           "max": 10,
           "width": 180,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.actual_arrival_port",
@@ -1675,7 +1979,9 @@
           "max": 10,
           "width": 180,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.days_at_port",
@@ -1685,7 +1991,9 @@
           "max": 100,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#d86ecc",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.customs_appointment",
@@ -1695,7 +2003,9 @@
           "max": 100,
           "width": 180,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "eta",
@@ -1705,7 +2015,9 @@
           "max": 10,
           "width": 180,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#ffff00",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.haulage_type",
@@ -1715,7 +2027,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.actual_transit_time",
@@ -1725,7 +2039,9 @@
           "max": 100,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "comments",
@@ -1735,7 +2051,9 @@
           "max": 10000,
           "width": 310,
           "section": "Comentarios",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_report",
@@ -1745,7 +2063,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_user",
@@ -1755,7 +2075,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_amount",
@@ -1765,7 +2087,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_status",
@@ -1775,7 +2099,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_comments",
@@ -1785,7 +2111,9 @@
           "max": 10000,
           "width": 310,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         }
       ]
     },
@@ -1802,7 +2130,9 @@
           "max": 40,
           "width": 110,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.owner",
@@ -1812,7 +2142,9 @@
           "max": 250,
           "width": 210,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "reference_raw",
@@ -1822,7 +2154,9 @@
           "max": 160,
           "width": 310,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.week",
@@ -1832,7 +2166,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.day",
@@ -1842,7 +2178,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.month",
@@ -1852,7 +2190,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.year",
@@ -1862,7 +2202,9 @@
           "max": 24,
           "width": 110,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "ship_date",
@@ -1872,7 +2214,9 @@
           "max": 10,
           "width": 180,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "sender",
@@ -1882,7 +2226,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "origin",
@@ -1892,7 +2238,9 @@
           "max": 150,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "destination",
@@ -1902,7 +2250,9 @@
           "max": 150,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "consignee",
@@ -1912,7 +2262,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.io",
@@ -1932,7 +2284,9 @@
               "value": "O",
               "label": "O"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.amount",
@@ -1942,7 +2296,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.currency",
@@ -1962,7 +2318,9 @@
               "value": "USD",
               "label": "USD"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.extra_charges",
@@ -1972,7 +2330,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "carrier_broker_id",
@@ -1982,7 +2342,9 @@
           "max": 250,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.pedimento",
@@ -1992,7 +2354,9 @@
           "max": 1000,
           "width": 310,
           "section": "Documentos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.transport_document",
@@ -2002,7 +2366,9 @@
           "max": 1000,
           "width": 310,
           "section": "Documentos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "company_code",
@@ -2022,7 +2388,9 @@
               "value": "MXT",
               "label": "MXT"
             }
-          ]
+          ],
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "business_unit",
@@ -2032,7 +2400,9 @@
           "max": 3,
           "width": 110,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "operation_code",
@@ -2042,7 +2412,9 @@
           "max": 100,
           "width": 210,
           "section": "Identificación",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "delivery_date",
@@ -2052,7 +2424,9 @@
           "max": 10,
           "width": 180,
           "section": "Fechas",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.damaged_material",
@@ -2062,7 +2436,9 @@
           "max": 100,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.usd_standard_cost",
@@ -2072,7 +2448,9 @@
           "max": 100,
           "width": 210,
           "section": "Ruta y costos",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.scs_security_status",
@@ -2082,7 +2460,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#0b3041",
+          "header_text": "#ffffff"
         },
         {
           "key": "comments",
@@ -2092,7 +2472,9 @@
           "max": 10000,
           "width": 310,
           "section": "Comentarios",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "status",
@@ -2102,7 +2484,9 @@
           "max": 100,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.invoice_number",
@@ -2112,7 +2496,9 @@
           "max": 1000,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.weight",
@@ -2122,7 +2508,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.packages",
@@ -2132,7 +2520,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.pfa_number",
@@ -2142,7 +2532,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.requested_by",
@@ -2152,7 +2544,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.pieces",
@@ -2162,7 +2556,9 @@
           "max": 250,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.quote",
@@ -2172,7 +2568,9 @@
           "max": 1000,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.part_number",
@@ -2182,7 +2580,9 @@
           "max": 1000,
           "width": 210,
           "section": "Seguimiento",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_report",
@@ -2192,7 +2592,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_user",
@@ -2202,7 +2604,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_amount",
@@ -2212,7 +2616,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_status",
@@ -2222,7 +2628,9 @@
           "max": 250,
           "width": 210,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         },
         {
           "key": "master.claim_comments",
@@ -2232,7 +2640,9 @@
           "max": 10000,
           "width": 310,
           "section": "Reclamaciones",
-          "required": false
+          "required": false,
+          "header_fill": "#00b0f0",
+          "header_text": "#ffffff"
         }
       ]
     },

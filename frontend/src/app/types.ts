@@ -108,6 +108,9 @@ export interface MasterField {
   key: string;
   label: string;
   source_column?: string;
+  /** Original master header colors, resolved from its Excel theme. */
+  header_fill?: string;
+  header_text?: string;
   kind: "text" | "date" | "status" | "supplier" | "unit" | "operation" | "choice" | "sequence";
   options?: { value: string; label: string }[];
   max?: number;

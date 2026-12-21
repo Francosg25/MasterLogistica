@@ -332,6 +332,7 @@
                   [suppliers]="suppliers()"
                   [businessUnits]="unitCodes()"
                   [masterName]="ownerName(masterOwner())"
+                  [formatScope]="(demo() ? 'demo' : user()?.id || 'local') + ':' + masterOwner()"
                   [highestSavedSec]="highestMasterSec()"
                   [naturalOrder]="naturalMasterOrder()"
                   [transferOwners]="transferableMasters()"

@@ -887,3 +887,57 @@ test("Alt drag transfers a complete compatible row and opens the destination mas
   const stored=await (await page.request.get("/api/v1/shipments/"+original.id)).json();
   expect(stored).toMatchObject({id:original.id,owner_id:to.id,reference_raw:original.reference_raw});
 });
+
+test("original master colors and personal column formatting persist independently without editing data", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("navigation", {name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
+  const selector = page.getByLabel("Responsable del master",{exact:true});
+  const grid = page.getByRole("grid",{name:"Embarques del master"});
+  const header = (label: string) => grid.locator("thead th.sort-header").filter({has: page.getByRole("button",{name:"Ordenar por "+label,exact:true})});
+  const sec = grid.locator('td[data-field="master.sec"]').first();
+  const panel = page.getByRole("group",{name:"Formato de columna",exact:true});
+  for (const name of ["MAG","ALEXA","DENI","ANDREA","NAT"]) {
+    await selector.selectOption({label:name});
+    await expect(header("SEC")).toHaveCSS("background-color","rgb(11, 48, 65)");
+    await expect(header("SEC")).toHaveCSS("color","rgb(255, 255, 255)");
+    await expect(header(layouts[name].fields.find(f => f.source_column === "AB")!.label)).toHaveCSS("background-color","rgb(0, 176, 240)");
+  }
+  await selector.selectOption({label:"ANDREA"});
+  const days = layouts.ANDREA.fields.find(f => f.source_column === "AL")!;
+  const eta = layouts.ANDREA.fields.find(f => f.source_column === "AN")!;
+  await expect(header(days.label)).toHaveCSS("background-color","rgb(216, 110, 204)");
+  await expect(header(eta.label)).toHaveCSS("background-color","rgb(255, 255, 0)");
+  await header("SEC").click({button:"right"});
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button",{name:"Fondo: Rosa",exact:true}).click();
+  await panel.getByLabel("Color de letra de columna").fill("#123456");
+  await expect(header("SEC")).toHaveCSS("background-color","rgb(216, 110, 204)");
+  await expect(header("SEC")).toHaveCSS("color","rgb(18, 52, 86)");
+  await panel.getByRole("button",{name:"Celdas de columna"}).click();
+  await panel.getByRole("button",{name:"Fondo: Verde claro",exact:true}).click();
+  await panel.getByLabel("Color de letra de columna").fill("#246824");
+  await expect(sec).toHaveCSS("background-color","rgb(211, 237, 194)");
+  await expect(sec).toHaveCSS("color","rgb(36, 104, 36)");
+  await panel.getByRole("button",{name:"Cerrar formato de columna"}).click();
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+  await sec.click();
+  await page.keyboard.press("Control+g");
+  await page.getByLabel("Dirección de celda",{exact:true}).fill("B20000");
+  await page.getByLabel("Dirección de celda",{exact:true}).press("Enter");
+  await expect(grid.locator('td[data-row="19999"][data-field="master.sec"]')).toHaveCSS("background-color","rgb(211, 237, 194)");
+  await selector.selectOption({label:"MAG"});
+  await expect(header("SEC")).toHaveCSS("background-color","rgb(11, 48, 65)");
+  await page.reload();
+  await page.getByRole("navigation", {name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
+  await selector.selectOption({label:"ANDREA"});
+  await expect(header("SEC")).toHaveCSS("background-color","rgb(216, 110, 204)");
+  await expect(header("SEC")).toHaveCSS("color","rgb(18, 52, 86)");
+  await expect(sec).toHaveCSS("background-color","rgb(211, 237, 194)");
+  await header("SEC").click({button:"right"});
+  await panel.getByRole("button",{name:"Restaurar encabezado"}).click();
+  await expect(header("SEC")).toHaveCSS("background-color","rgb(11, 48, 65)");
+  await panel.getByRole("button",{name:"Celdas de columna"}).click();
+  await panel.getByRole("button",{name:"Restaurar celdas"}).click();
+  await expect(sec).not.toHaveCSS("background-color","rgb(211, 237, 194)");
+  await expect(page.locator(".save-state")).toHaveText("Sin cambios pendientes");
+});

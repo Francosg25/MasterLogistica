@@ -536,3 +536,64 @@ dialog.editor .editor-footer { background: #f4f7fb; }
   .archive-alert-head > div > span:first-child { padding-left: 34px; }
   .master-alert-button { gap: 4px; font-size: 11px; }
 }
+
+/* Original master header palettes and personal, non-data column formatting. */
+.workspace.master-workspace .spreadsheet th.colored-heading > button,
+.workspace.master-workspace .spreadsheet th.colored-heading .sort-mark {
+  color: inherit;
+}
+.workspace.master-workspace .spreadsheet th.colored-heading > button:hover {
+  text-decoration: underline;
+}
+.workspace.master-workspace .spreadsheet th.colored-heading.current-heading {
+  box-shadow: inset 0 -3px #305fc5, inset 0 -5px #ffffffa8;
+}
+.workspace.master-workspace .spreadsheet td.column-text-color .cell-text,
+.workspace.master-workspace .spreadsheet td.column-text-color .new-row-hint,
+.workspace.master-workspace .spreadsheet td.column-text-color .status,
+.workspace.master-workspace .spreadsheet td.column-text-color .cell-input {
+  color: inherit;
+}
+.workspace.master-workspace .spreadsheet td.column-text-color .status {
+  background: transparent;
+}
+.workspace.master-workspace .spreadsheet td.column-text-color .cell-input {
+  background: transparent;
+}
+.workspace.master-workspace .spreadsheet td.column-text-color .cell-input option {
+  color: #263f60; background: #fff;
+}
+.workspace.master-workspace .formula-bar .sheet-column-format-trigger {
+  flex: 0 0 auto; gap: 5px; font-size: 12px; padding-inline: 7px;
+}
+.column-format-panel {
+  position: fixed; inset: auto; margin: 0; width: min(310px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px); overflow: auto; box-sizing: border-box;
+  padding: 14px; border: 1px solid #c8d6e8; border-radius: 10px;
+  background: #fff; color: #263f60; box-shadow: 0 12px 38px #142e5438; font-size: 13px;
+}
+.column-format-title { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.column-format-title strong { font-size: 14px; }
+.column-format-title small { display: block; color: #62758f; margin-top: 4px; overflow-wrap: anywhere; }
+.column-format-panel .column-format-close {
+  font-size: 22px; line-height: 1; border: 0; background: transparent; cursor: pointer; color: #65758c; padding: 0 3px;
+}
+.column-format-tabs { display: flex; background: #eef3fa; border-radius: 7px; padding: 3px; gap: 3px; margin-block: 12px; }
+.column-format-tabs button { flex: 1; font: inherit; font-weight: 550; border: 0; border-radius: 5px; background: transparent; color: #425b7d; padding: 7px 5px; cursor: pointer; }
+.column-format-tabs button[aria-pressed="true"] { background: #fff; color: #174989; box-shadow: 0 1px 4px #25446b1a; }
+.column-format-preview { padding: 12px; text-align: center; border: 1px solid #c5cfe0; border-radius: 7px; font-weight: 650; overflow-wrap: anywhere; }
+.column-format-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-block: 12px 8px; }
+.column-format-controls label { display: flex; gap: 6px; align-items: center; justify-content: space-between; color: #425b7d; font-weight: 600; }
+.column-format-controls input[type="color"] { cursor: pointer; width: 36px; height: 32px; padding: 2px; border: 1px solid #c4d3e6; border-radius: 5px; background: #fff; }
+.column-format-swatches { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; margin-block: 4px 12px; }
+.column-format-swatches button { min-width: 0; height: 23px; border: 1px solid #a6b7ca; border-radius: 4px; cursor: pointer; }
+.column-format-swatches button:is(:hover,:focus-visible,[aria-pressed="true"]) { outline: 2px solid #275b9c; outline-offset: 1px; }
+.column-format-actions { display: flex; gap: 6px; }
+.column-format-actions button, .column-format-reset { flex: 1; min-height: 32px; border: 1px solid #dbe5f1; border-radius: 6px; background: #f6f9fd; color: #22528a; font: inherit; cursor: pointer; padding: 5px; }
+.column-format-reset { width: 100%; margin-top: 7px; }
+.column-format-panel button:disabled { cursor: default; opacity: .5; }
+.column-format-panel button:not(:disabled):hover { border-color: #739bd2; }
+.column-format-note { display: block; color: #62758f; margin-top: 9px; font-size: 11px; line-height: 1.4; }
+@media (max-width: 900px) {
+  .sheet-column-format-trigger span { display: none; }
+}

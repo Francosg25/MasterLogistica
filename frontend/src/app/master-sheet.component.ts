@@ -27,6 +27,7 @@ import { MasterField, MasterLayout } from "./types";
 import { SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
 import { InspectorMode, SheetEntry, SheetInspectorComponent } from "./sheet-inspector.component";
 import { WorkbookSheetRow } from "./master-workbook";
+import { ColumnFormats, ColumnColors, FormatArea, contrastText, isColor, loadColumnFormats, resolveHeader, saveColumnFormats } from "./master-column-format";
 
 type Column = MasterField;
 type SavedRow = Shipment | (WorkbookSheetRow & { id: string });
@@ -122,6 +123,97 @@ export class MasterSheetComponent implements OnDestroy {
   suppliers = input<Supplier[]>([]);
   businessUnits = input<string[]>([]);
   masterName = input("");
+  formatScope = input("");
+  readonly canFormatColumns = computed(() => !!this.layout() && !this.workbookView() && !!this.formatScope());
+  private readonly formatStorageScope = computed(() => this.canFormatColumns()
+    ? this.formatScope() + ":" + this.layout()!.code : "");
+  readonly columnFormats = linkedSignal({ source: this.formatStorageScope, computation: loadColumnFormats });
+  readonly formatTargetKey = signal("");
+  readonly formatArea = signal<FormatArea>("header");
+  readonly formatFeedback = signal("");
+  readonly formatPanel = viewChild<ElementRef<HTMLElement>>("columnFormatPanel");
+  readonly columnFormatPalette = [
+    { label: "Azul petróleo", color: "#0b3041" },
+    { label: "Azul cielo", color: "#00b0f0" },
+    { label: "Rosa", color: "#d86ecc" },
+    { label: "Amarillo", color: "#ffff00" },
+    { label: "Ámbar", color: "#ffc000" },
+    { label: "Blanco", color: "#ffffff" },
+    { label: "Verde claro", color: "#d3edc2" },
+    { label: "Azul claro", color: "#cce5fc" },
+    { label: "Rosa claro", color: "#f8d5e7" },
+    { label: "Gris claro", color: "#e7ecf3" },
+  ];
+  readonly columnStyles = computed(() => {
+    const formats = this.columnFormats();
+    return Object.fromEntries(this.columns().map(column => {
+      const custom = formats[column.key];
+      return [column.key, { header: resolveHeader(column, custom), body: custom?.body ?? {} }];
+    }));
+  });
+  readonly formatTarget = computed(() => this.columns().find(column => column.key === this.formatTargetKey()) ?? this.activeColumn());
+  readonly formatColors = computed<ColumnColors>(() => this.columnStyles()[this.formatTarget().key]?.[this.formatArea()] ?? {});
+  readonly formatPreviewFill = computed(() => this.formatColors().fill ?? (this.formatArea() === "header" ? "#e9eff8" : "#ffffff"));
+  readonly formatPreviewText = computed(() => this.formatColors().text ?? (this.formatColors().fill ? contrastText(this.formatColors().fill!) : "#263f60"));
+  readonly hasAnyCustomFormat = computed(() => Object.keys(this.columnFormats()).length > 0);
+  readonly hasCustomFormat = computed(() => !!this.columnFormats()[this.formatTarget().key]?.[this.formatArea()]);
+
+  openColumnFormat(event: MouseEvent, column: Column = this.activeColumn()): void {
+    if (!this.canFormatColumns()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.formatTargetKey.set(column.key);
+    this.formatArea.set("header");
+    this.formatFeedback.set("");
+    const panel = this.formatPanel()?.nativeElement;
+    if (!panel) return;
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = event.type === "contextmenu" ? event.clientX : rect.left;
+    const y = event.type === "contextmenu" ? event.clientY : rect.bottom + 5;
+    if (!panel.matches(":popover-open")) panel.showPopover();
+    panel.style.left = Math.max(8, Math.min(x, window.innerWidth - panel.offsetWidth - 8)) + "px";
+    panel.style.top = Math.max(8, Math.min(y, window.innerHeight - panel.offsetHeight - 8)) + "px";
+  }
+
+  private applyColumnFormats(formats: ColumnFormats): void {
+    this.columnFormats.set(formats);
+    this.formatFeedback.set(saveColumnFormats(this.formatStorageScope(), formats)
+      ? "Formato guardado en este navegador." : "Formato aplicado. No se pudo guardar en este navegador.");
+  }
+
+  setColumnColor(part: keyof ColumnColors, color: string | null): void {
+    if (!this.canFormatColumns() || (color !== null && !isColor(color))) return;
+    const key = this.formatTarget().key, area = this.formatArea();
+    const formats = { ...this.columnFormats() };
+    const custom = { ...formats[key] }, colors = { ...custom[area] };
+    if (color === null) delete colors[part];
+    else colors[part] = color.toLowerCase();
+    if (colors.fill || colors.text) custom[area] = colors;
+    else delete custom[area];
+    if (custom.header || custom.body) formats[key] = custom;
+    else delete formats[key];
+    this.applyColumnFormats(formats);
+  }
+
+  resetColumnFormat(): void {
+    const key = this.formatTarget().key, area = this.formatArea();
+    const formats = { ...this.columnFormats() }, custom = { ...formats[key] };
+    delete custom[area];
+    if (custom.header || custom.body) formats[key] = custom;
+    else delete formats[key];
+    this.applyColumnFormats(formats);
+  }
+
+  resetMasterFormats(): void {
+    if (window.confirm("¿Restaurar todos los colores originales de este master? Los datos y colores individuales de las celdas no se modifican.")) {
+      this.applyColumnFormats({});
+    }
+  }
+
+  bodyColumnText(colors: ColumnColors, cellFill: string | null): string | null {
+    return colors.text ?? (colors.fill ? contrastText(cellFill || colors.fill) : null);
+  }
+
   highestSavedSec = input(0);
   naturalOrder = input(true);
   transferOwners = input<{id: string; name: string}[]>([]);
