@@ -11,13 +11,19 @@ import {
   signal,
 } from "@angular/core";
 import { ApiService } from "./api.service";
-import { IconComponent } from "./icon.component";
+import { IconComponent, IconName } from "./icon.component";
+import { Owner } from "./types";
+import { Section } from "./finance.types";
+export type WorkspaceCommand = { section: Section; owner?: string; query?: string };
+interface CommandResult { id: string; reference: string; company_code: string; owner_name: string; command: WorkspaceCommand; icon: IconName; }
 interface Result {
   id: string;
   reference: string;
   company_code: string;
   owner_name?: string;
   business_unit?: string;
+  command?: WorkspaceCommand;
+  icon?: IconName;
 }
 @Component({
   selector: "command-search",
@@ -35,7 +41,7 @@ interface Result {
       <input
         #input
         aria-label="Buscar referencia en todos los masters"
-        placeholder="Escribe una referencia…"
+        placeholder="Referencia, master, factura o sección…"
         autocomplete="off"
         maxlength="160"
         (input)="search(input.value)"
@@ -45,7 +51,7 @@ interface Result {
     <div
       class="command-results"
       role="listbox"
-      aria-label="Resultados de referencias"
+      aria-label="Resultados de búsqueda"
       [attr.aria-busy]="loading()"
     >
       @if (loading()) {
@@ -58,23 +64,21 @@ interface Result {
             role="option"
             [attr.aria-selected]="active() === i"
             [class.current]="active() === i"
-            (click)="selected.emit(row)"
+            (click)="activate(row)"
           >
-            <app-icon name="document" /><span
+            <app-icon [name]="row.icon || 'document'" /><span
               ><strong>{{ row.reference }}</strong
               ><small
-                >{{ row.owner_name || row.company_code }} ·
-                {{ row.business_unit || row.company_code }}</small
+                >{{ row.owner_name || row.company_code }}{{ row.command ? '' : ' · ' + (row.business_unit || row.company_code) }}</small
               ></span
             ><app-icon name="arrow" />
           </button>
         } @empty {
           <div class="command-empty">
             <app-icon name="search" />
-            <p>No hay referencias para esta búsqueda.</p>
+            <p>No hay resultados para esta búsqueda.</p>
             <small
-              >Busca la referencia actual o una referencia anterior
-              registrada.</small
+              >Busca una referencia o escribe el nombre de una sección.</small
             >
           </div>
         }
@@ -87,6 +91,10 @@ interface Result {
 })
 export class CommandSearchComponent implements AfterViewInit, OnDestroy {
   @Input() demo = false;
+  @Input() owners: Owner[] = [];
+  @Input() sections: {id: Section; label: string; icon: IconName}[] = [];
+  @Input() canReadInvoices = false;
+  @Output() commandSelected = new EventEmitter<WorkspaceCommand>();
   @Output() selected = new EventEmitter<Result>();
   @Output() closed = new EventEmitter<void>();
   @ViewChild("dialog") dialog!: ElementRef<HTMLDialogElement>;
@@ -115,6 +123,28 @@ export class CommandSearchComponent implements AfterViewInit, OnDestroy {
     const generation = ++this.generation;
     this.loading.set(true);
     this.timer = setTimeout(() => void this.load(query, generation), 160);
+  }
+  private commands(query: string): CommandResult[] {
+    const normalize = (v: string) => v.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+    const q = normalize(query);
+    const options: CommandResult[] = [
+      ...this.sections.map(section => ({ id: "section:" + section.id, reference: section.label, owner_name: "Abrir sección",
+        company_code: "", icon: section.icon, command: {section: section.id} })),
+      ...this.owners.map(owner => ({id: "master:" + owner.id, reference: "Abrir master " + owner.display_name,
+        owner_name: "Master", company_code: "", icon: "grid" as const, command: {section: "masters" as const, owner: owner.id}})),
+    ];
+    const match = /^(factura(?:s)?|provisi[oó]n(?:es)?)\s+(.+)$/i.exec(query.trim());
+    if (match) {
+      const invoice = match[1].toLowerCase().startsWith("factura");
+      if (!invoice || this.canReadInvoices) options.unshift({id:"finance-query",reference:(invoice ? "Buscar facturas: " : "Buscar provisiones: ") + match[2],
+        owner_name: invoice ? "Año en curso · Folio, referencia o proveedor" : "Mes actual · Referencia o proveedor",
+        company_code:"",icon:invoice?"document":"wallet",command:{section:invoice?"invoices":"provisions",query:match[2]}});
+    }
+    return options.filter(item => item.id === "finance-query" || normalize(item.reference).includes(q)).slice(0, 15);
+  }
+  activate(row: Result) {
+    if (row.command) this.commandSelected.emit(row.command);
+    else this.selected.emit(row);
   }
   private async load(query: string, generation: number) {
     this.controller = new AbortController();
@@ -146,12 +176,13 @@ export class CommandSearchComponent implements AfterViewInit, OnDestroy {
           this.controller.signal,
         );
       if (generation === this.generation) {
-        this.results.set(rows);
+        this.results.set([...this.commands(query), ...rows]);
         this.active.set(0);
       }
     } catch (e) {
       if (generation === this.generation && !this.controller.signal.aborted)
-        this.error.set(e instanceof Error ? e.message : "No se pudo buscar.");
+        if (this.commands(query).length) { this.results.set(this.commands(query)); this.active.set(0); }
+        else this.error.set(e instanceof Error ? e.message : "No se pudo buscar.");
     } finally {
       if (generation === this.generation) this.loading.set(false);
     }
@@ -171,7 +202,7 @@ export class CommandSearchComponent implements AfterViewInit, OnDestroy {
     }
     if (event.key === "Enter" && !this.loading() && rows[this.active()]) {
       event.preventDefault();
-      this.selected.emit(rows[this.active()]);
+      this.activate(rows[this.active()]);
     }
   }
 }

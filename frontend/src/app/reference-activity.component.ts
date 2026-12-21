@@ -59,6 +59,9 @@ export class ReferenceActivityComponent implements AfterViewInit, OnDestroy {
   @Input() demo = false;
   @Input() canCreate = false;
   @Input() canFinance = false;
+  @Input() sidePanel = false;
+  @Input() canJumpToSheet = false;
+  @Output() sheetOpened = new EventEmitter<string>();
   @Output() capture = new EventEmitter<{
     kind: "provision" | "invoice";
     reference: string;

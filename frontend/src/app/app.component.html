@@ -93,7 +93,7 @@
       @if (section() === "home") {
         <workspace-home [demo]="demo()" [practice]="practice()" [owners]="logisticsOwners()" [catalogs]="catalog()" [selectedOwner]="masterOwner()"
           [canRefreshMasters]="canRefreshMasters()" (refreshMasters)="openBatchMasterUpdate()"
-          (masterOpened)="openMasterFromHome($event)" (navigate)="changeSection($event)" (referenceOpened)="openReference($event)"
+          (masterOpened)="openMasterFromHome($event)" (navigate)="changeSection($event)" (alertOpened)="jumpToReference($event)" (queueOpened)="openHomeQueue($event)" (referenceOpened)="openReference($event)"
           (reportOpened)="openMonthlyReport($event)" />
         @if (auth.local && !demo()) {
           <div class="local-banner home-local">Guardado local · Los cambios se guardan en esta computadora.</div>
@@ -107,8 +107,8 @@
                 ><span>Master</span><select
                   aria-label="Responsable del master"
                   formControlName="owner_id"
-                  (change)="chooseMaster()"
-                  [attr.disabled]="sheet?.saving() ? true : null"
+                  (change)="masterSelection.controls.owner_id.value !== masterOwner() && chooseMaster()"
+                  [attr.disabled]="switchingMaster() || sheet?.saving() ? true : null"
                 >
                   <option value="">Selecciona un responsable</option>
                   @for (owner of logisticsOwners(); track owner.id) {
@@ -146,6 +146,21 @@
               <button class="button secondary filter-toggle" type="button" (click)="toggleMasterColumnFilters()"
                 [attr.aria-pressed]="showMasterColumnFilters()" [disabled]="loading() || !rows().length || sheet?.saving()"
                 title="Ctrl + Shift + L" aria-keyshortcuts="Control+Shift+L"><app-icon name="filter" /> Filtros de columna</button>
+              <button class="button secondary" type="button" popovertarget="master-saved-views" title="Guardar y recuperar filtros, orden y anchos de este master"><app-icon name="grid" /> Mis vistas</button>
+              <div class="saved-master-views" id="master-saved-views" popover="auto" #savedViewMenu aria-label="Mis vistas de este master">
+                <header><strong>Mis vistas</strong><button class="icon-button" type="button" aria-label="Cerrar vistas" (click)="savedViewMenu.hidePopover()">×</button></header>
+                <button class="saved-view-original" type="button" (click)="savedViewMenu.hidePopover(); originalView()"><app-icon name="refresh"/> Vista original</button>
+                @for (item of savedViews(); track item.name) {
+                  <div class="saved-view-row"><button type="button" (click)="savedViewMenu.hidePopover(); loadNamedView(item.view)">{{ item.name }}</button>
+                    <button type="button" class="icon-button" [attr.aria-label]="'Eliminar vista ' + item.name" (click)="deleteNamedView(item.name)">×</button></div>
+                }
+                <form (submit)="$event.preventDefault(); saveNamedView()">
+                  <label for="saved-view-name">Guardar filtros, orden y anchos actuales</label>
+                  <input id="saved-view-name" maxlength="36" placeholder="Ej. Llegadas de hoy" [value]="viewName()" (input)="viewName.set($any($event.target).value)" />
+                  <button type="submit" class="button primary" [disabled]="!viewName().trim()">Guardar vista</button>
+                </form>
+                <small>Solo en este navegador y para este master.</small>
+              </div>
               <button class="button subtle" type="button" (click)="filtersVisible.set(!filtersVisible())"
                 [attr.aria-expanded]="filtersVisible()" aria-controls="master-filters">Filtros generales</button>
             }
@@ -198,7 +213,7 @@
             }
           </div>
         } @else {
-          <section class="masters-panel" aria-label="Hojas del master">
+          <section class="masters-panel" aria-label="Hojas del master" [attr.inert]="switchingMaster() ? '' : null">
             <form id="master-filters" class="filters" [hidden]="!filtersVisible() || !showOperations()" [formGroup]="filters" (ngSubmit)="apply()">
               <div class="filter-main">
                 <label
@@ -324,6 +339,7 @@
                   [showColumnFilters]="showMasterColumnFilters()"
                   [columnFilters]="masterColumnFilters()"
                   [columnWidths]="masterColumnWidths()"
+                  [restoreCursor]="restoreMasterCursor()"
                   [readOnly]="!canEditSheet()"
                   [readOnlyReason]="readOnlyReason()"
                   [practice]="practice()"
@@ -352,6 +368,12 @@
               <p class="error" role="alert">No se pudo abrir la hoja. Recarga la página para reintentar.</p>
             }
             <footer class="table-footer">
+              <nav class="owner-sheet-tabs" aria-label="Cambiar de master">
+                @for (owner of logisticsOwners(); track owner.id) {
+                  <button type="button" [class.current-owner]="owner.id === masterOwner()" [attr.aria-pressed]="owner.id === masterOwner()"
+                    [disabled]="loading() || switchingMaster() || sheet?.saving()" (click)="owner.id !== masterOwner() && chooseMaster(owner.id)" [title]="'Cambiar a ' + owner.display_name">{{ owner.display_name }}</button>
+                }
+              </nav>
               @if (pendingMasterCount() || excelSheets().length) {
                 <div class="master-sheet-tabs" role="group" aria-label="Cambiar hoja del master">
                   @if (excelSheets().length) {
@@ -371,8 +393,6 @@
                     </button>
                   }
                 </div>
-              } @else {
-                <span class="sheet-tab"><app-icon name="grid" /> {{ ownerName(masterOwner()) }} · Vista de operaciones</span>
               }
               @if (!loading() && !error() && showOperations()) {
                 @if (sheet?.canAppend()) {
@@ -405,7 +425,7 @@
           <finance-workspace #financeWorkspace
             (suppliersChanged)="suppliers.set($event)"
             (navigated)="changeSection($event)"
-            (invoiceSelectionCleared)="invoiceSelection.set(null)"
+            (invoiceSelectionCleared)="invoiceSelection.set(null)" (homeQueueCleared)="homeQueue.set(null)" [homeQueue]="homeQueue()" [startSearch]="financeSearch()"
             [captureTarget]="captureTarget()"
             [invoiceSelection]="invoiceSelection()"
             [startView]="section() === 'reports' ? 'report' : section() === 'consolidate' ? 'import' : 'list'"
@@ -450,10 +470,10 @@
   }
 }
 @if (activity(); as target) {
-  <reference-activity [shipmentId]="target.id" [reference]="target.reference_raw || ''" [demo]="demo()" [canCreate]="canWrite()" [canFinance]="!demo() && ['FINANCE', 'SUPER_ADMIN'].includes(user()?.role || '')" (capture)="captureFinance($event)" (created)="movementCreated()" (closed)="activity.set(null)" />
+  <reference-activity [shipmentId]="target.id" [reference]="target.reference_raw || ''" [demo]="demo()" [canCreate]="canWrite()" [canFinance]="!demo() && ['FINANCE', 'SUPER_ADMIN'].includes(user()?.role || '')" [sidePanel]="true" [canJumpToSheet]="true" (sheetOpened)="jumpToReference({id: $event})" (capture)="captureFinance($event)" (created)="movementCreated()" (closed)="activity.set(null)" />
 }
 
-@if (commandOpen()) {<command-search [demo]="demo()" (selected)="openReference($event)" (closed)="commandOpen.set(false)" />}
+@if (commandOpen()) {<command-search [demo]="demo()" [owners]="logisticsOwners()" [sections]="commandSections()" [canReadInvoices]="demo() || ['FINANCE', 'MANAGER', 'SUPER_ADMIN'].includes(user()?.role || '')" (commandSelected)="runCommand($event)" (selected)="openReference($event)" (closed)="commandOpen.set(false)" />}
 
 @if (batchMasterUpdate()) {
   @defer (on immediate) {

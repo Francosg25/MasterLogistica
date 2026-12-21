@@ -13,7 +13,7 @@ export function newRowDefaults(patch: RowPatch, units: string[]): RowPatch {
   const process = /^([A-Z]{2})(?=[1-9/-])/.exec(ref)?.[1];
   // Read only a single, complete reference. Never reformat the captured text
   // or infer a unit from a list of references or a shared BU.
-  const match = /^(?:RM|AF|FG|CR|FA)[1-9]-(\d{1,10})-?([A-Z][A-Z0-9])(\d{2})-([A-Z0-9]{3})(?:-([A-Z]{3}))?(?:\.[1-9]\d{0,8})?(?:\.(?:DMR|PFA|CS?\d{1,32})(?:\.[1-9]\d{0,8})?)?$/.exec(ref)
+  const match = /^(?:RM|AF|FG|CR|FA)[1-9]-(\d{1,10})-?([A-Z][A-Z0-9])(\d{2})-([A-Z0-9]{3})(?:-([A-Z]{3}))?(?:\.[1-9]\d{0,8})?(?:\.(?:DMR|PFA|ARRASTRE|CS?\d{1,32})(?:\.[1-9]\d{0,8})?)?$/.exec(ref)
     ?? /^(?:RM|AF|FG|CR|FA)-[A-Z]-(\d{1,10})-?([A-Z][A-Z0-9])(\d{2})[-.]([A-Z0-9]{3})(?:-([A-Z]{1,3}))?(?:\.[1-9]\d{0,8})?$/.exec(ref);
   const result: RowPatch = { process_code: "RM" };
   if (process && Object.hasOwn(PROCESSES, process)) result["process_code"] = process;

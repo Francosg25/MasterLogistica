@@ -133,6 +133,7 @@ export class MasterSheetComponent implements OnDestroy {
   businessUnits = input<string[]>([]);
   masterName = input("");
   formatScope = input("");
+  restoreCursor = input(true);
   readonly canFormatColumns = computed(() => !!this.layout() && !this.workbookView() && !!this.formatScope());
   private readonly formatStorageScope = computed(() => this.canFormatColumns()
     ? this.formatScope() + ":" + this.layout()!.code : "");
@@ -262,6 +263,9 @@ export class MasterSheetComponent implements OnDestroy {
   readonly recoveryUnavailable = signal(false);
   private readonly recoveryReady = signal(false);
   private readonly inFlight = new Set<string>();
+  // Only ordinary updates to existing rows permit concurrent editing of other rows.
+  private readonly backgroundSaving = signal(false);
+  private readonly savingRows = signal<ReadonlySet<string>>(new Set());
   private recoveryFailed = false;
   private saveTimer?: ReturnType<typeof setTimeout>;
   private retryDelay = AUTOSAVE_DELAY;
@@ -454,6 +458,36 @@ export class MasterSheetComponent implements OnDestroy {
   ];
   readonly findOpen = signal(false);
   readonly findText = signal("");
+  readonly replaceOpen = signal(false);
+  readonly replaceText = signal("");
+  readonly replaceCandidates = computed(() => {
+    if (!this.replaceOpen() || this.readOnly() || !this.findText().trim()) return [];
+    const needle = this.findText().trim();
+    const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+    return this.found().flatMap(cell => {
+      const row = this.rows()[cell.row], column = this.columns()[cell.col];
+      if (this.isNew(row) || !this.editable(cell.row, cell.col) ||
+          !["origin", "destination", "sender", "consignee", "comments"].includes(column.key)) return [];
+      const value = this.value(row, column);
+      pattern.lastIndex = 0;
+      const replaced = value.replace(pattern, () => this.replaceText());
+      return value !== replaced ? [{...cell, value: replaced}] : [];
+    });
+  });
+  replaceMatches(all = false) {
+    if (this.saving() || !this.commit()) return;
+    const candidates = this.replaceCandidates();
+    const active = this.active();
+    const cells = all ? candidates : candidates.filter(cell => cell.row === active.row && cell.col === active.col);
+    if (!cells.length) { this.warn("Elige una coincidencia en Origen, Destino, Sender, Consignee o Comentarios."); return; }
+    if (cells.length > 1000) { this.warn("Aplica un filtro para reemplazar como máximo 1,000 celdas por operación."); return; }
+    if (all && !window.confirm(`¿Reemplazar texto en ${cells.length} celdas visibles? Se guardará automáticamente.`)) return;
+    if (this.stage(cells)) {
+      this.notice.set(`${cells.length} celdas actualizadas. Autoguardado pendiente.`);
+      this.foundIndex.set(-1);
+      if (!all && this.found().length) this.findNext(1, false);
+    }
+  }
   readonly foundIndex = linkedSignal<SheetRow[], number>({ source: this.rows, computation: () => -1 });
   private searchKey(text: string) {
     return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -606,6 +640,7 @@ export class MasterSheetComponent implements OnDestroy {
       measure();
       this.resizeObserver = new ResizeObserver(measure);
       this.resizeObserver.observe(viewport);
+      if (this.restoreCursor()) this.restorePosition();
     });
   }
   onScroll(): void {
@@ -968,11 +1003,57 @@ export class MasterSheetComponent implements OnDestroy {
     return (
       !this.readOnly() &&
       !this.recoveryFailed &&
-      !this.saving() &&
+      (!this.saving() || (this.backgroundSaving() && !this.isNew(this.rows()[row]) &&
+        !this.savingRows().has(this.rows()[row]?.id))) &&
       !!this.rows()[row] &&
       !!this.columns()[col] &&
       !this.blocked().has(this.rows()[row]?.id)
     );
+  }
+  private positionKey() {
+    return this.formatScope() && !this.workbookView() ? "masterlogistica.sheet-position.v1:" + this.formatScope() : "";
+  }
+  rememberPosition(): void {
+    const key = this.positionKey();
+    if (!key) return;
+    try {
+      const {row, col} = this.active(), record = this.rows()[row];
+      if (!record || !this.columns()[col]) return;
+      const viewport = this.viewport().nativeElement;
+      sessionStorage.setItem(key, JSON.stringify({
+        id: this.isNew(record) ? null : record.id, row, field: this.columns()[col].key,
+        top: viewport.scrollTop, left: viewport.scrollLeft,
+      }));
+    } catch { /* Position memory is optional. */ }
+  }
+  private restorePosition(): void {
+    const key = this.positionKey();
+    if (!key) return;
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as {id: string|null; row: number; field: string; top: number; left: number};
+      const rows = this.rows();
+      const row = saved.id ? rows.findIndex(item => item.id === saved.id)
+        : Number.isInteger(saved.row) && this.isNew(rows[saved.row]) ? saved.row : -1;
+      const col = this.columns().findIndex(item => item.key === saved.field);
+      if (row < 0 || col < 0) return;
+      this.active.set({row, col});
+      this.anchor.set({row, col});
+      this.changeDetector.detectChanges();
+      const viewport = this.viewport().nativeElement;
+      viewport.scrollTop = saved.top || 0;
+      viewport.scrollLeft = saved.left || 0;
+      this.onScroll();
+      this.focus(true, true);
+    } catch { /* Ignore stale or unavailable preferences. */ }
+  }
+  focusReference(id: string): boolean {
+    const row = this.rows().findIndex(item => item.id === id);
+    const col = this.columns().findIndex(item => item.key === "reference_raw");
+    if (row < 0 || col < 0) return false;
+    this.pick(row, col);
+    return true;
   }
   private focus(immediate = false, preserveFocus = false): void {
     // Coalesce key repeats into one layout pass. Scroll only the sheet, accounting
@@ -1409,8 +1490,9 @@ export class MasterSheetComponent implements OnDestroy {
   }
   begin(row: number, col: number, initial?: string): void {
     if (!this.editable(row, col)) {
-      this.notice.set(this.workbookView() ? this.readOnlyReason() : this.readOnly() ? this.readOnlyReason() :
-        "Esta fila está bloqueada. Revisa el aviso y recárgala antes de editar.");
+      this.notice.set(this.readOnly() ? this.readOnlyReason() : this.saving()
+        ? "Esta fila se está guardando. Puedes continuar en otras filas disponibles."
+        : "Esta fila está bloqueada. Revisa el aviso y recárgala antes de editar.");
       return;
     }
     if (!this.commit()) return;
@@ -1485,7 +1567,7 @@ export class MasterSheetComponent implements OnDestroy {
     return value;
   }
   private stage(cells: { row: number; col: number; value: string }[]): boolean {
-    if (this.readOnly() || this.saving()) return false;
+    if (this.readOnly()) return false;
     try {
       // Validate the complete paste before staging any cell, so invalid ranges never apply partially.
       const prepared = cells.map((cell) => {
@@ -1496,7 +1578,7 @@ export class MasterSheetComponent implements OnDestroy {
           );
         if (!this.editable(cell.row, cell.col))
           throw new Error(
-            `${column.label}: celda de solo lectura.`,
+            this.saving() ? "Esta fila se está guardando. Espera la confirmación para editarla." : `${column.label}: celda de solo lectura.`,
           );
         if (column.kind === "sequence" && cell.value.trim() && cell.value.trim() !== this.value(row, column))
           throw new Error("No se permite asignar un SEC manualmente; puedes borrarlo.");
@@ -1782,9 +1864,9 @@ export class MasterSheetComponent implements OnDestroy {
       else this.undo();
       return;
     }
-    if (command && key === "f") {
+    if (command && (key === "f" || key === "h")) {
       event.preventDefault();
-      this.openFind();
+      this.openFind(key === "h");
       return;
     }
     if (command && key === "g" && !event.shiftKey && !event.altKey) {
@@ -1875,7 +1957,7 @@ export class MasterSheetComponent implements OnDestroy {
     }
     if (["Delete", "Backspace"].includes(event.key)) {
       event.preventDefault();
-      if (this.readOnly() || this.saving()) return;
+      if (this.readOnly()) return;
       const { rows, columns } = this.selectionSize();
       if (rows * columns >= 50 && !window.confirm(`¿Vaciar ${rows * columns} celdas? El cambio se guardará automáticamente.`)) return;
       this.stage(this.range().map((cell) => ({ ...cell, value: "" })));
@@ -1932,8 +2014,9 @@ export class MasterSheetComponent implements OnDestroy {
     }
     this.focus();
   }
-  openFind() {
+  openFind(replace = false) {
     if (!this.commit()) return;
+    this.replaceOpen.set(replace && !this.readOnly());
     this.toolsOpen.set(false);
     this.findOpen.set(true);
     if (this.findQuery() && this.foundIndex() < 0) this.findNext(1);
@@ -1944,6 +2027,7 @@ export class MasterSheetComponent implements OnDestroy {
   }
   closeFind() {
     this.findOpen.set(false);
+    this.replaceOpen.set(false);
     this.searchValues(); // Release cached display strings on close.
     this.foundIndex.set(-1);
     this.focus();
@@ -2001,7 +2085,7 @@ export class MasterSheetComponent implements OnDestroy {
     event.clipboardData?.setData("text/plain", lines.join("\r\n"));
   }
   paste(event: ClipboardEvent): void {
-    if (this.readOnly() || this.saving() || this.editing() || !this.rows().length || (event.target instanceof Element && event.target.closest("input, select, textarea"))) return;
+    if (this.readOnly() || this.editing() || !this.rows().length || (event.target instanceof Element && event.target.closest("input, select, textarea"))) return;
     event.preventDefault();
     const text = event.clipboardData?.getData("text/plain");
     if (!text) return;
@@ -2142,7 +2226,10 @@ export class MasterSheetComponent implements OnDestroy {
       this.warn("Hay cambios pendientes. Completa las filas, recupera la conexión o descarta expresamente los cambios antes de salir.");
       return false;
     }
-    this.clear();
+    // Saving a clean sheet before opening a detail must keep its undo history.
+    this.rememberPosition();
+    this.cutRows.set(null);
+    this.cellCut = undefined;
     this.persistRecovery();
     return true;
   }
@@ -2157,6 +2244,7 @@ export class MasterSheetComponent implements OnDestroy {
   }
   @HostListener("window:beforeunload", ["$event"])
   beforeUnload(event: BeforeUnloadEvent): void {
+    this.rememberPosition();
     // Persist completed and valid active edits before the browser prompts.
     if (!this.saving()) this.commit();
     this.persistRecovery();
@@ -2327,6 +2415,8 @@ export class MasterSheetComponent implements OnDestroy {
       }
       return values;
     };
+    this.backgroundSaving.set(!creation.size && !this.atomicMovePending && !Object.keys(this.columnFilters()).length);
+    this.savingRows.set(new Set(existing.map(([id]) => id)));
     this.saving.set(true);
     this.error.set(""); this.dismissWarning(); this.notice.set("");
     const created = new Map<string, Shipment>();
@@ -2434,6 +2524,8 @@ export class MasterSheetComponent implements OnDestroy {
           if (index >= 0 && !this.editing()) this.pick(index, this.active().col);
         }, { injector: this.injector });
       }
+      this.backgroundSaving.set(false);
+      this.savingRows.set(new Set());
       this.saving.set(false);
       this.persistRecovery();
       if (saved && !this.error()) this.notice.set(`${saved} ${saved === 1 ? "fila guardada" : "filas guardadas"}${this.practice() ? " en este navegador" : ""}.`);

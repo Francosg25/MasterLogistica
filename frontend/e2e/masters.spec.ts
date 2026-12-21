@@ -1812,10 +1812,10 @@ test("column fit, today shortcut and draft clearing work without saving", async 
 
 test("reference audit follows the official nomenclature and distinguishes movements", () => {
   const base = "RM3-0001SI26-M23-MAT";
-  for (const value of [base, base + ".1", base + ".DMR", base + ".PFA", base + ".CS1280", "CR8-0002F426-M00-CTM", "RM1-0040LI26-M19-M46-MAT.1", "RM1-0041LI26-M19 / M45 /M23-MAT.1", "RM5-0123-PI26-M46-MAI", "RM5-0123PI26-M46-MAI", "RM5-0123-PI26-M46-MAI.1", "CR8-0002-F426-M00-CTM"]) {
+  for (const value of [base, base + ".1", base + ".DMR", base + ".PFA", base + ".ARRASTRE", base + ".CS1280", "CR8-0002F426-M00-CTM", "RM1-0040LI26-M19-M46-MAT.1", "RM1-0041LI26-M19 / M45 /M23-MAT.1", "RM5-0123-PI26-M46-MAI", "RM5-0123PI26-M46-MAI", "RM5-0123-PI26-M46-MAI.1", "CR8-0002-F426-M00-CTM"]) {
     expect(referenceFormatIssues(value)).toEqual([]);
   }
-  for (const value of ["PAQUETERIA", "RM3-1SI26-M23-MAT", "RM3-0001XX26-M23-MAT", "RM3-0001SI26-M99-MAT", "RM3-0001SI26-M23", base + ".ARRASTRE", "DR9-0001SI26-M23-MAT", "RM1-0040LI26-M19/M99-MAT.1", "RM5-0123--PI26-M46-MAI", "RM5-0123-XX26-M46-MAI", "RM5-0123-PI26-M99-MAI", "RM5-0123-PI26-M46-XXX", "RM5-0000-PI26-M46-MAI"]) {
+  for (const value of ["PAQUETERIA", "RM3-1SI26-M23-MAT", "RM3-0001XX26-M23-MAT", "RM3-0001SI26-M99-MAT", "RM3-0001SI26-M23", base + ".INVALIDO", "DR9-0001SI26-M23-MAT", "RM1-0040LI26-M19/M99-MAT.1", "RM5-0123--PI26-M46-MAI", "RM5-0123-XX26-M46-MAI", "RM5-0123-PI26-M99-MAI", "RM5-0123-PI26-M46-XXX", "RM5-0000-PI26-M46-MAI"]) {
     expect(referenceFormatIssues(value).length).toBeGreaterThan(0);
   }
   const entries = [base, base.toLowerCase(), base.replace("0001", "1"), base + ".1", base + ".DMR", ""]
@@ -2355,4 +2355,92 @@ test("autosave creates a complete capture and leaves incomplete rows pending", a
     .toMatchObject({reference_raw:"RM3-0988SI26-M01-MAT",ship_date:"2026-12-21"});
   await expect(page.locator(".sheet-total")).toHaveText("1 operación");
   await expect(cell(page,1,"master.sec")).toHaveText("2");
+});
+
+test("enterprise autosave lets an analyst type and paste into other existing rows during a delayed update", async ({ page }) => {
+  const requests = await mock(page, { realAutosave: true, profiles: true, collapsed: true });
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => release = resolve);
+  await page.route("**/api/v1/shipments/shipment-0", async route => {
+    if (route.request().method() === "PATCH") await pending;
+    await route.fallback();
+  });
+  try {
+    await pasteCells(page, 0, "origin", "GUARDAR PRIMERO");
+    await expect(page.locator(".autosave-state.saving")).toBeVisible();
+    await expect(cell(page, 0, "origin")).toHaveAttribute("aria-readonly", "true");
+    await expect(cell(page, 1, "origin")).toHaveAttribute("aria-readonly", "false");
+    await cell(page, 1, "origin").click();
+    await page.keyboard.type("GUARDAR SEGUNDO");
+    await page.keyboard.press("Enter");
+    await expect(cell(page, 1, "origin")).toHaveText("GUARDAR SEGUNDO");
+    await pasteCells(page, 2, "origin", "GUARDAR TERCERO");
+    await expect(cell(page, 2, "origin")).toHaveText("GUARDAR TERCERO");
+  } finally { release(); }
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados", { timeout: 10000 });
+  expect(requests.find(req => req.path === "/shipments/shipment-0" && req.method === "PATCH")?.body).toMatchObject({origin:"GUARDAR PRIMERO",expected_version:1});
+  expect(requests.find(req => req.path === "/masters/shipments/batch-patch")?.body).toMatchObject({items:[
+    {id:"shipment-1",patch:{origin:"GUARDAR SEGUNDO",expected_version:1}},
+    {id:"shipment-2",patch:{origin:"GUARDAR TERCERO",expected_version:1}},
+  ]});
+});
+
+test("enterprise master tabs remember the last operation and column independently", async ({ page }) => {
+  await mock(page, {role:"SUPER_ADMIN",mixed:true,profiles:true,collapsed:true,count:70});
+  await page.locator(".cell-address").click();
+  await page.getByLabel("Dirección de celda").fill("AZ38");
+  await page.getByLabel("Dirección de celda").press("Enter");
+  await expect(page.locator(".cell-address")).toHaveText("AZ38");
+  const tabs = page.getByRole("navigation", {name:"Cambiar de master"});
+  await tabs.getByRole("button",{name:"Integrante 2",exact:true}).click();
+  await expect(page.getByLabel("Responsable del master")).toHaveValue("owner-2");
+  await expect(page.locator(".cell-address")).toHaveText("B1");
+  await tabs.getByRole("button",{name:"Analista de prueba",exact:true}).click();
+  await expect(page.getByLabel("Responsable del master")).toHaveValue("owner-1");
+  await expect(page.locator(".cell-address")).toHaveText("AZ38");
+  await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Inicio",exact:true}).click();
+  await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
+  await expect(page.locator(".cell-address")).toHaveText("AZ38");
+});
+
+test("enterprise named views restore saved search independently of the original view", async ({page})=>{
+  await mock(page,{profiles:true,collapsed:true,count:8});
+  const ref = await cell(page,0,"reference_raw").locator(".cell-text").innerText();
+  const search = page.getByRole("searchbox",{name:"Buscar referencia en el master"});
+  await search.fill(ref);
+  await page.getByRole("button",{name:"Buscar",exact:true}).click();
+  await expect(page.locator(".sheet-total")).toHaveText("1 operación");
+  await page.getByRole("button",{name:"Mis vistas",exact:true}).click();
+  await page.getByLabel("Guardar filtros, orden y anchos actuales").fill("Mi cierre");
+  await page.getByRole("button",{name:"Guardar vista",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Mi cierre",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Vista original",exact:true}).click();
+  await expect(page.locator(".sheet-total")).toHaveText("8 operaciones");
+  await page.getByRole("button",{name:"Mis vistas",exact:true}).click();
+  await page.getByRole("button",{name:"Mi cierre",exact:true}).click();
+  await expect(search).toHaveValue(ref);
+  await expect(page.locator(".sheet-total")).toHaveText("1 operación");
+});
+
+test("enterprise nomenclature recognizes ARRASTRE without accepting arbitrary suffixes", () => {
+  expect(referenceFormatIssues("RM2-0011SI26-M46-MAT.ARRASTRE")).toEqual([]);
+  expect(referenceFormatIssues("RM2-0011SI26-M46-MAT.OTRO")).not.toEqual([]);
+});
+
+test("enterprise Ctrl H replaces literal text and never changes a reference", async ({page}) => {
+  await mock(page,{profiles:true,collapsed:true});
+  const ref = await cell(page,0,"reference_raw").locator(".cell-text").innerText();
+  await pasteCells(page,0,"origin",ref+" (literal)");
+  await page.keyboard.press("Control+h");
+  await page.getByLabel("Buscar en toda la hoja").fill(ref);
+  await page.getByLabel("Reemplazar con").fill("NUEVO");
+  const button=page.getByRole("button",{name:"Reemplazar 1 coincidencias",exact:true});
+  await expect(button).toBeEnabled();
+  page.once("dialog",d=>d.accept());
+  await button.click();
+  await expect(cell(page,0,"origin")).toHaveText("NUEVO (literal)");
+  await expect(cell(page,0,"reference_raw").locator(".cell-text")).toHaveText(ref);
+  await page.getByRole("button",{name:"Cerrar búsqueda de celdas"}).click();
+  await page.keyboard.press("Control+z");
+  await expect(cell(page,0,"origin")).toHaveText(ref+" (literal)");
 });

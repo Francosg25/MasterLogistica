@@ -2,7 +2,7 @@ import {
   AfterViewInit, Component, ElementRef, EventEmitter, Input, Output, ViewChild, computed, input, signal,
 } from "@angular/core";
 import { IconComponent } from "./icon.component";
-import { MasterReferenceAlerts } from "./reference-audit";
+import { MasterReferenceAlerts, ReferenceEntry } from "./reference-audit";
 
 type AlertFilter = "all" | "duplicate" | "format";
 
@@ -17,7 +17,7 @@ export class MasterReferenceAlertsComponent implements AfterViewInit {
   @Input({ required: true }) masterName = "";
   readonly alerts = input.required<MasterReferenceAlerts>();
   @Output() closed = new EventEmitter<void>();
-  @Output() masterOpened = new EventEmitter<void>();
+  @Output() masterOpened = new EventEmitter<ReferenceEntry | undefined>();
   @ViewChild("window", { static: true }) private dialog!: ElementRef<HTMLDialogElement>;
   readonly filter = signal<AlertFilter>("all");
   readonly query = signal("");
@@ -50,8 +50,8 @@ export class MasterReferenceAlertsComponent implements AfterViewInit {
     this.closed.emit();
   }
 
-  openMaster() {
+  openMaster(entry?: ReferenceEntry) {
     this.dialog.nativeElement.close();
-    this.masterOpened.emit();
+    this.masterOpened.emit(entry);
   }
 }

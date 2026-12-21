@@ -981,3 +981,38 @@ test("three header clicks restore the persisted master sheet order without chang
   await sort.click();
   await expect(sort.locator("..")).toHaveAttribute("aria-sort","ascending");
 });
+
+test("enterprise Inicio queues match real SQLite balances and pending invoices",async({page})=>{
+  const today = new Date();
+  const month = today.getFullYear() + "-" + String(today.getMonth()+1).padStart(2,"0");
+  const date = month + "-01";
+  const supplier = "f0000000-0000-0000-0000-000000000003";
+  const owner = "f0000000-0000-0000-0000-000000000002";
+  for (const [i, provision, amount] of [[0,100,100],[1,0,80],[2,200,80]] as const) {
+    const reference = "TEST-ENTERPRISE-" + i;
+    const response = await page.request.post("/api/v1/shipments",{data:{owner_id:owner,company_code:"MXG",process_code:"RM",operation_code:"SI",reference_year:today.getFullYear(),business_unit:"M23",reference_raw:reference}});
+    expect(response.status()).toBe(201);
+    const shipment = await response.json();
+    if(provision) {
+      const p=await page.request.post("/api/v1/finance/provisions",{data:{shipment_id:shipment.id,supplier_id:supplier,charge_code:"FREIGHT",provision_date:date,currency:"USD",amount:provision,extra_charges:0}});
+      expect(p.status()).toBe(201);
+    }
+    const invoice=await page.request.post("/api/v1/finance/invoices",{data:{supplier_id:supplier,company_code:"MXG",currency:"USD",invoice_number:"ENTERPRISE-"+i,issue_date:date,accounting_period:date,lines:[{reference,charge_code:"FREIGHT",net_amount:amount}]}});
+    expect(invoice.status()).toBe(201);
+  }
+  const overview=await (await page.request.get("/api/v1/workspace/overview?month="+date)).json();
+  await page.goto("/");
+  await page.getByRole("button",{name:/Facturas por aplicar/}).click();
+  await expect(page.locator(".home-queue-banner")).toContainText("Facturas por aplicar");
+  await expect(page.locator(".finance-table")).toContainText("ENTERPRISE-1");
+  expect(await page.locator(".finance-status").count()).toBeGreaterThan(0);
+  expect((await page.locator(".finance-status").allTextContents()).every(s=>s.trim()==="Pendiente")).toBe(true);
+  expect(overview.pending_invoices).toBeGreaterThanOrEqual(1);
+  await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Inicio",exact:true}).click();
+  await page.getByRole("button",{name:/Provisiones vivas/}).click();
+  await expect(page.locator(".home-queue-banner")).toContainText("Provisiones vivas");
+  await expect(page.locator(".finance-table")).toContainText("TEST-ENTERPRISE-2");
+  await expect(page.locator(".finance-table")).not.toContainText("TEST-ENTERPRISE-0");
+  expect((await page.locator(".finance-status").allTextContents()).every(s=>s.trim().startsWith("Viva"))).toBe(true);
+  expect(overview.live_provisions).toBeGreaterThanOrEqual(1);
+});

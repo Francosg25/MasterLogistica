@@ -98,10 +98,10 @@
           <button type="button" (click)="navigate.emit('masters')">
             <app-icon name="grid" /><span>Referencias activas</span><strong>{{ d.active_references }}</strong>
           </button>
-          <button type="button" (click)="navigate.emit('provisions')">
+          <button type="button" (click)="queueOpened.emit({section: 'provisions', month: d.month})">
             <app-icon name="wallet" /><span>Provisiones vivas</span><strong>{{ d.live_provisions }}</strong>
           </button>
-          <button type="button" (click)="navigate.emit('invoices')">
+          <button type="button" (click)="queueOpened.emit({section: 'invoices', month: d.month})">
             <app-icon name="document" /><span>Facturas por aplicar<small>{{ d.invoices_in_month }} registradas en el mes</small></span><strong>{{ d.pending_invoices }}</strong>
           </button>
         </section>
@@ -115,5 +115,5 @@
 
 @if (selectedAlertOwner(); as owner) {
   <master-reference-alerts [masterName]="owner.display_name" [alerts]="masterAlerts().get(owner.id) ?? emptyAlerts"
-    (closed)="selectedAlertOwner.set(null)" (masterOpened)="openAlertMaster(owner)" />
+    (closed)="selectedAlertOwner.set(null)" (masterOpened)="openAlertMaster(owner, $event)" />
 }

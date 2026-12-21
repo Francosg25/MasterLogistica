@@ -23,6 +23,10 @@
             <tr>
               <td class="alert-reference">
                 <strong>{{ alert.entry.reference }}</strong>
+                <button class="button subtle alert-jump" type="button" (click)="openMaster(alert.entry)"
+                  [attr.aria-label]="'Ir a la celda de ' + alert.entry.reference + (alert.entry.sec ? ' · SEC ' + alert.entry.sec : '')">
+                  Ir a la celda <app-icon name="arrow" />
+                </button>
                 @if (alert.entry.sec || alert.entry.row != null) {
                   <small>
                     @if (alert.entry.sec) { SEC {{ alert.entry.sec }} }

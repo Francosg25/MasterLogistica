@@ -1,4 +1,5 @@
 export type Section = "home" | "masters" | "analytics" | "consolidate" | "provisions" | "invoices" | "reports" | "history";
+export type HomeQueue = { section: "provisions" | "invoices"; month: string };
 export const INVOICE_CONCEPTS = [
   { value: "FREIGHT", label: "FREIGHT" },
   { value: "BROKER", label: "BROKER" },

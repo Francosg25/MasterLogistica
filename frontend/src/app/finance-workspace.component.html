@@ -61,6 +61,12 @@
       [autoDismiss]="notice().toLowerCase().includes('pendiente') ? 0 : 8000" [dismissKey]="notice()" (expired)="notice.set('')">{{ notice() }}</div>
   }
   @let financeList = !reportOpen() && (section === 'provisions' || section === 'invoices' && canReadInvoices);
+  @if (queueLabel && !reportOpen() && !importOpen()) {
+    <div class="home-queue-banner">
+      <app-icon name="filter" /><strong>{{ queueLabel }}</strong><span>{{ homeQueue?.month?.slice(0, 7) }} · Desde Inicio</span>
+      <button type="button" class="button subtle" [disabled]="loading() || busy()" (click)="clearHomeQueue()">Ver todos <app-icon name="close" /></button>
+    </div>
+  }
   <form class="finance-filters" [hidden]="importOpen()" [class.history-filters]="section === 'history'" [class.money-filters]="section !== 'history' && !reportOpen()" [class.demo-filters]="demo" [formGroup]="filters" (ngSubmit)="apply()"
     [attr.aria-label]="section === 'invoices' && !reportOpen() ? 'Filtros de facturas' : null">
     @if (section === "invoices" && !reportOpen()) {

@@ -11,7 +11,7 @@ import {
 } from "@angular/core";
 import { ApiService } from "./api.service";
 import { IconComponent } from "./icon.component";
-import { CurrencyTotal, Section } from "./finance.types";
+import { CurrencyTotal, HomeQueue, Section } from "./finance.types";
 import { Catalogs, Owner, STATUS } from "./types";
 import { masterValue, ownerLayout } from "./master-layout";
 import { MasterPracticeService } from "./master-practice.service";
@@ -52,6 +52,8 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   @Output() refreshMasters = new EventEmitter<void>();
   @Output() reportOpened = new EventEmitter<string>();
   @Output() navigate = new EventEmitter<Section>();
+  @Output() queueOpened = new EventEmitter<HomeQueue>();
+  @Output() alertOpened = new EventEmitter<ReferenceEntry>();
   @Output() referenceOpened = new EventEmitter<{
     id: string;
     reference: string;
@@ -127,9 +129,10 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
     if (this.referenceLoading() || this.referenceEntries() === null) return;
     this.selectedAlertOwner.set(owner);
   }
-  openAlertMaster(owner: Owner) {
+  openAlertMaster(owner: Owner, entry?: ReferenceEntry) {
     this.selectedAlertOwner.set(null);
-    this.masterOpened.emit(owner.id);
+    if (entry) this.alertOpened.emit(entry);
+    else this.masterOpened.emit(owner.id);
   }
   async load() {
     void this.loadReferences();

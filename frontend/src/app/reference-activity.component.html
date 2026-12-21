@@ -1,6 +1,6 @@
 <dialog
   #dialog
-  class="activity-dialog reference-workspace"
+  class="activity-dialog reference-workspace" [class.reference-side-panel]="sidePanel"
   aria-labelledby="activity-title"
   (cancel)="$event.preventDefault(); !creating() && closed.emit()"
 >
@@ -9,6 +9,9 @@
       <p class="eyebrow">FICHA DE REFERENCIA</p>
       <h2 id="activity-title">{{ reference }}</h2>
     </div>
+    @if (canJumpToSheet) {
+      <button type="button" class="button secondary reference-sheet-jump" [disabled]="creating() || loading()" (click)="sheetOpened.emit(shipmentId)">Ir a la hoja <app-icon name="arrow" /></button>
+    }
     <button
       class="button subtle"
       [disabled]="creating()"

@@ -48,6 +48,7 @@ import {
   FIELDS,
   FINANCE_STATUS,
   HistoryRow,
+  HomeQueue,
   InvoiceRow,
   Report,
   Section,
@@ -111,6 +112,9 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   @Input() startView: "list" | "import" | "report" = "list";
   @Input() startMonth = "";
   @Input() invoiceSelection: InvoiceSelection | null = null;
+  @Input() homeQueue: HomeQueue | null = null;
+  @Input() startSearch: {section: "invoices" | "provisions"; query: string} | null = null;
+  @Output() homeQueueCleared = new EventEmitter<void>();
   @Output() invoiceSelectionCleared = new EventEmitter<void>();
   @Output() suppliersChanged = new EventEmitter<Supplier[]>();
   private api = inject(ApiService);
@@ -336,8 +340,8 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     return this.invoiceForm.controls.lines;
   }
   ngOnChanges(changes: SimpleChanges) {
-    if (Object.keys(changes).every(key => key === "suppliers")) return;
-    if (changes["section"] || changes["invoiceSelection"]) {
+    if (Object.keys(changes).every(key => key === "suppliers" || (key === "homeQueue" && !this.homeQueue) || (key === "startSearch" && !this.startSearch))) return;
+    if (changes["section"] || changes["invoiceSelection"] || (changes["homeQueue"] && this.homeQueue)) {
       this.ordering.set({ key: this.invoiceSelection ? "net_amount" : "", direction: "desc" });
       this.columnFilters.set({});
       this.extraFiltersOpen.set(false);
@@ -372,6 +376,22 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       if (this.section === "invoices" && this.startView === "list") {
         this.filters.patchValue({ from_month: this.invoiceStartMonth, to_month: this.invoiceEndMonth });
       }
+    }
+    if (changes["homeQueue"] && this.homeQueue?.section === this.section) {
+      const month = this.homeQueue.month.slice(0, 7);
+      if (validMonth(month)) {
+        this.filters.patchValue({ month, from_month: month, to_month: month, q: "", status: "",
+          reference: "", owner_id: "", operation_code: "", currency: "", supplier_id: "", company_code: "", charge_code: "" });
+        if (this.section === "invoices") this.filters.controls.status.setValue("UNDER_REVIEW");
+        else this.columnFilters.set({ status: ["OPEN", "PARTIALLY_MATCHED"] });
+      }
+    }
+    if (changes["startSearch"] && this.startSearch?.section === this.section) {
+      const month = this.demo ? DEMO_MONTH : this.currentMonth;
+      this.filters.patchValue({ q: this.startSearch.query, status: "", reference: "", currency: "",
+        owner_id: "", operation_code: "", supplier_id: "", company_code: "", charge_code: "",
+        month, from_month: month.slice(0,4) + "-01", to_month: month });
+      this.columnFilters.set({});
     }
     const requestedSection = this.section, requestedView = this.startView;
     if (!this.demo && !this.invoiceSelection) void this.loadOwners();
@@ -477,6 +497,22 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   }
   hasColumnFilters() {
     return Object.keys(this.columnFilters()).length > 0;
+  }
+  get queueLabel(): string {
+    if (!this.homeQueue) return "";
+    const v = this.filters.getRawValue();
+    const month = this.homeQueue.month.slice(0, 7);
+    if (this.homeQueue.section === "invoices" && v.status === "UNDER_REVIEW" &&
+        v.from_month === month && v.to_month === month) return "Facturas por aplicar";
+    const statuses = this.columnFilters()["status"];
+    if (this.homeQueue.section === "provisions" && v.month === month && !v.status &&
+        statuses?.length === 2 && statuses.includes("OPEN") && statuses.includes("PARTIALLY_MATCHED")) return "Provisiones vivas";
+    return "";
+  }
+  async clearHomeQueue() {
+    if (this.loading() || !this.canLeave()) return;
+    this.homeQueueCleared.emit();
+    await this.clearListFilters();
   }
   async clearListFilters() {
     if (this.busy() || this.loading() || !this.canLeave()) return;

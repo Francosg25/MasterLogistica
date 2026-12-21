@@ -698,3 +698,48 @@ test("metrics and invoice imports do not offer recovery of historical AE account
   await expect(page.getByRole("button", { name: "Ya registradas 1", exact: true })).toBeVisible();
   await expect(page.getByText("Cuenta 67110002", { exact: false })).toBeVisible();
 });
+
+test("enterprise Inicio queues preserve the month and exact pending status", async ({page})=>{
+  await setup(page);
+  const invoiceRequest = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/finance/invoices") && new URL(req.url()).searchParams.get("status")==="UNDER_REVIEW");
+  await page.getByRole("button",{name:/Facturas por aplicar/}).click();
+  const q = new URL((await invoiceRequest).url()).searchParams;
+  expect(q.get("from_month")).toBe("2026-10-01");
+  expect(q.get("to_month")).toBe("2026-10-01");
+  await expect(page.locator(".home-queue-banner")).toContainText("Facturas por aplicar");
+  await navigate(page,"Inicio");
+  await page.route("**/api/v1/finance/balances/query?**",route=>route.fulfill({json:{items:demoReport.balances.filter(b=>["OPEN","PARTIALLY_MATCHED"].includes(b.status)),total:3,totals:demoReport.totals}}));
+  const provisionRequest = page.waitForRequest(req=>new URL(req.url()).pathname.endsWith("/finance/balances/query"));
+  await page.getByRole("button",{name:/Provisiones vivas/}).click();
+  const req = await provisionRequest;
+  expect(new URL(req.url()).searchParams.get("month")).toBe("2026-10-01");
+  expect(req.postDataJSON()).toEqual({filters:{status:["OPEN","PARTIALLY_MATCHED"]}});
+  await expect(page.locator(".home-queue-banner")).toContainText("Provisiones vivas");
+  await page.getByRole("button",{name:"Ver todos",exact:true}).click();
+  await expect(page.locator(".home-queue-banner")).toHaveCount(0);
+});
+
+test("enterprise aviso opens its row by id and lands directly on the reference cell", async({page})=>{
+  await setup(page,{referenceEntries:[{id:row.id,owner_id:owner.id,master:"DENI",reference:row.reference_raw+".BAD",sec:"1"}]});
+  await page.getByRole("button",{name:"Ver avisos de DENI: 1",exact:true}).click();
+  await page.getByRole("button",{name:/Ir a la celda de/}).click();
+  await expect(page.getByLabel("Responsable del master")).toHaveValue(owner.id);
+  await expect(page.locator(".active-cell")).toHaveAttribute("data-field","reference_raw");
+  await expect(page.locator(".active-cell")).toContainText(row.reference_raw);
+});
+
+test("enterprise Ctrl K opens an authorized master or searches invoice folios", async ({page})=>{
+  await setup(page);
+  await page.keyboard.press("Control+k");
+  const input=page.getByLabel("Buscar referencia en todos los masters");
+  await input.fill("master DENI");
+  await page.getByRole("option",{name:/Abrir master DENI/}).click();
+  await expect(page.getByLabel("Responsable del master")).toHaveValue(owner.id);
+  await expect(page.locator(".sheet-scroll")).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await input.fill("factura PRUEBA-52");
+  const request = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/finance/invoices") && new URL(req.url()).searchParams.get("q")==="PRUEBA-52");
+  await page.getByRole("option",{name:/Buscar facturas: PRUEBA-52/}).click();
+  expect(new URL((await request).url()).searchParams.get("from_month")).toMatch(/-01-01$/);
+  await expect(page.getByRole("heading",{name:"Facturas",exact:true})).toBeVisible();
+});

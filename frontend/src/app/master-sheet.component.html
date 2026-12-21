@@ -58,6 +58,7 @@
     @if (toolsOpen()) {
       <div id="sheet-tools-menu" class="sheet-tools-menu" animate.enter="menu-enter" animate.leave="menu-leave" (keydown.escape)="toolsOpen.set(false)">
         <button type="button" (click)="openFind()">Buscar celdas <kbd>Ctrl+F</kbd></button>
+        @if (!readOnly()) { <button type="button" (click)="openFind(true)">Buscar y reemplazar <kbd>Ctrl+H</kbd></button> }
         <button type="button" (click)="openGoTo()">Ir a celda <kbd>Ctrl+G</kbd></button>
         <button type="button" (click)="sortActiveColumn()" [disabled]="saving()">Ordenar la columna seleccionada</button>
         <button type="button" (click)="selectSheet()">Seleccionar toda la hoja <kbd>Ctrl+A</kbd></button>
@@ -114,8 +115,20 @@
     <span role="status">{{ findSummary() }}</span>
     <button class="button subtle" type="button" (click)="findNext(-1)" [disabled]="!found().length" aria-label="Coincidencia anterior">‹</button>
     <button class="button subtle" type="button" (click)="findNext(1)" [disabled]="!found().length" aria-label="Coincidencia siguiente">›</button>
+    @if (!readOnly()) {
+      <button class="button subtle" type="button" [attr.aria-pressed]="replaceOpen()" (click)="replaceOpen.set(!replaceOpen())">Reemplazar</button>
+    }
     <button class="button subtle" type="button" (click)="closeFind()" aria-label="Cerrar búsqueda de celdas">×</button>
   </div>
+  @if (replaceOpen()) {
+    <div class="sheet-find sheet-replace">
+      <label for="sheet-replace-text">Reemplazar con</label>
+      <input id="sheet-replace-text" maxlength="500" [value]="replaceText()" (input)="replaceText.set($any($event.target).value)" />
+      <button type="button" class="button secondary" (click)="replaceMatches()" [disabled]="saving() || !replaceCandidates().length">Reemplazar celda</button>
+      <button type="button" class="button secondary" (click)="replaceMatches(true)" [disabled]="saving() || !replaceCandidates().length">Reemplazar {{replaceCandidates().length}} coincidencias</button>
+      <small>Solo campos de texto operativo. Referencias y cuentas se conservan.</small>
+    </div>
+  }
 }
 @if (readOnly()) {
   <p class="sheet-access-reason">{{ readOnlyReason() }}</p>

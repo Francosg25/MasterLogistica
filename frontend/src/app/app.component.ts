@@ -7,6 +7,7 @@ import {
   ViewChild,
   afterNextRender,
   computed,
+  effect,
   inject,
   signal,
   viewChild,
@@ -23,9 +24,9 @@ import { MasterWorkbookSheetComponent } from "./master-workbook-sheet.component"
 import { WorkbookSheetChoice } from "./master-workbook";
 import { ApiError, ApiService } from "./api.service";
 import { FinanceWorkspaceComponent } from "./finance-workspace.component";
-import { Section } from "./finance.types";
+import { HomeQueue, Section } from "./finance.types";
 import { WorkspaceHomeComponent } from "./workspace-home.component";
-import { CommandSearchComponent } from "./command-search.component";
+import { CommandSearchComponent, WorkspaceCommand } from "./command-search.component";
 import { ReferenceActivityComponent } from "./reference-activity.component";
 import { AuthService } from "./auth.service";
 import { ShipmentEditorComponent } from "./shipment-editor.component";
@@ -44,6 +45,13 @@ import {
   Supplier,
   User,
 } from "./types";
+
+interface MasterWorkView {
+  filters: Record<string, string>;
+  columnFilters: Partial<Record<string, string[]>>;
+  widths: Partial<Record<string, number>>;
+  showFilters: boolean;
+}
 
 @Component({
   selector: "app-root",
@@ -71,6 +79,64 @@ export class AppComponent implements OnInit {
   reportMonth = signal("");
   readonly invoiceSelection = signal<InvoiceSelection | null>(null);
   section = signal<Section>("home");
+  readonly homeQueue = signal<HomeQueue | null>(null);
+  readonly financeSearch = signal<{section: "invoices" | "provisions"; query: string} | null>(null);
+  readonly commandSections = computed(() => this.sections.filter(section => section.id !== "consolidate" || this.canConsolidate()));
+  async runCommand(command: WorkspaceCommand) {
+    this.commandOpen.set(false);
+    if (this.section() === command.section && this.finance && !this.finance.canLeave()) return;
+    await this.changeSection(command.section);
+    if (this.section() !== command.section) return;
+    if (command.owner && command.section === "masters" && command.owner !== this.masterOwner()) await this.chooseMaster(command.owner);
+    if (command.query && (command.section === "invoices" || command.section === "provisions")) {
+      this.homeQueue.set(null);
+      this.invoiceSelection.set(null);
+      this.financeSearch.set({section:command.section,query:command.query});
+    }
+  }
+  async openHomeQueue(queue: HomeQueue) {
+    await this.changeSection(queue.section);
+    if (this.section() === queue.section) this.homeQueue.set(queue);
+  }
+  async jumpToReference(target: {id: string; owner_id?: string}) {
+    // Resolve the record by its immutable id, never by SEC or reference text.
+    try {
+      const record = target.owner_id ? target : this.demo()
+        ? this.demoRows.find(row => row.id === target.id)
+        : await this.api.request<Shipment>(`/shipments/${target.id}`);
+      const owner = record?.owner_id;
+      if (!owner || !this.logisticsOwners().some(item => item.id === owner)) {
+        this.notice.set("La referencia no está disponible en tus masters."); return;
+      }
+      if (this.section() !== "masters") await this.changeSection("masters");
+      if (this.section() !== "masters") return;
+      // A jump must reveal even a row hidden by a search or filter.
+      if (this.masterOwner() !== owner || !this.masterReady()) await this.chooseMaster(owner);
+      if (this.masterOwner() !== owner) return;
+      if (this.sheet && !await this.sheet.canLeave()) return;
+      this.activity.set(null); this.commandOpen.set(false);
+      this.masterSheetView.set("operations");
+      this.filters.reset(); this.masterColumnFilters.set({});
+      await this.apply();
+      if (!this.rows().some(row => row.id === target.id)) {
+        this.notice.set("La referencia ya no está disponible en este master."); return;
+      }
+      // The sheet is deferred and renders after refresh. The view query may
+      // not be populated in the first frame, especially when opening from Inicio.
+      this.jumpTarget.set({owner, id: target.id});
+    } catch (error) {
+      this.notice.set(this.message(error));
+    }
+  }
+  readonly jumpTarget = signal<{owner: string; id: string} | null>(null);
+  private readonly jumpEffect = effect(() => {
+    const target = this.jumpTarget(), sheet = this.masterSheet();
+    if (!target || !sheet || target.owner !== this.masterOwner() || this.loading()) return;
+    afterNextRender(() => {
+      if (this.jumpTarget() !== target || this.sheet !== sheet) return;
+      if (sheet.focusReference(target.id)) this.jumpTarget.set(null);
+    }, {injector: this.injector});
+  });
   mobileNav = signal(false);
   @ViewChild("navigationToggle") navigationToggle?: ElementRef<HTMLButtonElement>;
   commandOpen = signal(false);
@@ -92,11 +158,11 @@ export class AppComponent implements OnInit {
       && this.section() === "masters" && this.sheet && !this.commandOpen()) {
       event.preventDefault();
       this.toggleMasterColumnFilters();
-    } else if (["f", "g", "s"].includes(key) && this.section() === "masters" && this.sheet
+    } else if (["f", "g", "h", "s"].includes(key) && this.section() === "masters" && this.sheet
       && !this.commandOpen() && !event.shiftKey && !event.altKey) {
       event.preventDefault();
       if (key === "s") void this.sheet.save();
-      else if (key === "f") this.sheet.openFind();
+      else if (key === "f" || key === "h") this.sheet.openFind(key === "h");
       else this.sheet.openGoTo();
     }
   }
@@ -178,8 +244,11 @@ export class AppComponent implements OnInit {
     if (this.finance && !this.finance.canLeave()) return;
     const returningToMetrics = section === "analytics" ? this.invoiceSelection() : null;
     this.reportMonth.set("");
+    this.homeQueue.set(null);
+    this.financeSearch.set(null);
     this.invoiceSelection.set(null);
     this.captureTarget.set(null);
+    if (section === "masters") this.restoreMasterCursor.set(true);
     this.section.set(section);
     this.mobileNav.set(false);
     if (returningToMetrics) {
@@ -189,7 +258,7 @@ export class AppComponent implements OnInit {
         this.host.nativeElement.querySelector<HTMLElement>(target)?.focus();
       }, { injector: this.injector });
     }
-    if (section === "masters" && !this.masterReady() && this.masterSelection.controls.owner_id.value) void this.chooseMaster();
+    if (section === "masters" && !this.masterReady() && this.masterSelection.controls.owner_id.value) await this.chooseMaster();
   }
   @ViewChild("shipmentEditor") editor?: ShipmentEditorComponent;
   private readonly masterSheet = viewChild<MasterSheetComponent>("operationsSheet");
@@ -221,6 +290,7 @@ export class AppComponent implements OnInit {
     return { total: rows.length, by_status };
   });
   focusedSheet = signal(false);
+  readonly restoreMasterCursor = signal(true);
   loading = signal(false);
   error = signal("");
   notice = signal("");
@@ -290,6 +360,61 @@ export class AppComponent implements OnInit {
       (owner) => !this.logisticsOwners().some((item) => item.id === owner.id),
     ),
   );
+  private readonly workViews = new Map<string, MasterWorkView>();
+  readonly viewName = signal("");
+  readonly savedViews = signal<{name: string; view: MasterWorkView}[]>([]);
+  private currentWorkView(): MasterWorkView {
+    return {filters: this.filters.getRawValue(), columnFilters: this.masterColumnFilters(),
+      widths: this.masterColumnWidths(), showFilters: this.showMasterColumnFilters()};
+  }
+  private namedViewKey() { return "masterlogistica.saved-views.v1:" + this.viewScope(); }
+  private readNamedViews() {
+    this.savedViews.set([]);
+    try {
+      const value = JSON.parse(localStorage.getItem(this.namedViewKey()) || "[]");
+      if (Array.isArray(value)) this.savedViews.set(value.slice(0, 12));
+    } catch { /* Optional preferences. */ }
+  }
+  private storeNamedViews(views: {name: string; view: MasterWorkView}[]) {
+    try {
+      localStorage.setItem(this.namedViewKey(), JSON.stringify(views));
+      this.savedViews.set(views);
+      this.viewName.set("");
+      this.notice.set("Mis vistas actualizadas.");
+    } catch { this.notice.set("No se pudo guardar la vista en este navegador."); }
+  }
+  saveNamedView() {
+    const name = this.viewName().trim().slice(0, 36);
+    if (!name || this.loading() || this.sheet?.saving()) return;
+    const views = this.savedViews();
+    if (views.some(item => item.name === name) && !window.confirm("¿Actualizar esta vista con los filtros y anchos actuales?")) return;
+    if (views.length >= 12 && !views.some(item => item.name === name)) {
+      this.notice.set("Puedes guardar hasta 12 vistas por master. Elimina una vista anterior."); return;
+    }
+    this.storeNamedViews([...views.filter(item => item.name !== name), {name, view: this.currentWorkView()}]);
+  }
+  async loadNamedView(view: MasterWorkView) {
+    if (this.loading() || (this.sheet && !await this.sheet.canLeave())) return;
+    this.filters.patchValue(view.filters);
+    this.masterColumnFilters.set(view.columnFilters);
+    this.masterColumnWidths.set(view.widths);
+    this.showMasterColumnFilters.set(view.showFilters);
+    await this.apply();
+  }
+  deleteNamedView(name: string) {
+    if (window.confirm("¿Eliminar la vista " + name + "? Los datos se conservarán.")) this.storeNamedViews(this.savedViews().filter(item => item.name !== name));
+  }
+  async originalView() {
+    if (this.loading() || (this.sheet && !await this.sheet.canLeave())) return;
+    this.filters.reset(); this.masterColumnWidths.set({}); this.masterColumnFilters.set({});
+    this.showMasterColumnFilters.set(true);
+    await this.apply();
+  }
+  private viewScope(owner = this.masterOwner()) { return (this.demo() ? "demo" : this.user()?.id ?? "local") + ":" + owner; }
+  private rememberWorkView() {
+    if (!this.masterOwner() || this.loading()) return;
+    this.workViews.set(this.viewScope(), this.currentWorkView());
+  }
   async resetMaster(): Promise<boolean> {
     if (this.sheet && !await this.sheet.canLeave()) {
       this.masterSelection.patchValue({
@@ -297,6 +422,8 @@ export class AppComponent implements OnInit {
       });
       return false;
     }
+    this.rememberWorkView();
+    this.jumpTarget.set(null);
     this.abort?.abort();
     this.listRequest++;
     this.detailRequest++;
@@ -314,6 +441,7 @@ export class AppComponent implements OnInit {
     this.filters.reset();
     this.masterColumnFilters.set({});
     this.masterColumnWidths.set({});
+    this.showMasterColumnFilters.set(true);
     this.applied = {};
     this.activeStatus.set("");
     this.ordering.set({ key: "", direction: "asc" });
@@ -322,21 +450,36 @@ export class AppComponent implements OnInit {
   readonly masterChoices = computed(() => this.logisticsOwners().map(owner => ({
     owner, columns: ownerLayout(this.catalog(), owner)?.fields.length,
   })));
+  readonly switchingMaster = signal(false);
   async chooseMaster(id?: string): Promise<void> {
-    if (id) this.masterSelection.controls.owner_id.setValue(id);
-    const selection = this.masterSelection.getRawValue();
-    const owner = selection.owner_id;
-    if (!await this.resetMaster()) return;
-    if (!owner) {
-      return;
+    if (this.switchingMaster()) return;
+    this.switchingMaster.set(true);
+    try {
+      if (id) this.masterSelection.controls.owner_id.setValue(id);
+      const selection = this.masterSelection.getRawValue();
+      const owner = selection.owner_id;
+      if (!await this.resetMaster()) return;
+      if (!owner) {
+        return;
+      }
+      if (
+        !this.logisticsOwners().some(item => item.id === owner)
+      )
+        return;
+      this.masterOwner.set(owner ?? "");
+      this.readNamedViews();
+      const view = this.workViews.get(this.viewScope(owner));
+      if (view) {
+        this.filters.patchValue(view.filters);
+        this.masterColumnFilters.set(view.columnFilters);
+        this.masterColumnWidths.set(view.widths);
+        this.showMasterColumnFilters.set(view.showFilters);
+      }
+      try { localStorage.setItem("masterlogistica.last-master." + this.user()?.id, owner); } catch { /* Optional preference. */ }
+      await this.apply(this.filters.controls.q.value, true);
+    } finally {
+      this.switchingMaster.set(false);
     }
-    if (
-      !this.logisticsOwners().some(item => item.id === owner)
-    )
-      return;
-    this.masterOwner.set(owner ?? "");
-    try { localStorage.setItem("masterlogistica.last-master." + this.user()?.id, owner); } catch { /* Optional preference. */ }
-    await this.apply();
   }
   canCreate = computed(() => this.canCreateInMaster(this.masterOwner()));
   private canCreateInMaster(ownerId: string): boolean {
@@ -497,7 +640,7 @@ export class AppComponent implements OnInit {
       await this.enablePractice();
     } catch (error) { this.error.set(this.message(error)); }
   }
-  async apply(referenceQuery = this.filters.controls.q.value): Promise<void> {
+  async apply(referenceQuery = this.filters.controls.q.value, restoreCursor = false): Promise<void> {
     if (!this.masterReady()) return;
     const { sort_by, sort_direction, ...values } = this.filters.getRawValue();
     if (
@@ -519,7 +662,7 @@ export class AppComponent implements OnInit {
         .filter(([, value]) => value !== ""),
     );
     if (this.masterOwner()) this.applied["owner_id"] = this.masterOwner();
-    await this.refresh();
+    await this.refresh(restoreCursor);
   }
   setMasterColumnFilter({ key, values }: {key: string; values: string[]}) {
     this.masterColumnFilters.update(current => {
@@ -543,6 +686,7 @@ export class AppComponent implements OnInit {
   }
   async selectMasterSheet(view: "operations" | "excel" | "pending"): Promise<void> {
     if (this.loading() || view === this.masterSheetView() || (this.sheet && !await this.sheet.canLeave())) return;
+    this.restoreMasterCursor.set(true);
     this.masterSheetView.set(view);
   }
   async sortMaster(order: TableOrder) {
@@ -554,7 +698,7 @@ export class AppComponent implements OnInit {
   }
   private async refreshAndFocusMaster(focus: (sheet: MasterSheetComponent) => void) {
     const request = this.listRequest + 1;
-    await this.refresh();
+    await this.refresh(false);
     if (request !== this.listRequest) return;
     afterNextRender(() => {
       const doc = this.host.nativeElement.ownerDocument;
@@ -567,9 +711,10 @@ export class AppComponent implements OnInit {
     this.clearMasterColumnFilters();
     await this.apply();
   }
-  async refresh(): Promise<void> {
+  async refresh(restoreCursor = true): Promise<void> {
     if (!this.masterReady()) return;
     if (this.sheet && !await this.sheet.canLeave()) return;
+    this.restoreMasterCursor.set(restoreCursor);
     this.abort?.abort();
     const controller = new AbortController();
     this.abort = controller;
