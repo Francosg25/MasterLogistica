@@ -1,0 +1,38 @@
+<dialog #panel aria-labelledby="history-title" (keydown)="$event.stopPropagation()" (close)="closed.emit()">
+  <header>
+    <div>
+      <h2 id="history-title">Historial de celda</h2>
+      <strong>{{ target().address }} · {{ target().label }}</strong>
+      @if (target().reference) { <small>{{ target().reference }}</small> }
+    </div>
+    <button class="button secondary" type="button" (click)="panel.close()">Cerrar</button>
+  </header>
+  <section aria-live="polite">
+    @if (target().pending) { <p>Se muestran los cambios guardados al abrir el historial. Hay una edición pendiente.</p> }
+    @for (entry of entries(); track entry.id) {
+      <article>
+        <div class="stamp"><strong>{{ entry.actor }}</strong><time [attr.datetime]="entry.occurred_at">{{ when(entry.occurred_at) }}</time></div>
+        @if (entry.created) { <small>Registro inicial</small> }
+        @if (entry.before !== entry.after || entry.created) {
+          @if (!entry.created) {
+            <div class="value"><small>Antes</small><span>{{ target().format(entry.before, entry.before_literal) || 'En blanco' }}</span></div>
+          }
+          <div class="value latest"><small>{{ entry.created ? 'Valor' : 'Después' }}</small><span>{{ target().format(entry.after, entry.after_literal) || 'En blanco' }}</span></div>
+        }
+        @if (entry.before_fill !== entry.after_fill) {
+          <div class="value"><small>Relleno</small><span>
+            <i [style.background-color]="entry.before_fill"></i>{{ entry.before_fill || 'Sin color' }} →
+            <i [style.background-color]="entry.after_fill"></i>{{ entry.after_fill || 'Sin color' }}
+          </span></div>
+        }
+      </article>
+    } @empty {
+      @if (!busy() && !error()) { <p>No hay cambios registrados para esta celda.</p> }
+    }
+    @if (busy()) { <p role="status">Consultando el historial…</p> }
+    @if (error()) { <p role="alert">{{ error() }}</p> }
+    @if ((more() || error()) && !busy()) {
+      <button type="button" class="button secondary" (click)="load()">{{ error() ? 'Reintentar' : 'Ver cambios anteriores' }}</button>
+    }
+  </section>
+</dialog>

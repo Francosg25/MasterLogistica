@@ -197,6 +197,7 @@ def test_owner_isolation_lists_detail_and_mutations(environment):
         ("GET", "", None),
         ("PATCH", "", {"expected_version": 1, "comments": "cross owner"}),
         ("GET", "/identifiers", None),
+        ("GET", "/cell-history?field=origin", None),
         ("POST", "/identifiers", {"kind": "BL", "raw_value": "123"}),
     ]:
         assert (
@@ -213,7 +214,7 @@ def test_owner_isolation_lists_detail_and_mutations(environment):
             json=shipment_payload(owner_id=two["owner_id"]),
         )
         .status_code
-        == 422
+        == 403
     )
     assert (
         e["client"]
@@ -262,15 +263,16 @@ def test_stale_version_and_invalid_or_server_managed_fields(environment):
         .status_code
         == 409
     )
-    for key in [
-        "owner_id",
-        "reference_normalized",
-        "process_code",
-        "operation_code",
-        "business_unit",
+    # Historical operation labels are allowed, up to the system's 100-character limit.
+    for key, value in [
+        ("owner_id", str(e["users"]["two"]["id"])),
+        ("reference_normalized", "change"),
+        ("process_code", "change"),
+        ("operation_code", "x" * 101),
+        ("business_unit", "change"),
     ]:
         response = e["client"].patch(
-            path, headers=e["headers"]("one"), json={"expected_version": 2, key: "change"}
+            path, headers=e["headers"]("one"), json={"expected_version": 2, key: value}
         )
         assert response.status_code == 422
 
@@ -389,7 +391,7 @@ def test_closed_period_blocks_provision_writes(environment):
     data = {
         "shipment_id": shipment["id"],
         "supplier_id": str(e["supplier_id"]),
-        "charge_code": "EXTRA",
+        "charge_code": "STORAGE",
         "month_accrued": "2026-10-01",
     }
     assert (
@@ -448,7 +450,7 @@ def test_audit_is_scoped_and_immutable_even_for_migration_role(environment):
                 connection.execute(text(statement), {"id": event_id})
 
 
-def test_restricted_database_role_has_no_delete_or_financial_release_privileges(environment):
+def test_runtime_role_can_record_invoices_but_cannot_rewrite_the_ledger(environment):
     with environment["runtime_engine"].connect() as connection:
         for table, privilege, expected in [
             ("shipments", "SELECT", True),
@@ -457,8 +459,14 @@ def test_restricted_database_role_has_no_delete_or_financial_release_privileges(
             ("reconciliation_logs", "INSERT", True),
             ("reconciliation_logs", "UPDATE", False),
             ("reconciliation_logs", "TRUNCATE", False),
-            ("invoices", "INSERT", False),
-            ("reconciliation_allocations", "INSERT", False),
+            # Migration 0004 permits invoicing and append-only reconciliation.
+            ("invoices", "INSERT", True),
+            ("invoices", "UPDATE", True),
+            ("invoices", "DELETE", False),
+            ("reconciliation_allocations", "INSERT", True),
+            ("reconciliation_allocations", "UPDATE", False),
+            ("reconciliation_allocations", "DELETE", False),
+            ("reconciliation_allocations", "TRUNCATE", False),
             ("provision_periods", "INSERT", False),
             ("alembic_version", "UPDATE", False),
         ]:

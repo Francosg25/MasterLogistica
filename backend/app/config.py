@@ -75,6 +75,28 @@ class Settings(BaseSettings):
     trusted_proxy_ips: list[str] = Field(default_factory=list)
     entra_ca_bundle: str | None = None
     jwt_leeway_seconds: int = Field(default=30, ge=0, le=120)
+    foundry_endpoint: str = ""
+    foundry_deployment: str = Field(default="", max_length=128)
+    foundry_api_key: SecretStr | None = None
+
+    @field_validator("foundry_endpoint")
+    @classmethod
+    def foundry_resource(cls, value):
+        if not value.strip():
+            return ""
+        url = value.strip().rstrip("/")
+        if not re.fullmatch(
+            r"https://[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.(?:openai|services\.ai)\.azure\.com(?:/openai/v1)?",
+            url,
+            re.IGNORECASE,
+        ):
+            raise ValueError("Usa la URL HTTPS del recurso de Microsoft Foundry")
+        return url
+
+    @field_validator("foundry_deployment")
+    @classmethod
+    def deployment_name(cls, value):
+        return value.strip()
 
     @field_validator(
         "entra_tenant_id", "entra_api_client_id", "entra_frontend_client_id", mode="before"

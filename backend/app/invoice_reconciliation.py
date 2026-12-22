@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
 from typing import Annotated
 from uuid import UUID
@@ -31,6 +31,7 @@ from app.finance import (
     month_check,
     released,
 )
+from app.foundry_review import ReviewCounts, configured, explain_counts
 from app.locking import lock_rows
 from app.models import (
     AccountingPeriod,
@@ -74,11 +75,11 @@ def period_block(invoice, period, opened, newest):
     return None
 
 
-def pending_reason(session, invoice, line, remaining, period, blocked, fx):
+def pending_diagnosis(session, invoice, line, remaining, period, blocked, fx):
     if not line.shipment_id:
-        return "La línea no está vinculada a una referencia."
+        return "La línea no está vinculada a una referencia.", ["reference"]
     if blocked:
-        return blocked
+        return blocked, ["period"]
     candidates = session.execute(
         matching_provisions(line, invoice.supplier_id)
         .add_columns(
@@ -90,11 +91,11 @@ def pending_reason(session, invoice, line, remaining, period, blocked, fx):
         .where(Provision.status != "CANCELLED")
     ).all()
     if not candidates:
-        return "Sin provisión para la misma referencia, proveedor y concepto."
-    issues = set()
+        return "Sin provisión para la misma referencia, proveedor y concepto.", ["provision"]
+    issues = {}
     for provision, newest in candidates:
         if provision.status == "DRAFT":
-            issues.add("La provisión compatible está pendiente de aprobación.")
+            issues["approval"] = "La provisión compatible está pendiente de aprobación."
             continue
         if provision.status == "CLOSED":
             continue
@@ -102,17 +103,19 @@ def pending_reason(session, invoice, line, remaining, period, blocked, fx):
         if balance <= 0:
             continue
         if provision.month_accrued > period or (newest and newest > period):
-            issues.add("Hay provisiones con saldo en un mes posterior al de aplicación.")
+            issues["period"] = "Hay provisiones con saldo en un mes posterior al de aplicación."
             continue
         if provision.currency != invoice.currency and not fx:
-            issues.add("Falta el tipo de cambio para aplicar una provisión en otra moneda.")
+            issues["fx"] = "Falta el tipo de cambio para aplicar una provisión en otra moneda."
             continue
         if (
             min(settlement_amounts(balance, remaining, provision.currency, invoice.currency, fx))
             > 0
         ):
-            return "Hay saldo compatible disponible. Puedes volver a aplicar esta línea."
-    return " ".join(sorted(issues)) or "Saldo insuficiente en las provisiones compatibles."
+            return "Hay saldo compatible disponible. Puedes volver a aplicar esta línea.", ["retry"]
+    if issues:
+        return " ".join(sorted(issues.values())), sorted(issues)
+    return "Saldo insuficiente en las provisiones compatibles.", ["balance"]
 
 
 def open_application_period(session, period, *, lock=False):
@@ -140,7 +143,7 @@ def invoice_pending_reasons(invoice_id: UUID, session: DB, user: Actor):
     )
     fx = invoice_fx(invoice)
     return {
-        str(line.id): pending_reason(session, invoice, line, remaining, period, blocked, fx)
+        str(line.id): pending_diagnosis(session, invoice, line, remaining, period, blocked, fx)[0]
         for line in session.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == invoice_id))
         if (remaining := line.net_amount - applied(session, line.id)) > 0
     }
@@ -226,6 +229,13 @@ def run_batch(session, data, user, request):
                 allocations[movement["line_id"]].append(movement)
         fx = invoice_fx(invoice)
         results = []
+        # Equal amounts split across different references are legitimate. Only flag
+        # identical charges within the same invoice and linked shipment for review.
+        repeated = Counter(
+            (line.shipment_id, line.charge_code, line.net_amount)
+            for line, _, _ in lines
+            if line.shipment_id
+        )
         for line, reference, before in lines:
             movements = allocations[line.id]
             amount = sum((move["invoice_amount"] for move in movements), ZERO)
@@ -233,6 +243,13 @@ def run_batch(session, data, user, request):
             totals[invoice.currency]["pending_before"] += before
             totals[invoice.currency]["to_apply"] += amount
             totals[invoice.currency]["pending_after"] += after
+            reason, flags = (
+                pending_diagnosis(session, invoice, line, after, period, blocked, fx)
+                if after > 0
+                else (None, [])
+            )
+            if repeated[(line.shipment_id, line.charge_code, line.net_amount)] > 1:
+                flags.append("repeated")
             results.append(
                 dict(
                     id=line.id,
@@ -242,9 +259,8 @@ def run_batch(session, data, user, request):
                     to_apply=amount,
                     pending_after=after,
                     provisions=movements,
-                    reason=pending_reason(session, invoice, line, after, period, blocked, fx)
-                    if after > 0
-                    else None,
+                    reason=reason,
+                    flags=flags,
                 )
             )
         rows.append(
@@ -282,7 +298,16 @@ def preview_batch(data: BatchSelection, session: DB, user: FinanceWriter, reques
     with session.begin_nested() as transaction:
         result = run_batch(session, data, user, request)
         transaction.rollback()
-    return {**result, "preview_token": preview_token(data, user, result)}
+    return {
+        **result,
+        "preview_token": preview_token(data, user, result),
+        "foundry_available": configured(request.app.state.settings),
+    }
+
+
+@router.post("/invoices/reconcile-batch/explain")
+def explain_batch(data: ReviewCounts, user: FinanceWriter, request: Request):
+    return {"summary": explain_counts(request.app.state.settings, data)}
 
 
 @router.post("/invoices/reconcile-batch")

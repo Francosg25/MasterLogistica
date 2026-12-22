@@ -298,6 +298,7 @@ class MasterWorkbookSheet(Schema):
 
 
 class MasterReferenceEntry(Schema):
+    date_issues: list[str] = Field(default_factory=list)
     id: UUID
     owner_id: UUID
     master: str

@@ -103,7 +103,7 @@
   @if (!workbookView()) {
     <button class="button subtle" aria-label="Movimientos de referencia" title="Movimientos de referencia" (click)="showActivity(currentRow())" [disabled]="saving() || !currentRow() || isNew(currentRow())"><app-icon name="history" />Movimientos</button>
   }
-  <button class="button subtle" aria-label="Exportar hoja CSV" title="Exportar hoja CSV" (click)="exportSheet()" [disabled]="saving()">
+  <button class="button subtle" aria-label="Exportar hoja CSV" title="Exportar todas las columnas en el orden original, incluidas las ocultas" (click)="exportSheet()" [disabled]="saving()">
     <app-icon name="download" />Exportar CSV
   </button>
 </div>
@@ -230,6 +230,11 @@
     <span class="sheet-cell-notice sheet-message" role="status" [title]="notice()" animate.enter="feedback-enter" animate.leave="feedback-leave" [autoDismiss]="7000" [dismissKey]="notice()" (expired)="notice.set('')">{{ notice() }}</span>
   }
   @if (canFormatColumns()) {
+    <button class="button subtle sheet-column-format-trigger" type="button" popovertarget="column-chooser"
+      aria-label="Organizar columnas" title="Fijar, ocultar o mostrar columnas" (click)="columnQuery.set('')">
+      <app-icon name="columns" /><span>Columnas</span>
+      @if (columnView().hidden.length) { <small>{{ columnView().hidden.length }} {{ columnView().hidden.length === 1 ? 'oculta' : 'ocultas' }}</small> }
+    </button>
     <button class="button subtle sheet-column-format-trigger" type="button"
       aria-label="Formato de columna" title="Formato de columna · también con clic derecho en el encabezado"
       (click)="openColumnFormat($event)"><app-icon name="paint" /> <span>Colores</span></button>
@@ -260,10 +265,44 @@
   }
 </div>
 @if (canFormatColumns()) {
+    <div #chooser id="column-chooser" popover="auto" class="column-chooser" role="group" aria-label="Organizar columnas">
+      <header><strong>Columnas del master</strong>
+        <button type="button" class="icon-button" aria-label="Cerrar columnas" (click)="chooser.hidePopover()">×</button>
+      </header>
+      <input type="search" autofocus placeholder="Buscar por letra o nombre" aria-label="Buscar columna del master"
+        [value]="columnQuery()" (input)="columnQuery.set($any($event.target).value)" />
+      @if (columnView().pinned.length > pinnedLeft().length) {
+        <p role="status">Algunas columnas fijas se liberaron temporalmente por el ancho de la ventana.</p>
+      }
+      <div class="column-choices">
+        @for (field of columnList(); track field.key) {
+          @let visible = !columnView().hidden.includes(field.key);
+          @let pinned = columnView().pinned.includes(field.key);
+          <div>
+            <label><input type="checkbox" [checked]="visible" [disabled]="saving() || (visible && columns().length === 1)"
+              [attr.aria-label]="'Mostrar ' + field.label" (change)="toggleHidden(field); $any($event.target).checked = !columnView().hidden.includes(field.key)" />
+              <small>{{ field.source_column }}</small> {{ field.label }}
+            </label>
+            <button type="button" [attr.aria-pressed]="pinned" [disabled]="saving()" [attr.aria-label]="(pinned ? 'Liberar ' : 'Fijar ') + field.label"
+              (click)="togglePinned(field)">{{ pinned ? 'Liberar' : 'Fijar' }}</button>
+          </div>
+        } @empty { <p>Sin columnas con ese nombre.</p> }
+      </div>
+      <footer>
+        <button type="button" class="button subtle" (click)="resetColumnView()" [disabled]="saving() || !(columnView().hidden.length || columnView().pinned.length)">Restaurar columnas</button>
+        <button type="button" class="button primary" (click)="chooser.hidePopover()">Listo</button>
+      </footer>
+    </div>
     <div #columnFormatPanel class="column-format-panel" popover role="group" aria-label="Formato de columna">
       <div class="column-format-title">
         <div><strong>Formato de columna</strong><small>{{ formatTarget().source_column || '' }} · {{ formatTarget().label }}</small></div>
         <button type="button" class="column-format-close" aria-label="Cerrar formato de columna" (click)="columnFormatPanel.hidePopover()">×</button>
+      </div>
+      <div class="column-quick-actions">
+        <button type="button" [disabled]="saving()" (click)="togglePinned(formatTarget(), true)">
+          {{ columnView().pinned.includes(formatTarget().key) ? 'Liberar columna' : 'Fijar columna' }}
+        </button>
+        <button type="button" [disabled]="saving() || columns().length === 1" (click)="toggleHidden(formatTarget(), true)">Ocultar columna</button>
       </div>
       <div class="column-format-tabs" role="group" aria-label="Aplicar formato a">
         <button type="button" [attr.aria-pressed]="formatArea() === 'header'" (click)="formatArea.set('header')">Encabezado</button>
@@ -323,6 +362,8 @@
         <th class="row-number"><button type="button" tabindex="-1" class="select-sheet" title="Seleccionar toda la hoja · Ctrl+A" (click)="selectSheet()"></button></th>
         @for (column of columns(); track column.key; let c = $index) {
           <th
+            [class.fixed-column]="c < pinnedLeft().length" [class.last-fixed]="c === pinnedLeft().length - 1"
+            [style.left.px]="pinnedLeft()[c]"
             [class.active-column]="active().col === c"
             (contextmenu)="openColumnFormat($event, column)"
           >
@@ -336,6 +377,8 @@
           @let column = entry.column;
           @let headerColors = columnStyles()[column.key].header;
           <th [sortHeader]="column.label" [direction]="columnOrder(column.key)" [allowClear]="true"
+            [class.fixed-column]="c < pinnedLeft().length" [class.last-fixed]="c === pinnedLeft().length - 1"
+            [style.left.px]="pinnedLeft()[c]"
             [class.filterable-sheet-column]="showColumnFilters()"
             [class.current-heading]="active().col === c"
             [class.colored-heading]="!!headerColors.fill || !!headerColors.text"
@@ -393,6 +436,8 @@
             @let textColor = bodyColumnText(bodyColors, fill);
             <td
               role="gridcell"
+              [class.fixed-column]="c < pinnedLeft().length" [class.last-fixed]="c === pinnedLeft().length - 1"
+              [style.left.px]="pinnedLeft()[c]"
               [attr.data-row]="r"
               [attr.data-col]="c"
               [attr.data-field]="column.key"
@@ -542,6 +587,11 @@
       <app-icon name="close" />Quitar filtro de esta columna
     </button>
   }
+  @if (historyAvailable() && layout() && currentRow() && !isNew(currentRow())) {
+    <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); showCellHistory()">
+      <app-icon name="history" /> Historial de celda
+    </button>
+  }
   <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); toggleInspector('row')">
     <app-icon name="columns" />{{ inspector() === 'row' ? 'Cerrar panel de fila' : 'Ver toda la fila' }} <kbd>Alt+G</kbd>
   </button>
@@ -581,3 +631,10 @@
     @if (supplier.is_active) { <option [value]="supplier.legal_name">{{ supplier.code }}</option> }
   }
 </datalist>
+@if (historyTarget(); as target) {
+  @defer (on immediate) {
+    <cell-history [target]="target" (closed)="closeCellHistory()" />
+  } @error {
+    <p class="error" role="alert">No se pudo abrir el historial. <button type="button" (click)="closeCellHistory()">Cerrar</button></p>
+  }
+}

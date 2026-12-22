@@ -9,12 +9,12 @@ Trabaja en **Vista de operaciones**. Si abres **Hoja de Excel**, estarás consul
 | Quiero… | Cómo hacerlo |
 | --- | --- |
 | Buscar una referencia en mi master | Escribe parte de la referencia en el buscador de la hoja y pulsa **Buscar**. Usa la **×** para volver a ver todas. |
-| Encontrar un dato en cualquier columna | Pulsa **Ctrl+F**, escribe el dato y usa **Enter** para recorrer los resultados. **Esc** te deja en la celda encontrada. |
+| Encontrar un dato en cualquier columna visible | Pulsa **Ctrl+F**, escribe el dato y usa **Enter** para recorrer los resultados. **Esc** te deja en la celda encontrada. |
 | Ir a una columna lejana | Selecciona una celda y pulsa **Ir a columna** o **Alt+G**. Prueba con **Empresa**, **Fecha de entrega** o una letra de tu Excel. Pulsa **Enter** para ir al resultado sin cambiar de fila. |
 | Ver solo las filas con la misma BU | Haz clic derecho en la BU y elige **Filtrar por…**. Quita ese filtro con la **×** junto a su nombre. Los demás filtros se conservan. |
 | Buscar en todos los masters disponibles | Pulsa **Ctrl+K** y escribe la referencia. Desde su ficha puedes consultar los movimientos. |
 
-Las pestañas inferiores permiten cambiar entre tus masters autorizados. Al regresar a un master en la misma pestaña se recupera la última celda y su desplazamiento cuando la operación sigue disponible. Los filtros, el orden y los anchos se conservan mientras cambias entre masters durante la sesión. En **Mis vistas** asigna un nombre a los filtros, orden y anchos actuales para reutilizarlos en este navegador. **Vista original** limpia los filtros, el orden y los anchos personalizados. Los colores del master se gestionan por separado mediante **Colores**.
+Las pestañas inferiores permiten cambiar entre tus masters autorizados. Al regresar a un master en la misma pestaña se recupera la última celda y su desplazamiento cuando la operación sigue disponible. Los filtros, el orden y los anchos se conservan mientras cambias entre masters durante la sesión. En **Mis vistas** asigna un nombre a los filtros, el orden, los anchos y la selección de columnas fijas u ocultas para reutilizarlos en este navegador. **Vista original** restaura el diseño y quita todos los filtros y el orden personalizado. Los colores del master se gestionan por separado mediante **Colores**.
 
 En **Inicio**, pulsa **Facturas por aplicar** o **Provisiones vivas** para abrir el mismo periodo y los estados que componen el indicador. Pulsa **Ver todos** para retirar el filtro. En el listado de avisos, usa **Ir a la celda** para localizar la operación exacta; se abren las referencias sin los filtros previos para que el aviso quede visible. El distintivo .ARRASTRE es válido.
 
@@ -52,3 +52,38 @@ El botón **?** de la barra superior te orienta en cada sección y te lleva a ot
 En la vista de operaciones sin filtros ni ordenación, haz clic derecho en el número de fila para insertar arriba o abajo, cortar y pegar filas, recuperar SEC y Owner vacíos o eliminar una fila. Insertar una fila intermedia abre un hueco persistente sin dar de alta un embarque vacío. Eliminar retira la fila de la vista y conserva su historial; las referencias con provisiones, facturas o movimientos vinculados están protegidas. Limpiar contenido operativo conserva las columnas de identificación y activa el autoguardado después de confirmar.
 
 Selecciona un rango y arrastra su borde azul (el pequeño control de movimiento superior) para cortar e insertar las celdas. Suelta en la misma fila o columna para desplazar los datos intermedios sin sobrescribirlos; también puedes cortar y pegar con Ctrl+X y Ctrl+V. Las columnas de identificación se mueven como fila completa. Selecciona el número de fila para mover toda la operación en la misma hoja, conservando su referencia y SEC. Administración puede mantener Alt durante el arrastre de filas completas y soltar en otro master permitido, si sus columnas son compatibles y la operación no tiene vínculos financieros o de familia. En el destino se asigna su SEC y Owner, y se conserva la referencia y el historial. Las hojas de origen Excel no se modifican.
+
+### Personalizar las columnas
+
+En **Referencias → Vista de operaciones**, abre **Columnas** junto a **Colores**. Busca un encabezado por nombre o letra. Desmarca la casilla para ocultarlo y vuelve a marcarla para mostrarlo. También puedes hacer clic derecho en el encabezado y elegir **Fijar columna** u **Ocultar columna**.
+
+- Las columnas fijas quedan a la izquierda en su orden original y conservan su letra. Cada analista puede elegirlas. La columna D empieza libre.
+- Para quitar la fijación de una sola columna, elige **Liberar**. **Restaurar columnas** muestra y libera todas, conservando los filtros, anchos y colores.
+- El navegador recuerda la selección de cada usuario para cada master. Al reducir la ventana, algunas columnas pueden liberarse temporalmente para dejar sitio a la captura.
+- Al pegar un bloque se usan las columnas visibles en el orden de la pantalla. Los filtros de las columnas ocultas siguen activos y aparecen sobre la hoja. **Exportar CSV** incluye todas las columnas en su orden original, incluidas las ocultas.
+
+### Consultar un cambio
+
+En una celda de una operación guardada, haz clic derecho o pulsa **Mayús+F10** y elige **Historial de celda**. El panel muestra primero el cambio más reciente, con autor, fecha, valor anterior, valor nuevo y cambios de relleno cuando existen. Usa **Esc** para volver a la celda. El historial usa los registros disponibles en el servidor. Las preferencias visuales del navegador, los borradores y la práctica local quedan fuera del historial.
+
+### Revisar fechas y facturas
+
+Abre los avisos de tu master en **Inicio**. La pestaña **Fechas** aparece si hay una entrega o llegada estimada anterior al embarque, o si la llegada a puerto precede a la salida correspondiente. Se comparan fechas reales con reales y estimadas con estimadas en los puertos. Usa **Ir a la celda** para revisar la referencia. Las fechas en blanco o que no se pueden interpretar se omiten.
+
+En **Facturas → Aplicar pendientes en lote**, selecciona el periodo y pulsa **Ver vista previa**. Revisa los saldos por moneda y las líneas cubiertas, parciales y sin aplicar. Puedes filtrar por motivo o buscar un folio, proveedor o referencia. Los totales corresponden al lote completo. **Ver lote completo** quita los filtros de revisión antes de confirmar. Si quieres aplicar solo una referencia, escribe la referencia exacta en el formulario superior y genera una nueva vista previa.
+
+**Posible repetición** indica que varias líneas pendientes de la misma factura comparten embarque, concepto e importe original. Comprueba si son cargos independientes. El aviso conserva ambas líneas y no modifica el reparto entre referencias distintas. La vista previa se vuelve a validar al confirmar.
+
+### Resumen opcional de Microsoft Foundry
+
+En una vista previa con motivos de revisión, Finanzas y Administración pueden pulsar **Explicar avisos** si el servidor tiene configurado un despliegue compatible con [Chat Completions v1 de Microsoft Foundry](https://learn.microsoft.com/en-us/azure/ai-foundry/model-inference/concepts/endpoints). Solo se envían al modelo las instrucciones de revisión y los conteos por motivo del lote completo. Se excluyen importes, nombres, folios, referencias y archivos. El asistente muestra texto y carece de acciones de escritura. Comprueba el resumen contra las líneas antes de tomar decisiones.
+
+El administrador configura estas variables en el entorno del proceso de la API antes del arranque. Con **INICIAR_PILOTO_REAL.bat** deben estar disponibles en el entorno desde el que se inicia el lanzador. El piloto con base independiente omite el archivo `.env.native`.
+
+| Variable | Valor esperado |
+| --- | --- |
+| `FOUNDRY_ENDPOINT` | URL HTTPS del recurso, como `https://mi-recurso.openai.azure.com` o `https://mi-recurso.services.ai.azure.com/openai/v1/`. |
+| `FOUNDRY_DEPLOYMENT` | Nombre del despliegue de chat compatible con `max_completion_tokens`. |
+| `FOUNDRY_API_KEY` | Clave del recurso proporcionada al proceso desde el gestor de secretos. Mantén la clave fuera del repositorio, el navegador y los archivos compartidos. |
+
+Sin las tres variables la conciliación sigue disponible con sus reglas y filtros locales. El envío a Foundry se inicia únicamente al pulsar el botón y puede consumir cuota del recurso. Si la consulta falla, se conserva la vista previa para continuar la revisión.

@@ -1,4 +1,4 @@
-<dialog #batchDialog aria-labelledby="reconcile-batch-title" (cancel)="close($event)">
+<dialog #batchDialog (keydown)="$event.stopPropagation()" aria-labelledby="reconcile-batch-title" (cancel)="close($event)">
   <header>
     <h2 id="reconcile-batch-title">Aplicar pendientes en lote</h2>
     <button class="button subtle" type="button" (click)="close()" [disabled]="busy()">Cerrar</button>
@@ -15,8 +15,10 @@
       <label>Referencia<input type="search" formControlName="reference" maxlength="160" placeholder="Referencia exacta" /></label>
       <label>Mes de aplicación<input type="month" formControlName="period_month" min="0001-01" max="9999-12" required /></label>
     </fieldset>
-    <p class="hint">Se aplica primero la factura con fecha de emisión más antigua.</p>
-    <button class="button secondary" [disabled]="busy() || form.invalid" type="submit">Ver vista previa</button>
+    <div class="batch-run">
+      <p class="hint">Se aplica primero la factura con fecha de emisión más antigua.</p>
+      <button class="button secondary" [disabled]="busy() || form.invalid" type="submit">Ver vista previa</button>
+    </div>
   </form>
   @if (busy()) { <p role="status">{{ result() ? 'Aplicando facturas…' : 'Calculando importes…' }}</p> }
   @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
@@ -26,41 +28,101 @@
       @if (batch.rows.length === 0) {
         <p>Sin facturas pendientes para estos filtros.</p>
       } @else {
-        <ul class="batch-totals">
+        <div class="batch-totals" aria-label="Totales del lote por moneda">
           @for (currency of currencies(batch); track currency) {
-            <li><strong>{{ money(batch.totals[currency].to_apply) }} {{ currency }} por aplicar</strong>
-              · {{ money(batch.totals[currency].pending_after) }} {{ currency }} quedarían pendientes</li>
+            @let totals = batch.totals[currency];
+            <div>
+              <strong>{{ currency }}</strong>
+              <span>Saldo inicial <b>{{ money(totals.pending_before) }}</b></span>
+              <span>Por aplicar <b>{{ money(totals.to_apply) }}</b></span>
+              <span>Quedaría pendiente <b>{{ money(totals.pending_after) }}</b></span>
+            </div>
           }
-        </ul>
-        <div class="batch-table">
-          <table>
-            <thead><tr><th scope="col">Factura</th><th scope="col">Referencia</th><th scope="col">Por aplicar</th><th scope="col">Pendiente después</th><th scope="col">Provisiones y motivos</th></tr></thead>
+        </div>
+        <div class="review-bar" role="group" aria-label="Revisar líneas del lote">
+          @for (tab of tabs(); track tab.key) {
+            <button type="button" [attr.aria-pressed]="state() === tab.key" (click)="state.set(tab.key); page.set(0); results.scrollTop = 0">
+              {{ tab.label }} <b>{{ tab.count }}</b>
+            </button>
+          }
+          @if (reasons().length) {
+            <select aria-label="Filtrar por motivo" [value]="reason()" (change)="reason.set($any($event.target).value); page.set(0); results.scrollTop = 0">
+              <option value="">Todos los motivos</option>
+              @for (item of reasons(); track item.key) {
+                <option [value]="item.key">{{ item.label }} ({{ item.count }})</option>
+              }
+            </select>
+          }
+          <input type="search" aria-label="Buscar en el lote" placeholder="Folio, proveedor o referencia"
+            [value]="query()" (input)="query.set($any($event.target).value); page.set(0); results.scrollTop = 0" />
+        </div>
+        @if (batch.foundry_available && reasons().length) {
+          <aside class="foundry">
+            <div>
+              <strong>Microsoft Foundry</strong>
+              @if (!guidance()) {
+                <small>Solo se envían conteos por motivo del lote completo.</small>
+                <button type="button" class="button secondary" [disabled]="explaining() || busy()" (click)="explain()">
+                  {{ explaining() ? 'Consultando…' : 'Explicar avisos' }}
+                </button>
+              }
+            </div>
+            @if (guidance()) {
+              <p role="status">{{ guidance() }}</p>
+              <small>Resumen de IA. Verifica los motivos antes de aplicar.</small>
+            }
+            @if (guidanceError()) { <p role="alert">{{ guidanceError() }}</p> }
+          </aside>
+        }
+        @if (counts().repeated) {
+          <p class="review-warning">{{ counts().repeated }} líneas coinciden en factura, referencia, concepto e importe.
+            Revisa si son cargos independientes. Siguen incluidas en el lote.</p>
+        }
+        <div class="batch-table" #results>
+          <table aria-label="Conciliación por línea">
+            <thead><tr><th scope="col">Factura</th><th scope="col">Referencia</th><th scope="col">Cobertura</th>
+              <th class="number" scope="col">Por aplicar</th><th class="number" scope="col">Pendiente después</th>
+              <th scope="col">Provisiones y motivos</th></tr></thead>
             <tbody>
-              @for (row of batch.rows; track row.id) {
-                @for (line of row.lines; track line.id) {
-                  <tr>
-                    <th scope="row">{{ row.invoice_number }}<small>{{ row.supplier }}</small></th>
-                    <td>{{ line.reference || 'Sin referencia' }}<small>{{ conceptLabel(line.concept) }}</small></td>
-                    <td>{{ money(line.to_apply) }} {{ row.currency }}</td>
-                    <td>{{ money(line.pending_after) }} {{ row.currency }}</td>
-                    <td>
-                      @for (provision of line.provisions; track provision.provision_id) {
-                        <div>Línea {{ provision.provision_line_no }} · {{ month(provision.provision_month) }} · {{ money(provision.provision_amount) }} {{ provision.provision_currency }}</div>
-                      }
-                      @if (line.reason) { <small>{{ line.reason }}</small> }
-                    </td>
-                  </tr>
-                }
+              @for (entry of visible(); track entry.line.id) {
+                @let row = entry.row;
+                @let line = entry.line;
+                <tr>
+                  <th scope="row">{{ row.invoice_number }}<small>{{ row.supplier }}</small></th>
+                  <td>{{ line.reference || 'Sin referencia' }}<small>{{ conceptLabel(line.concept) }}</small></td>
+                  <td><span class="coverage" [attr.data-state]="entry.state">{{ entry.state === 'covered' ? 'Cubierta' : entry.state === 'partial' ? 'Parcial' : 'Sin aplicar' }}</span></td>
+                  <td class="number">{{ money(line.to_apply) }} {{ row.currency }}</td>
+                  <td class="number">{{ money(line.pending_after) }} {{ row.currency }}</td>
+                  <td>
+                    @for (provision of line.provisions; track provision.provision_id) {
+                      <div>Línea {{ provision.provision_line_no }} · {{ month(provision.provision_month) }} · {{ money(provision.provision_amount) }} {{ provision.provision_currency }}</div>
+                    }
+                    @if (line.reason) { <small>{{ line.reason }}</small> }
+                    @if (line.flags?.includes('repeated')) { <small class="repeat">Posible repetición</small> }
+                  </td>
+                </tr>
+              } @empty {
+                <tr><td colspan="6">No hay líneas con estos filtros.</td></tr>
               }
             </tbody>
           </table>
         </div>
+        <footer>
+          <span role="status">{{ matching().length }} de {{ lines().length }} líneas</span>
+          @if (matching().length > pageSize) {
+            <button type="button" class="button subtle" [disabled]="page() === 0" (click)="page.set(page() - 1); results.scrollTop = 0">Anterior</button>
+            <span>Página {{ page() + 1 }}</span>
+            <button type="button" class="button subtle" [disabled]="(page() + 1) * pageSize >= matching().length" (click)="page.set(page() + 1); results.scrollTop = 0">Siguiente</button>
+          }
+          @if (filtered()) {
+            <button type="button" class="button secondary" (click)="resetReview(); results.scrollTop = 0">Ver lote completo</button>
+          } @else {
+            <button class="button primary" type="button" (click)="confirm()" [disabled]="busy() || !batch.applicable_invoices">
+              {{ batch.applicable_invoices === 1 ? 'Aplicar 1 factura' : 'Aplicar ' + batch.applicable_invoices + ' facturas' }}
+            </button>
+          }
+        </footer>
       }
     </section>
-    <footer>
-      <button class="button primary" type="button" (click)="confirm()" [disabled]="busy() || !batch.applicable_invoices">
-        {{ batch.applicable_invoices === 1 ? 'Aplicar 1 factura' : 'Aplicar ' + batch.applicable_invoices + ' facturas' }}
-      </button>
-    </footer>
   }
 </dialog>

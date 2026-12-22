@@ -146,7 +146,7 @@
               <button class="button secondary filter-toggle" type="button" (click)="toggleMasterColumnFilters()"
                 [attr.aria-pressed]="showMasterColumnFilters()" [disabled]="loading() || !rows().length || sheet?.saving()"
                 title="Ctrl + Shift + L" aria-keyshortcuts="Control+Shift+L"><app-icon name="filter" /> Filtros de columna</button>
-              <button class="button secondary" type="button" popovertarget="master-saved-views" title="Guardar y recuperar filtros, orden y anchos de este master"><app-icon name="grid" /> Mis vistas</button>
+              <button class="button secondary" type="button" popovertarget="master-saved-views" title="Guardar y recuperar filtros, orden, anchos y columnas de este master"><app-icon name="grid" /> Mis vistas</button>
               <div class="saved-master-views" id="master-saved-views" popover="auto" #savedViewMenu aria-label="Mis vistas de este master">
                 <header><strong>Mis vistas</strong><button class="icon-button" type="button" aria-label="Cerrar vistas" (click)="savedViewMenu.hidePopover()">×</button></header>
                 <button class="saved-view-original" type="button" (click)="savedViewMenu.hidePopover(); originalView()"><app-icon name="refresh"/> Vista original</button>
@@ -159,7 +159,7 @@
                   <input id="saved-view-name" maxlength="36" placeholder="Ej. Llegadas de hoy" [value]="viewName()" (input)="viewName.set($any($event.target).value)" />
                   <button type="submit" class="button primary" [disabled]="!viewName().trim()">Guardar vista</button>
                 </form>
-                <small>Solo en este navegador y para este master.</small>
+                <small>Incluye columnas fijas y ocultas. Solo en este navegador y para este master.</small>
               </div>
               <button class="button subtle" type="button" (click)="filtersVisible.set(!filtersVisible())"
                 [attr.aria-expanded]="filtersVisible()" aria-controls="master-filters">Filtros generales</button>
@@ -339,6 +339,8 @@
                   [showColumnFilters]="showMasterColumnFilters()"
                   [columnFilters]="masterColumnFilters()"
                   [columnWidths]="masterColumnWidths()"
+                  [columnView]="columnView()" (columnViewChange)="setColumnView($event)"
+                  [historyAvailable]="!demo()"
                   [restoreCursor]="restoreMasterCursor()"
                   [readOnly]="!canEditSheet()"
                   [readOnlyReason]="readOnlyReason()"

@@ -2444,3 +2444,86 @@ test("enterprise Ctrl H replaces literal text and never changes a reference", as
   await page.keyboard.press("Control+z");
   await expect(cell(page,0,"origin")).toHaveText(ref+" (literal)");
 });
+
+test("TSM column preferences keep the original letters, freeze both headers and respect each owner", async ({page}) => {
+  await mock(page, {role: "SUPER_ADMIN", mixed: true, profiles: true, collapsed: true, count: 60});
+  const viewport = page.locator(".sheet-scroll");
+  const reference = cell(page, 0, "reference_raw");
+  await expect(reference).not.toHaveClass(/fixed-column/);
+  await reference.click();
+  await page.locator(".column-letters th").filter({hasText: /^D$/}).click({button:"right"});
+  await page.getByRole("button",{name:"Fijar columna", exact:true}).click();
+  await expect(reference).toHaveClass(/fixed-column/);
+  await expect(page.locator(".cell-address")).toHaveText("D1");
+  const initial = await reference.boundingBox();
+  await viewport.evaluate(el => { el.scrollLeft = 1735; });
+  await expect.poll(async () => (await reference.boundingBox())!.x).toBeCloseTo(initial!.x, 0);
+  const heads = page.locator("thead th.fixed-column");
+  await expect(heads).toHaveCount(2);
+  for (const head of await heads.all()) expect((await head.boundingBox())!.x).toBeCloseTo(initial!.x, 0);
+  await page.keyboard.press("ArrowRight");
+  await expect(cell(page,0,"master.sec")).toBeFocused();
+  await expect.poll(async () => (await cell(page,0,"master.sec").boundingBox())!.x).toBeGreaterThanOrEqual(initial!.x+initial!.width-1);
+  const chooser = page.getByRole("button",{name:"Organizar columnas", exact:true});
+  await chooser.click();
+  await page.getByRole("checkbox",{name:"Mostrar Owner", exact:true}).uncheck();
+  await page.getByRole("button",{name:"Listo",exact:true}).click();
+  await expect(cell(page,0,"master.owner")).toHaveCount(0);
+  await cell(page,0,"master.sec").click();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".cell-address")).toHaveText("E1");
+  const tabs = page.getByRole("navigation",{name:"Cambiar de master"});
+  await tabs.getByRole("button",{name:"Integrante 2",exact:true}).click();
+  await expect(cell(page,0,"master.owner")).toBeVisible();
+  await expect(reference).not.toHaveClass(/fixed-column/);
+  await tabs.getByRole("button",{name:"Analista de prueba",exact:true}).click();
+  await expect(reference).toHaveClass(/fixed-column/);
+  await expect(cell(page,0,"master.owner")).toHaveCount(0);
+  await chooser.click();
+  await page.getByRole("button",{name:"Restaurar columnas"}).click();
+  await expect(cell(page,0,"master.owner")).toBeVisible();
+  await expect(reference).not.toHaveClass(/fixed-column/);
+});
+
+test("TSM hidden fields survive save, restore and a visible-only paste", async ({page}) => {
+  const requests = await mock(page, {profiles: true, collapsed:true});
+  await page.getByRole("button",{name:"Organizar columnas"}).click();
+  const panel = page.locator("#column-chooser");
+  const origin = masterLayouts.DENI.fields.find((c:any) => c.key === "origin");
+  await panel.getByRole("checkbox",{name:"Mostrar "+origin.label,exact:true}).uncheck();
+  await panel.getByRole("button",{name:"Listo"}).click();
+  await page.getByRole("button",{name:"Mis vistas",exact:true}).click();
+  await page.getByLabel("Guardar filtros, orden y anchos actuales").fill("Sin origen");
+  await page.getByRole("button",{name:"Guardar vista",exact:true}).click();
+  await page.getByRole("button",{name:"Vista original",exact:true}).click();
+  await expect(cell(page,0,"origin")).toBeVisible();
+  await page.getByRole("button",{name:"Mis vistas",exact:true}).click();
+  await page.getByRole("button",{name:"Sin origen",exact:true}).click();
+  await expect(cell(page,0,"origin")).toHaveCount(0);
+  await pasteCells(page,0,"sender","Uno\tDos");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  const change = requests.find(req => req.method === "PATCH")!;
+  expect(change.body).toMatchObject({sender:"Uno"});
+  expect(change.body).not.toHaveProperty("origin");
+});
+
+test("TSM cell history is scoped to a field and returns focus after reading changes", async ({page}) => {
+  await mock(page, {profiles:true, collapsed:true});
+  await page.route("**/api/v1/shipments/*/cell-history?**", route => {
+    expect(new URL(route.request().url()).searchParams.get("field")).toBe("origin");
+    return route.fulfill({json:{has_more:false,items:[{id:"a", actor:"Operaciones", occurred_at:"2026-10-20T11:20:30Z",
+      created:false, before:"Laredo", after:"Monterrey", before_fill:null, after_fill:"#00b0f0"}]}});
+  });
+  const origin = cell(page,0,"origin");
+  await origin.click({button:"right"});
+  await page.getByRole("menuitem",{name:"Historial de celda"}).click();
+  const dialog = page.getByRole("dialog",{name:"Historial de celda"});
+  await expect(dialog).toContainText("Operaciones");
+  await expect(dialog).toContainText("Laredo");
+  await expect(dialog).toContainText("Monterrey");
+  await expect(dialog).toContainText("#00b0f0");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(origin).toBeFocused();
+});

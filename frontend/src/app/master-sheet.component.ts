@@ -11,6 +11,7 @@ import {
   inject,
   input,
   linkedSignal,
+  model,
   output,
   signal,
   untracked,
@@ -30,6 +31,9 @@ import { nextSortDirection, SortDirection, SortHeaderComponent, TableOrder } fro
 import { InspectorMode, SheetEntry, SheetInspectorComponent } from "./sheet-inspector.component";
 import { WorkbookSheetRow } from "./master-workbook";
 import { ColumnFormats, ColumnColors, FormatArea, contrastText, isColor, loadColumnFormats, resolveHeader, saveColumnFormats } from "./master-column-format";
+
+import { ColumnView, originalColumns } from "./master-column-view";
+import { CellHistoryComponent, CellHistoryTarget } from "./cell-history.component";
 
 type Column = MasterField;
 type SavedRow = Shipment | (WorkbookSheetRow & { id: string });
@@ -109,7 +113,7 @@ const ROW_OVERSCAN = 6;
 @Component({
   selector: "master-sheet",
   standalone: true,
-  imports: [IconComponent, AutoDismissDirective, SheetInspectorComponent, SortHeaderComponent, ColumnValueFilterComponent, ColumnResizeHandleComponent],
+  imports: [IconComponent, CellHistoryComponent, AutoDismissDirective, SheetInspectorComponent, SortHeaderComponent, ColumnValueFilterComponent, ColumnResizeHandleComponent],
   templateUrl: "./master-sheet.component.html",
 })
 export class MasterSheetComponent implements OnDestroy {
@@ -303,7 +307,7 @@ export class MasterSheetComponent implements OnDestroy {
   readonly savedRows = computed(() => {
     const rows = this.sourceRows();
     const selected = this.columnFilters();
-    const filters = this.columns().flatMap(column => {
+    const filters = this.allColumns().flatMap(column => {
       const values = selected[column.key];
       return values?.length ? [{ column, values: new Set(values) }] : [];
     });
@@ -402,21 +406,26 @@ export class MasterSheetComponent implements OnDestroy {
     if (!this.ensureSpace(row)) return;
     this.pick(row, Math.max(0, this.columns().findIndex(c => c.key === "reference_raw")));
   }
-  readonly active = linkedSignal<SheetRow[], Position>({
-    source: this.rows,
-    computation: (rows, previous) => {
-      if (!previous) return { row: 0, col: 0 };
-      const { row, col } = previous.value;
-      const id = previous.source[row]?.id;
-      if (id && rows[row]?.id === id) return previous.value;
-      return { row: Math.max(0, rows.findIndex(item => item.id === id)), col };
+  private readonly gridSource = computed(() => ({rows: this.rows(), columns: this.columns()}));
+  readonly active = linkedSignal<{ rows: SheetRow[]; columns: Column[] }, Position>({
+    source: this.gridSource,
+    computation: ({rows, columns}, previous) => {
+      if (!previous) return {row: 0, col: 0};
+      const {row, col} = previous.value;
+      const id = previous.source.rows[row]?.id;
+      const field = previous.source.columns[col]?.key;
+      const next = columns.findIndex(item => item.key === field);
+      return {
+        row: id && rows[row]?.id === id ? row : Math.max(0, rows.findIndex(item => item.id === id)),
+        col: next >= 0 ? next : Math.min(col, columns.length - 1),
+      };
     },
   });
-  readonly anchor = linkedSignal<SheetRow[], Position>({
-    source: this.rows,
-    computation: (rows, previous) => {
-      if (previous && rows.length >= previous.source.length && previous.source.every((row, index) => row.id === rows[index].id))
-        return previous.value;
+  readonly anchor = linkedSignal<{ rows: SheetRow[]; columns: Column[] }, Position>({
+    source: this.gridSource,
+    computation: ({rows, columns}, previous) => {
+      if (previous && columns === previous.source.columns && rows.length >= previous.source.rows.length
+          && previous.source.rows.every((row, index) => row.id === rows[index].id)) return previous.value;
       return untracked(this.active);
     },
   });
@@ -633,6 +642,7 @@ export class MasterSheetComponent implements OnDestroy {
       const viewport = this.viewport().nativeElement;
       const measure = () => {
         this.viewportHeight.set(viewport.clientHeight);
+        this.viewportWidth.set(viewport.clientWidth);
         // Fill unused screen space on short sheets. On long sheets a scroll
         // to the bottom should still reveal the last saved shipment.
         this.fillScreen();
@@ -696,7 +706,7 @@ export class MasterSheetComponent implements OnDestroy {
   readonly operations = OPERATIONS;
   readonly operationCodes = Object.keys(OPERATIONS);
   private supplierNames = computed(() => new Map(this.suppliers().map(s => [s.id, s.legal_name])));
-  readonly columns = computed<Column[]>(() => this.layout()?.fields ?? [
+  readonly allColumns = computed<Column[]>(() => this.layout()?.fields ?? [
     { key: "reference_raw", label: "Referencia", width: 265, kind: "text", max: 160 },
     { key: "status", label: "Estado", width: 144, kind: "status", max: 100 },
     { key: "business_unit", label: "BU", width: 75, kind: "unit" },
@@ -748,6 +758,87 @@ export class MasterSheetComponent implements OnDestroy {
       max: 10000,
     },
   ]);
+  readonly columnView = model<ColumnView>(originalColumns);
+  readonly columnQuery = signal("");
+  readonly columnList = computed(() => {
+    const search = this.searchKey(this.columnQuery().trim());
+    return this.allColumns().filter(c => !search ||
+      this.searchKey([c.source_column, c.label, FIELD_NAMES[c.key]].join(" ")).includes(search));
+  });
+  readonly columns = computed(() => {
+    const {hidden, pinned} = this.columnView(), fields = this.allColumns();
+    if (!hidden.length && !pinned.length) return fields;
+    const visible = fields.filter(c => !hidden.includes(c.key));
+    return [...visible.filter(c => pinned.includes(c.key)), ...visible.filter(c => !pinned.includes(c.key))];
+  });
+  private readonly viewportWidth = signal(0);
+  readonly pinnedLeft = computed(() => {
+    const offsets: number[] = [];
+    let left = 44;
+    // Leave enough space to edit and scroll to the remaining columns on small screens.
+    for (const field of this.columns()) {
+      if (!this.columnView().pinned.includes(field.key) ||
+          left + this.columnWidth(field) > this.viewportWidth() - 220) break;
+      offsets.push(left);
+      left += this.columnWidth(field);
+    }
+    return offsets;
+  });
+  private changeColumns(next: ColumnView, refocus = false) {
+    if (this.saving() || !this.commit()) return;
+    this.cellCut = undefined;
+    this.cutRows.set(null);
+    this.explicitRowAnchor = undefined;
+    this.columnView.set(next);
+    if (refocus) this.formatPanel()?.nativeElement.hidePopover();
+    this.focus(false, !refocus);
+  }
+  togglePinned(field: Column, refocus = false) {
+    const {hidden, pinned} = this.columnView();
+    const remove = pinned.includes(field.key);
+    if (!remove) {
+      const width = this.allColumns().reduce((sum, col) =>
+        sum + (col.key === field.key || pinned.includes(col.key) ? this.columnWidth(col) : 0), 44);
+      if (width > this.viewportWidth() - 220) {
+        this.warn("Falta espacio para fijar esta columna. Reduce su ancho o libera otra columna.");
+        return;
+      }
+    }
+    this.changeColumns({hidden: hidden.filter(k => k !== field.key),
+      pinned: remove ? pinned.filter(k => k !== field.key) : [...pinned, field.key]}, refocus);
+  }
+  toggleHidden(field: Column, refocus = false) {
+    const {hidden, pinned} = this.columnView();
+    const show = hidden.includes(field.key);
+    if (!show && this.columns().length === 1) return;
+    if (!show && (!this.commit() || Object.values(this.pendingDrafts()).some(patch =>
+        field.key in patch || CELL_FILL_PREFIX + field.key in patch))) {
+      this.warn("Guarda o revisa los cambios de esta columna antes de ocultarla.");
+      return;
+    }
+    this.changeColumns({hidden: show ? hidden.filter(k => k !== field.key) : [...hidden, field.key],
+      pinned: pinned.filter(k => k !== field.key)}, refocus);
+  }
+  revealColumns(keys: string[]) {
+    const {hidden, pinned} = this.columnView();
+    if (hidden.some(key => keys.includes(key))) {
+      this.cellCut = undefined;
+      this.columnView.set({hidden: hidden.filter(k => !keys.includes(k)), pinned});
+    }
+  }
+  resetColumnView() { this.changeColumns(originalColumns); }
+  readonly historyAvailable = input(false);
+  readonly historyTarget = signal<CellHistoryTarget | null>(null);
+  showCellHistory() {
+    const row = this.currentRow(), field = this.activeColumn();
+    if (!this.historyAvailable() || !row || this.isNew(row) || "values" in row || !this.commit()) return;
+    this.toolsOpen.set(false);
+    this.historyTarget.set({id: row.id, label: field.label, key: field.key,
+      address: this.address(), reference: row.reference_raw ?? "", pending: this.isDirty(row, field),
+      format: (value, literal) => this.formatValue(value, field, literal)});
+  }
+  closeCellHistory() { this.historyTarget.set(null); this.focus(); }
+
   readonly filterableColumns = computed(() => this.columns().map(column => ({
     column, choices: () => this.filterOptions(column),
   })));
@@ -780,7 +871,7 @@ export class MasterSheetComponent implements OnDestroy {
   });
   readonly inspector = signal<InspectorMode | null>(null);
   private readonly inspectorPanel = viewChild(SheetInspectorComponent);
-  readonly appliedFilters = computed(() => this.columns().flatMap(column => {
+  readonly appliedFilters = computed(() => this.allColumns().flatMap(column => {
     const values = this.columnFilters()[column.key];
     if (!values?.length) return [];
     return [{ column, label: values.length > 1 ? values.length + " valores" : values[0] || "(En blanco)" }];
@@ -792,22 +883,26 @@ export class MasterSheetComponent implements OnDestroy {
       .map(([key]) => key === "reference_year" ? "master.year" : key);
   }
   readonly incompleteRows = computed(() => {
-    const fields = this.columns();
-    return this.slots().flatMap(slot => {
-      const missing = this.requiredFields(slot);
-      if (!missing.length) return [];
-      const col = fields.findIndex(field => missing.includes(field.key));
-      return [{ slot, col: Math.max(0, col) }];
-    });
+    const index = this.slotIndex(), slots = this.slots();
+    return Object.keys(this.pendingDrafts()).flatMap(id => {
+      const position = index.get(id);
+      if (position === undefined) return [];
+      const slot = slots[position], missing = this.requiredFields(slot);
+      return missing.length ? [{slot, missing, position}] : [];
+    }).sort((a, b) => a.position - b.position);
   });
   completeNext() {
     if (!this.commit()) return;
     const first = this.incompleteRows()[0];
-    if (first) this.pick(this.rows().indexOf(first.slot), first.col);
+    if (first) {
+      const missing = first.missing;
+      this.revealColumns(missing);
+      this.pick(this.rows().indexOf(first.slot), Math.max(0, this.columns().findIndex(c => missing.includes(c.key))));
+    }
   }
   private inspectRow(record: SheetRow, row: number, changes: boolean): SheetEntry[] {
     const columns = this.columns();
-    const referenceColumn = columns.find(column => column.key === this.referenceKey());
+    const referenceColumn = this.allColumns().find(column => column.key === this.referenceKey());
     const reference = (referenceColumn && this.display(record, referenceColumn))
       || (this.isNew(record) ? "Nueva fila" : "Sin referencia");
     const missing = this.requiredFields(record);
@@ -847,6 +942,8 @@ export class MasterSheetComponent implements OnDestroy {
     if (!this.commit()) return;
     this.toolsOpen.set(false);
     if (this.inspector() === mode) return this.closeInspector();
+    if (mode === "changes") this.revealColumns(Object.values(this.pendingDrafts())
+      .flatMap(patch => Object.keys(patch).map(key => key.replace(/^cell_fills\./, ""))));
     this.inspector.set(mode);
     this.changeDetector.detectChanges();
     this.inspectorPanel()?.focusSearch();
@@ -897,6 +994,7 @@ export class MasterSheetComponent implements OnDestroy {
   }
   letter(index: number): string {
     if (this.columns()[index]?.source_column) return this.columns()[index].source_column!;
+    index = this.allColumns().indexOf(this.columns()[index]);
     let label = "";
     for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) label = String.fromCharCode(65 + (n - 1) % 26) + label;
     return label;
@@ -1049,6 +1147,7 @@ export class MasterSheetComponent implements OnDestroy {
     } catch { /* Ignore stale or unavailable preferences. */ }
   }
   focusReference(id: string): boolean {
+    this.revealColumns(["reference_raw"]);
     const row = this.rows().findIndex(item => item.id === id);
     const col = this.columns().findIndex(item => item.key === "reference_raw");
     if (row < 0 || col < 0) return false;
@@ -1057,8 +1156,7 @@ export class MasterSheetComponent implements OnDestroy {
   }
   private focus(immediate = false, preserveFocus = false): void {
     // Coalesce key repeats into one layout pass. Scroll only the sheet, accounting
-    // for the sticky headers and row numbers. Data columns all scroll together;
-    // focusing a cell must never scroll the document or hide it behind the gutter.
+    // for the sticky headers, row numbers and optional fixed columns.
     cancelAnimationFrame(this.focusFrame);
     const reveal = () => {
       const { row, col } = this.active();
@@ -1070,13 +1168,17 @@ export class MasterSheetComponent implements OnDestroy {
       const target = cell.getBoundingClientRect();
       const headers = host.querySelector("thead")!.getBoundingClientRect().height;
       const rowNumbers = host.querySelector<HTMLElement>("tbody .row-number");
-      const left = Math.max(box.left, rowNumbers?.getBoundingClientRect().right ?? box.left) + 2;
+      const fixed = this.pinnedLeft().length;
+      const edge = fixed ? host.querySelector<HTMLElement>("thead .column-letters .last-fixed") : rowNumbers;
+      const left = Math.max(box.left, edge?.getBoundingClientRect().right ?? box.left) + 2;
       const right = box.left + viewport.clientWidth - 2;
       const top = box.top + headers + 2;
       const bottom = box.top + viewport.clientHeight - 2;
-      if (target.width > right - left) viewport.scrollLeft += target.left - left;
-      else if (target.left < left) viewport.scrollLeft -= left - target.left;
-      else if (target.right > right) viewport.scrollLeft += target.right - right;
+      if (col >= fixed) {
+        if (target.width > right - left) viewport.scrollLeft += target.left - left;
+        else if (target.left < left) viewport.scrollLeft -= left - target.left;
+        else if (target.right > right) viewport.scrollLeft += target.right - right;
+      }
       if (target.height > bottom - top) viewport.scrollTop += target.top - top;
       else if (target.top < top) viewport.scrollTop -= top - target.top;
       else if (target.bottom > bottom) viewport.scrollTop += target.bottom - bottom;
@@ -1148,7 +1250,10 @@ export class MasterSheetComponent implements OnDestroy {
     return {top: Math.min(a.row,b.row), bottom: Math.max(a.row,b.row),
       left: Math.min(a.col,b.col), right: Math.max(a.col,b.col)};
   }
+  private explicitRowAnchor?: Position;
   private fullRows(range = this.selectionBounds()): boolean {
+    // Covering only visible cells must never cut or move hidden data implicitly.
+    if (this.columnView().hidden.length && this.explicitRowAnchor !== this.anchor()) return false;
     return range.left === 0 && range.right === this.columns().length - 1;
   }
   showRowMenu(event: MouseEvent, row: number) {
@@ -1984,7 +2089,9 @@ export class MasterSheetComponent implements OnDestroy {
   }
   selectRow(row: number, extend = false) {
     const prior = extend && this.fullRows() ? this.anchor().row : row;
-    this.selectBlock({row, col: 0}, {row:prior, col: this.columns().length - 1});
+    const anchor = {row:prior, col: this.columns().length - 1};
+    this.selectBlock({row, col: 0}, anchor);
+    this.explicitRowAnchor = anchor;
   }
   selectColumn(col: number) {
     this.selectBlock({row: 0, col}, {row: Math.max(0, this.usedLength() - 1), col});
@@ -2337,7 +2444,7 @@ export class MasterSheetComponent implements OnDestroy {
   // Undoing an existing cell is another version-checked edit, not a database rollback.
   // Alta/estructura are intentionally not undone by deleting persisted records.
   private rebaseHistory(changes: { before: Shipment; after: Shipment; patch: RowPatch }[]): void {
-    const columns = new Map(this.columns().map(column => [column.key, column]));
+    const columns = new Map(this.allColumns().map(column => [column.key, column]));
     const stored = (row: Shipment, key: string): string | null => {
       if (key.startsWith(CELL_FILL_PREFIX)) return row.cell_fills?.[key.slice(CELL_FILL_PREFIX.length)] ?? null;
       const column = columns.get(key);
@@ -2398,7 +2505,7 @@ export class MasterSheetComponent implements OnDestroy {
       const patch = drafts[slot.id];
       if (!patch || !this.canAppend() || this.blocked().has(slot.id)) continue;
       const values = { ...newRowDefaults(patch, this.businessUnits()), ...patch };
-      if (this.layout() && !("master.owner" in patch) && this.columns().some(c => c.key === "master.owner"))
+      if (this.layout() && !("master.owner" in patch) && this.allColumns().some(c => c.key === "master.owner"))
         values["master.owner"] = this.prefilledValue(slot, "master.owner");
       if (missingFields(values).length) continue;
       if (creation.size >= MAX_CREATE_PER_CYCLE) break;
@@ -2579,11 +2686,11 @@ export class MasterSheetComponent implements OnDestroy {
     const safe = (value: string) =>
       this.quote(/^[=+@\-\t\r]/.test(value) ? "'" + value : value, ",");
     const lines = [
-      this.columns()
+      this.allColumns()
         .map((c) => safe(c.label))
         .join(","),
       ...this.rows().filter(row => !this.isNew(row) || this.pendingDrafts()[row.id]).map((row) =>
-        this.columns()
+        this.allColumns()
           .map((c) => safe(this.display(row, c)))
           .join(","),
       ),

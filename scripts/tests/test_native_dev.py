@@ -29,6 +29,18 @@ class NativeTests(unittest.TestCase):
         self.app.server(0, handler)
         return self.app.servers[-1][0]
 
+    def test_foundry_key_is_forwarded_only_to_the_backend(self):
+        with patch.dict(native.os.environ, {"FOUNDRY_API_KEY": "synthetic-key"}):
+            instance = native.Native(self.root)
+        self.addCleanup(instance.cleanup)
+        self.assertNotIn("FOUNDRY_API_KEY", instance.core.env)
+        self.assertIn("synthetic-key", instance.core.secrets)
+        with patch.object(native.subprocess, "Popen") as popen:
+            instance.spawn("api", ["api"], self.root)
+            self.assertEqual(popen.call_args.kwargs["env"]["FOUNDRY_API_KEY"], "synthetic-key")
+            instance.spawn("frontend", ["frontend"], self.root)
+            self.assertNotIn("FOUNDRY_API_KEY", popen.call_args.kwargs["env"])
+
     def test_demo_only_serves_configuration_and_health(self):
         server = self.server(native.DemoHandler)
         origin = f"http://127.0.0.1:{server.server_port}"

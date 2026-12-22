@@ -67,7 +67,7 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   readonly referenceError = signal("");
   readonly selectedAlertOwner = signal<Owner | null>(null);
   readonly masterAlerts = computed(() => groupReferenceAlerts(this.referenceEntries() ?? []));
-  readonly emptyAlerts: MasterReferenceAlerts = { rows: [], duplicates: 0, formats: 0 };
+  readonly emptyAlerts: MasterReferenceAlerts = { rows: [], duplicates: 0, formats: 0, dates: 0 };
   readonly number = new Intl.NumberFormat("es-MX");
   data = signal<Overview | null>(null);
   error = signal("");

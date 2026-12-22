@@ -236,3 +236,31 @@
   .workspace.master-workspace .master-toolbar .master-selector select { width: 130px; }
   .workspace.master-workspace .master-quick-search { min-width: 130px; }
 }
+
+/* The pinned area is opt-in. Both header rows share the same offsets as the body. */
+.workspace.master-workspace .spreadsheet td.fixed-column { position: sticky; z-index: 2; background-color: #fff; }
+.workspace.master-workspace .spreadsheet thead th.fixed-column { z-index: 5; }
+.workspace.master-workspace .spreadsheet .last-fixed { border-right: 2px solid #829ec5; }
+.column-chooser {
+  position: fixed; inset: 14vh 4vw auto auto; margin: 0; width: min(380px, 94vw); overflow: auto;
+  max-height: 82dvh; border-radius: 12px; border: 1px solid #ccdaec; background: white; color: #203b60;
+  padding: 14px; box-shadow: 0 10px 34px #142e5433; font-size: 13px;
+}
+.column-chooser header, .column-chooser footer, .column-choices > div, .column-choices label, .column-quick-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.column-chooser header { font-size: 15px; }
+.column-chooser input[type=search] { width: 100%; margin-block: 10px; }
+.column-choices { max-height: 49dvh; overflow-y: auto; scrollbar-width: thin; }
+.column-choices > div { padding: 5px 6px; border-bottom: 1px solid #e6edf6; }
+.column-choices > div:hover { background: #f5f8fe; }
+.column-choices label { flex-direction: row; flex: 1; font-size: 13px; color: #1d385e; cursor: pointer; justify-content: flex-start; }
+.column-choices input[type=checkbox] { min-height: 0; min-width: 0; width: 16px; height: 16px; accent-color: #2657ba; flex: none; }
+.column-choices small { color: #526889; width: 21px; flex: none; }
+.column-choices button, .column-quick-actions button {
+  padding: 6px 10px; background: #fff; border-radius: 6px; font-size: 12px; color: #245397; border: 1px solid #d2dff0;
+}
+.column-choices button[aria-pressed=true], .column-quick-actions button:hover { color: #164da8; background: #e7efff; border-color: #b6cdf5; }
+.column-chooser footer, .column-quick-actions { margin-top: 12px; }
+.column-quick-actions button { flex: 1; }
+@media(max-width: 1280px) { .sheet-column-format-trigger span { display: none; } }

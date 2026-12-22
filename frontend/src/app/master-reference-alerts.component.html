@@ -12,6 +12,9 @@
         <button type="button" [attr.aria-pressed]="filter() === 'all'" (click)="setFilter('all')">Todos <strong>{{ number.format(alerts().rows.length) }}</strong></button>
         <button class="duplicate-tab" type="button" [attr.aria-pressed]="filter() === 'duplicate'" (click)="setFilter('duplicate')"><span class="alert-dot"></span>Duplicadas <strong>{{ number.format(alerts().duplicates) }}</strong></button>
         <button class="format-tab" type="button" [attr.aria-pressed]="filter() === 'format'" (click)="setFilter('format')"><span class="alert-dot"></span>Formato <strong>{{ number.format(alerts().formats) }}</strong></button>
+        @if (alerts().dates) {
+          <button type="button" [attr.aria-pressed]="filter() === 'dates'" (click)="setFilter('dates')">Fechas <strong>{{ number.format(alerts().dates) }}</strong></button>
+        }
       </div>
       <label class="alert-search"><app-icon name="search" /><input #searchField type="search" placeholder="Buscar referencia o SEC" aria-label="Buscar referencia o SEC" [value]="query()" (input)="search(searchField.value)" /></label>
     </div>
@@ -39,6 +42,12 @@
                 @if (alert.issue.duplicate) {
                   <div class="alert-reason duplicate-reason"><span class="alert-type">Duplicada</span><p>{{ alert.issue.duplicateMessage }}</p></div>
                 }
+                @if (alert.issue.dates.length) {
+                  <div class="alert-reason format-reason">
+                    <span class="alert-type">Fechas por revisar</span>
+                    @for (reason of alert.issue.dates; track reason) { <p>{{ reason }}</p> }
+                  </div>
+                }
                 @if (alert.issue.format.length) {
                   <div class="alert-reason format-reason">
                     <span class="alert-type">Formato por revisar</span>
@@ -54,7 +63,7 @@
       </table>
     </div>
   } @else {
-    <div class="alert-clean"><app-icon name="check" /><h3>Sin avisos</h3><p>No se encontraron referencias repetidas ni fuera de la nomenclatura vigente.</p></div>
+    <div class="alert-clean"><app-icon name="check" /><h3>Sin avisos</h3><p>Sin duplicados ni problemas de formato o secuencia de fechas en las referencias revisadas.</p></div>
   }
   <footer class="alert-footer">
     @if (alerts().rows.length) {

@@ -113,6 +113,8 @@ def control_request(state_path, action, *, token=None):
 class Native:
     def __init__(self, root=ROOT):
         self.core = Launcher(root)
+        self.api_secrets = {}
+        self.take_foundry_key(self.core.env)
         self.core.load_secrets(self.core.root / ".env.native")
         self.root = self.core.root
         self.state = self.core.data / "native.json"
@@ -124,6 +126,15 @@ class Native:
         self.mode = "database"
         self.is_ready = False
         self.database_path = None
+
+    def take_foundry_key(self, values):
+        # Keep the API key out of Angular, npm, migration and install subprocesses.
+        for name in list(values):
+            if name.upper() == "FOUNDRY_API_KEY":
+                key = values.pop(name)
+                if key:
+                    self.core.secrets.append(key)
+                    self.api_secrets["FOUNDRY_API_KEY"] = key
 
     def frontend(self, args):
         node = shutil.which("node")
@@ -278,6 +289,7 @@ class Native:
                 for key, value in json.loads(raw).items()
                 if value not in (None, "")
             }
+        self.take_foundry_key(values)
         if values.get("APP_ENV", "development") != "development":
             raise LocalError(
                 "El lanzador nativo solo admite APP_ENV=development en .env.native."
@@ -383,7 +395,7 @@ class Native:
         process = subprocess.Popen(
             command,
             cwd=cwd,
-            env=self.core.env,
+            env={**self.core.env, **self.api_secrets} if name == "api" else self.core.env,
             stdout=output,
             stderr=subprocess.STDOUT,
             **options,

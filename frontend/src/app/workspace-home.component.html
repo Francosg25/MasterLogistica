@@ -42,7 +42,7 @@
                 [class.is-clear]="referenceEntries() !== null && !alerts.rows.length"
                 [disabled]="referenceEntries() === null"
                 [attr.aria-label]="referenceEntries() === null ? 'Avisos de ' + owner.display_name + ' no disponibles' : 'Ver avisos de ' + owner.display_name + ': ' + number.format(alerts.rows.length)"
-                [title]="referenceEntries() === null ? (referenceLoading() ? 'Consultando avisos' : 'No se pudieron consultar los avisos') : number.format(alerts.duplicates) + ' filas duplicadas · ' + number.format(alerts.formats) + ' con formato por revisar'"
+                [title]="referenceEntries() === null ? (referenceLoading() ? 'Consultando avisos' : 'No se pudieron consultar los avisos') : number.format(alerts.duplicates) + ' filas duplicadas · ' + number.format(alerts.formats) + ' con formato por revisar · ' + number.format(alerts.dates) + ' con fechas por revisar'"
                 (click)="openAlerts(owner)">
                 @if (referenceEntries() === null) { <span>{{ referenceLoading() ? '…' : '—' }}</span> }
                 @else { <app-icon [name]="alerts.rows.length ? 'warning' : 'check'" /><strong>{{ number.format(alerts.rows.length) }}</strong><span>{{ alerts.rows.length === 1 ? 'aviso' : 'avisos' }}</span> }

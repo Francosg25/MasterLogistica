@@ -21,6 +21,7 @@ from app.auth import (
 from app.catalogs import COMPANY_CODES
 from app.db import get_session
 from app.locking import lock_rows, lock_transaction
+from app.master_audit import cell_history, date_warnings
 from app.master_layouts import LAYOUTS, layout_code, merge_cell_fills, merge_master_data
 from app.master_sequences import positive_sequence
 from app.models import (
@@ -557,6 +558,13 @@ def master_reference_entries(session, user):
             User.display_name.label("master"),
             Shipment.reference_raw,
             Shipment.master_data,
+            Shipment.ship_date,
+            Shipment.delivery_date,
+            Shipment.eta,
+            Shipment.actual_arrival_port,
+            Shipment.actual_departure_port,
+            Shipment.etd_origin_port,
+            Shipment.eta_arrival_port,
             Shipment.reference_sequence,
             MASTER_EXCEL["excel_values"].label("excel_values"),
             MASTER_EXCEL["filename"].as_string().label("filename"),
@@ -581,6 +589,7 @@ def master_reference_entries(session, user):
                 "id": item["id"],
                 "owner_id": item["owner_id"],
                 "master": item["master"],
+                "date_issues": date_warnings(item, excel),
                 "reference": str(raw),
                 "sec": str(sec) if sec is not None else None,
                 "filename": item["filename"],
@@ -1251,6 +1260,27 @@ def apply_shipment_patch(shipment_id, data, request, session, user, *, commit_no
         shipment_id=row.id,
         commit_now=commit_now,
     )
+
+
+@router.get("/shipments/{shipment_id}/cell-history", tags=["Masters"])
+def shipment_cell_history(
+    shipment_id: UUID,
+    field: Annotated[str, Query(min_length=1, max_length=90)],
+    session: DB,
+    user: Actor,
+    limit: Limit = 25,
+    offset: Offset = 0,
+):
+    shipment = shipment_for(session, user, shipment_id)
+    owner = session.get(User, shipment.owner_id)
+    layout = LAYOUTS.get(layout_code(owner), {})
+    column = next((item for item in layout.get("fields", []) if item["key"] == field), None)
+    if not column:
+        raise HTTPException(422, "La columna no pertenece a este master.")
+    owner_name = (
+        layout.get("owner_name") if layout.get("code") == owner.display_name.upper() else None
+    ) or owner.display_name
+    return cell_history(session, shipment_id, column, owner_name, offset, limit)
 
 
 @router.get(

@@ -46,7 +46,10 @@ import {
   User,
 } from "./types";
 
+import { ColumnView, loadColumns, normalizeColumns, originalColumns, storeColumns } from "./master-column-view";
+
 interface MasterWorkView {
+  columns?: ColumnView;
   filters: Record<string, string>;
   columnFilters: Partial<Record<string, string[]>>;
   widths: Partial<Record<string, number>>;
@@ -360,11 +363,17 @@ export class AppComponent implements OnInit {
       (owner) => !this.logisticsOwners().some((item) => item.id === owner.id),
     ),
   );
+  readonly columnView = signal<ColumnView>(originalColumns);
+  setColumnView(view: ColumnView = originalColumns) {
+    const safe = normalizeColumns(this.masterLayout()?.fields ?? [], view);
+    this.columnView.set(safe);
+    if (!storeColumns(this.viewScope(), safe)) this.notice.set("Las columnas solo se conservarán durante esta sesión.");
+  }
   private readonly workViews = new Map<string, MasterWorkView>();
   readonly viewName = signal("");
   readonly savedViews = signal<{name: string; view: MasterWorkView}[]>([]);
   private currentWorkView(): MasterWorkView {
-    return {filters: this.filters.getRawValue(), columnFilters: this.masterColumnFilters(),
+    return {columns: this.columnView(), filters: this.filters.getRawValue(), columnFilters: this.masterColumnFilters(),
       widths: this.masterColumnWidths(), showFilters: this.showMasterColumnFilters()};
   }
   private namedViewKey() { return "masterlogistica.saved-views.v1:" + this.viewScope(); }
@@ -387,7 +396,7 @@ export class AppComponent implements OnInit {
     const name = this.viewName().trim().slice(0, 36);
     if (!name || this.loading() || this.sheet?.saving()) return;
     const views = this.savedViews();
-    if (views.some(item => item.name === name) && !window.confirm("¿Actualizar esta vista con los filtros y anchos actuales?")) return;
+    if (views.some(item => item.name === name) && !window.confirm("¿Actualizar esta vista con los filtros y columnas actuales?")) return;
     if (views.length >= 12 && !views.some(item => item.name === name)) {
       this.notice.set("Puedes guardar hasta 12 vistas por master. Elimina una vista anterior."); return;
     }
@@ -399,6 +408,7 @@ export class AppComponent implements OnInit {
     this.masterColumnFilters.set(view.columnFilters);
     this.masterColumnWidths.set(view.widths);
     this.showMasterColumnFilters.set(view.showFilters);
+    this.setColumnView(view.columns);
     await this.apply();
   }
   deleteNamedView(name: string) {
@@ -408,6 +418,7 @@ export class AppComponent implements OnInit {
     if (this.loading() || (this.sheet && !await this.sheet.canLeave())) return;
     this.filters.reset(); this.masterColumnWidths.set({}); this.masterColumnFilters.set({});
     this.showMasterColumnFilters.set(true);
+    this.setColumnView();
     await this.apply();
   }
   private viewScope(owner = this.masterOwner()) { return (this.demo() ? "demo" : this.user()?.id ?? "local") + ":" + owner; }
@@ -469,6 +480,7 @@ export class AppComponent implements OnInit {
       this.masterOwner.set(owner ?? "");
       this.readNamedViews();
       const view = this.workViews.get(this.viewScope(owner));
+      this.columnView.set(view?.columns ?? loadColumns(this.viewScope(owner), this.masterLayout()?.fields ?? []));
       if (view) {
         this.filters.patchValue(view.filters);
         this.masterColumnFilters.set(view.columnFilters);

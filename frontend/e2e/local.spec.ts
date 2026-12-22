@@ -42,6 +42,12 @@ test("local configuration creates and edits real records without corporate login
   await page.keyboard.type("27/10/2026");
   await page.keyboard.press("Enter");
   await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  await origin.click({button:"right"});
+  await page.getByRole("menuitem", {name:"Historial de celda"}).click();
+  const history = page.getByRole("dialog", {name:"Historial de celda"});
+  await expect(history).toContainText("Origen guardado en SQLite");
+  await expect(history).not.toContainText("Nota persistente de la API local");
+  await history.getByRole("button", {name:"Cerrar", exact:true}).click();
   // A fresh browser context has no localStorage/sessionStorage from the editing context.
   const context = await browser.newContext();
   const reopened = await context.newPage();

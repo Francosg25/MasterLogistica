@@ -4,7 +4,7 @@ import {
 import { IconComponent } from "./icon.component";
 import { MasterReferenceAlerts, ReferenceEntry } from "./reference-audit";
 
-type AlertFilter = "all" | "duplicate" | "format";
+type AlertFilter = "all" | "duplicate" | "format" | "dates";
 
 @Component({
   selector: "master-reference-alerts",
@@ -29,6 +29,7 @@ export class MasterReferenceAlertsComponent implements AfterViewInit {
     const filter = this.filter();
     return this.alerts().rows.filter(({ entry, issue }) => {
       if (filter === "duplicate" && !issue.duplicate) return false;
+      if (filter === "dates" && !issue.dates.length) return false;
       if (filter === "format" && !issue.format.length) return false;
       return !query || [entry.reference, entry.sec, entry.row, issue.message]
         .some(value => String(value ?? "").toLocaleLowerCase("es-MX").includes(query));

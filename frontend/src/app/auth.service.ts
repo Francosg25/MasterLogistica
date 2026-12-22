@@ -1,8 +1,5 @@
 import { Injectable } from "@angular/core";
-import {
-  InteractionRequiredAuthError,
-  PublicClientApplication,
-} from "@azure/msal-browser";
+import type { PublicClientApplication } from "@azure/msal-browser";
 import { AuthConfig } from "./types";
 
 @Injectable({ providedIn: "root" })
@@ -26,6 +23,8 @@ export class AuthService {
     if (this.config.auth_mode === "development") return true;
     const { enabled, authority, frontend_client_id, scope } = this.config;
     if (!enabled || !authority || !frontend_client_id || !scope) return false;
+    // The local pilot and offline preview do not need the Entra client bundle.
+    const { PublicClientApplication } = await import("@azure/msal-browser");
     this.scope = scope;
     this.client = new PublicClientApplication({
       auth: {
@@ -73,6 +72,7 @@ export class AuthService {
         await this.client.acquireTokenSilent({ account, scopes: [this.scope] })
       ).accessToken;
     } catch (error) {
+      const { InteractionRequiredAuthError } = await import("@azure/msal-browser");
       if (error instanceof InteractionRequiredAuthError) {
         await this.client.acquireTokenRedirect({
           account,
