@@ -12,6 +12,7 @@ import {
   signal,
   viewChild,
 } from "@angular/core";
+import { NgTemplateOutlet } from "@angular/common";
 import { FormBuilder, ReactiveFormsModule } from "@angular/forms";
 import { IconComponent, IconName } from "./icon.component";
 import { AutoDismissDirective } from "./auto-dismiss.directive";
@@ -61,7 +62,7 @@ interface MasterWorkView {
   selector: "app-root",
   standalone: true,
   imports: [
-    ReactiveFormsModule,
+    ReactiveFormsModule, NgTemplateOutlet,
     WorkspaceHomeComponent,
     CommandSearchComponent,
     IconComponent, AutoDismissDirective,
@@ -475,7 +476,7 @@ export class AppComponent implements OnInit {
     if (this.switchingMaster()) return;
     this.switchingMaster.set(true);
     try {
-      if (id) this.masterSelection.controls.owner_id.setValue(id);
+      if (id !== undefined) this.masterSelection.controls.owner_id.setValue(id);
       const selection = this.masterSelection.getRawValue();
       const owner = selection.owner_id;
       if (!await this.resetMaster()) return;

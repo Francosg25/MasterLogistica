@@ -1,3 +1,4 @@
+import { chooseOwner, ownerTabs, selectedOwner } from "./master-navigation";
 import { expect, test, Page } from "@playwright/test";
 import { demoCatalogs, demoShipments } from "../src/app/demo";
 import { readFileSync } from "node:fs";
@@ -62,8 +63,7 @@ test("customs appointments display and export Excel dates without losing notes",
 test("changing a profile flushes pending edits before opening the next master", async ({ page }) => {
   const requests = await mock(page, { role: "SUPER_ADMIN", mixed: true, profiles: true, collapsed: true });
   await pasteCells(page, 0, "master.vessel", "Buque sin guardar");
-  const owner = page.getByLabel("Responsable del master", { exact: true });
-  await owner.selectOption("owner-5");
+  await chooseOwner(page, "owner-5");
   await expect(cell(page, 0, "master.part_number")).toHaveCount(1);
   await expect(cell(page, 0, "master.vessel")).toHaveCount(0);
   await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
@@ -365,10 +365,8 @@ async function mock(
   const menu = page.getByRole("button", {name:"Abrir navegación",exact:true});
   if((page.viewportSize()?.width ?? 1000) <= 760) await menu.click();
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
-  const master = page.getByLabel("Responsable del master", { exact: true });
-  await expect(master).toBeVisible();
   if (!options.noMaster) {
-    if (await master.inputValue() !== "owner-1") await master.selectOption("owner-1");
+    await chooseOwner(page, "owner-1");
     if (!options.collapsed) await page.getByRole("button", { name: "Filtros generales", exact: true }).click();
   }
   return requests;
@@ -448,7 +446,7 @@ test("filters and reset retain the selected master", async ({ page }) => {
     .getByRole("button", { name: "Limpiar filtros", exact: true })
     .click();
   await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
-  await expect(page.getByLabel("Responsable del master", { exact: true })).toHaveValue("owner-1");
+  await expect(selectedOwner(page)).toHaveAttribute("data-owner-id", "owner-1");
   await page.getByLabel("Estado", { exact: true }).selectOption("IN_TRANSIT");
   await page.getByRole("button", { name: "Aplicar", exact: true }).click();
   await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(2);
@@ -513,17 +511,17 @@ test("each responsible master contains its operations without mixing owners", as
   expect(requests.some(req => req.path === "/masters/shipments")).toBeFalsy();
   const selector = page.getByLabel("Responsable del master", { exact: true });
   await expect(selector.locator("option")).toHaveCount(6);
-  await selector.selectOption("owner-1");
+  await chooseOwner(page, "owner-1");
   await expect(page.getByRole("button", { name: "Abrir master", exact: true })).toHaveCount(0);
   await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   await expect(page.locator("tbody")).toContainText("RM1-0001SI26");
   await expect(page.locator("tbody")).toContainText("RM1-0002AI26");
   await expect(page.locator("tbody")).not.toContainText("RM5-");
-  await selector.selectOption("owner-5");
+  await chooseOwner(page, "owner-5");
   await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   await expect(page.locator("tbody")).toContainText("RM5-0002AI26");
   await expect(page.locator("tbody")).not.toContainText("RM1-");
-  await selector.selectOption("");
+  await chooseOwner(page, "");
   await expect(page.getByRole("heading", { name: "Selecciona un master para comenzar" })).toBeVisible();
   await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(0);
 });
@@ -531,10 +529,9 @@ test("operator can select only their own master", async ({ page }) => {
   const requests = await mock(page, { mixed: true, noMaster: true });
   await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   expect(requests.filter(req => req.path === "/masters/shipments").every(req => req.query.get("owner_id") === "owner-1")).toBeTruthy();
-  const selector = page.getByLabel("Responsable del master", { exact: true });
-  await expect(selector.locator("option")).toHaveCount(2);
-  await expect(page.getByLabel("Responsable del master", { exact: true })).toHaveValue("owner-1");
-  await selector.selectOption("owner-1");
+  await expect(ownerTabs(page).locator("button[data-owner-id]")).toHaveCount(1);
+  await expect(selectedOwner(page)).toHaveAttribute("data-owner-id", "owner-1");
+  await chooseOwner(page, "owner-1");
   await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   await expect(page.locator("tbody")).not.toContainText("RM2-");
 });
@@ -753,7 +750,8 @@ test("compact master gives records most of the window without expanding the view
     expect(first!.y).toBeLessThan(240);
     expect(sheet!.height - 60).toBeGreaterThan(viewport.height / 2);
     expect(footer!.y + footer!.height).toBeLessThanOrEqual(viewport.height);
-    await expect(page.getByLabel("Responsable del master", { exact: true })).toBeVisible();
+    await expect(ownerTabs(page)).toBeVisible();
+    await expect(page.getByLabel("Responsable del master", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("navigation", { name: "Secciones" })).toBeVisible();
     await expect(page.locator("#master-filters")).toBeHidden();
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
@@ -1026,8 +1024,8 @@ test("an offline draft survives scrolling and prevents a master switch", async (
   await expect(cell(page, 0, "origin")).toHaveText("Cambio pendiente");
   await page.getByRole("button", { name: "Actualizar", exact: true }).click();
   await expect(cell(page, 0, "origin")).toHaveText("Cambio pendiente");
-  await page.getByLabel("Responsable del master", { exact: true }).selectOption("owner-2");
-  await expect(page.getByLabel("Responsable del master", { exact: true })).toHaveValue("owner-1");
+  await chooseOwner(page, "owner-2");
+  await expect(selectedOwner(page)).toHaveAttribute("data-owner-id", "owner-1");
   await expect(cell(page, 0, "origin")).toHaveText("Cambio pendiente");
   await page.context().setOffline(false);
   await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
@@ -1147,10 +1145,9 @@ test("all five masters move one cell per arrow with visible matching headers", a
   test.setTimeout(90000);
   await page.setViewportSize({ width: 1280, height: 768 });
   await mock(page, { role: "SUPER_ADMIN", mixed: true, profiles: true, collapsed: true });
-  const owner = page.getByLabel("Responsable del master", { exact: true });
   const codes = ["DENI", "MAG", "NAT", "ANDREA", "ALEXA"];
   for (let master = 0; master < codes.length; master++) {
-    await owner.selectOption(`owner-${master + 1}`);
+    await chooseOwner(page, `owner-${master + 1}`);
     const fields = masterLayouts[codes[master]].fields;
     await cell(page, 0, fields[0].key).click();
     const assertSelection = async (column: number) => {
@@ -1358,7 +1355,7 @@ test("shipment detail uses operation choices and accepts manual state and suppli
 test("each master form uses the operation, currency, direction and company lists", async ({ page }) => {
   await mock(page, { role: "SUPER_ADMIN", mixed: true, profiles: true, collapsed: true });
   for (const [index, code] of ["DENI", "MAG", "NAT", "ANDREA", "ALEXA"].entries()) {
-    await page.getByLabel("Responsable del master", { exact: true }).selectOption(`owner-${index + 1}`);
+    await chooseOwner(page, `owner-${index + 1}`);
     await page.getByRole("button", { name: "Nuevo embarque", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.locator(".profile-form")).toHaveAttribute("data-layout", code);
@@ -2393,10 +2390,10 @@ test("enterprise master tabs remember the last operation and column independentl
   await expect(page.locator(".cell-address")).toHaveText("AZ38");
   const tabs = page.getByRole("navigation", {name:"Cambiar de master"});
   await tabs.getByRole("button",{name:"Integrante 2",exact:true}).click();
-  await expect(page.getByLabel("Responsable del master")).toHaveValue("owner-2");
+  await expect(selectedOwner(page)).toHaveAttribute("data-owner-id", "owner-2");
   await expect(page.locator(".cell-address")).toHaveText("B1");
   await tabs.getByRole("button",{name:"Analista de prueba",exact:true}).click();
-  await expect(page.getByLabel("Responsable del master")).toHaveValue("owner-1");
+  await expect(selectedOwner(page)).toHaveAttribute("data-owner-id", "owner-1");
   await expect(page.locator(".cell-address")).toHaveText("AZ38");
   await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Inicio",exact:true}).click();
   await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
@@ -2598,9 +2595,8 @@ test("formula bar picks cells with the mouse and copy adjusts references", async
 
 test("ordinary formulas work on all five masters", async ({page})=>{
   await mock(page,{profiles:true,collapsed:true,mixed:true,role:"SUPER_ADMIN"});
-  const owner = page.getByLabel("Responsable del master",{exact:true});
   for(let n=1;n<=5;n++){
-    await owner.selectOption("owner-"+n);
+    await chooseOwner(page, "owner-"+n);
     const target=cell(page,0,"origin");
     await target.click();
     await page.keyboard.type("=23+32");
@@ -2629,4 +2625,93 @@ test("ordinary formulas cannot read other rows while sorted", async ({page})=>{
   await expect(sort.locator("..")).toHaveAttribute("aria-sort","ascending");
   await pasteCells(page,0,"master.extra_charges","=O1+O2");
   await expect(page.getByRole("alert")).toContainText("Quita el orden");
+});
+
+test("formula autocomplete supports Spanish and English in the cell editor and formula bar", async ({page})=>{
+  await mock(page,{profiles:true,collapsed:true,count:4});
+  const origin = cell(page,0,"origin"), bar = page.getByLabel("Contenido de celda");
+  const menu = page.getByRole("listbox",{name:"Funciones disponibles"});
+  await origin.click();
+  await page.keyboard.type("=");
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("option").first()).toContainText("SUMA");
+  await page.keyboard.type("PROM");
+  await expect(menu.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Tab");
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByLabel("Editar Origin",{exact:true})).toHaveValue("=PROMEDIO(");
+  await page.keyboard.type("10;20;30)");
+  await page.keyboard.press("Enter");
+  await expect(origin).toHaveText("20");
+
+  await origin.click();
+  await bar.fill("=SUM");
+  await expect(menu.getByRole("option",{name:/^SUMA /})).toBeVisible();
+  await menu.getByRole("option",{name:/^SUMA /}).click();
+  await expect(bar).toHaveValue("=SUMA(");
+  await page.keyboard.type("23;32)");
+  await page.keyboard.press("Enter");
+  await expect(origin).toHaveText("55");
+
+  await origin.click();
+  await bar.fill("=AVER");
+  await expect(menu.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Tab");
+  await expect(bar).toHaveValue("=AVERAGE(");
+  await page.keyboard.type("6,8)");
+  await page.keyboard.press("Enter");
+  await expect(origin).toHaveText("7");
+  await origin.click();
+  await bar.fill("=SI");
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("option").nth(1)).toHaveAttribute("aria-selected","true");
+  await page.keyboard.press("Tab");
+  await expect(bar).toHaveValue("=SI.ERROR(");
+  await page.keyboard.type("1/0;0)");
+  await page.keyboard.press("Enter");
+  await expect(origin).toHaveText("0");
+});
+
+test("formula suggestions stay out of literal text and protected cells and Escape only closes the menu first", async ({page})=>{
+  await mock(page,{profiles:true,collapsed:true,count:4});
+  const origin = cell(page,0,"origin"), menu = page.getByRole("listbox",{name:"Funciones disponibles"});
+  await origin.click();
+  await page.keyboard.type("=SU");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByLabel("Editar Origin",{exact:true})).toHaveValue("=SU");
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("Editar Origin",{exact:true})).toHaveCount(0);
+  await origin.click();
+  await page.keyboard.type('="SUMA"');
+  await expect(menu).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(origin).toHaveText("SUMA");
+  await cell(page,0,"reference_raw").click();
+  await page.keyboard.type("=");
+  await expect(menu).toHaveCount(0);
+  await page.keyboard.press("Escape");
+});
+
+test("compact toolbar leaves the ready master selector only in the footer", async ({page})=>{
+  await mock(page,{profiles:true,collapsed:true,mixed:true,role:"SUPER_ADMIN"});
+  for (const viewport of [{width:1920,height:1080},{width:1366,height:768},{width:1280,height:600}]) {
+    await page.setViewportSize(viewport);
+    await expect(page.locator(".master-selector")).toHaveCount(0);
+    await expect(ownerTabs(page).locator("button[data-owner-id]")).toHaveCount(5);
+    const toolbar = (await page.locator(".integrated-sheet-actions").boundingBox())!;
+    const first = (await page.locator("tbody tr").first().boundingBox())!;
+    const footer = (await page.locator(".table-footer").boundingBox())!;
+    expect(toolbar.height).toBeLessThanOrEqual(42);
+    expect(first.y).toBeLessThan(200);
+    console.log("Master",viewport.width+"x"+viewport.height,"toolbar",toolbar.height,"first row",first.y);
+    expect(footer.y+footer.height).toBeLessThanOrEqual(viewport.height+1);
+  }
+  await page.setViewportSize({width:1366,height:768});
+  await page.screenshot({path:"test-results/compact-master.png"});
+  await cell(page,1,"origin").click();
+  await page.keyboard.type("=SU");
+  await expect(page.getByRole("listbox",{name:"Funciones disponibles"})).toBeVisible();
+  await page.screenshot({path:"test-results/compact-formulas.png"});
 });

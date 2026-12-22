@@ -1,3 +1,4 @@
+import { chooseOwner } from "./master-navigation";
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -19,7 +20,7 @@ test("local configuration creates and edits real records without corporate login
   await expect(page.locator(".user-avatar")).toHaveText("UP");
   await expect(page.getByRole("heading", { name: "Acceso al sistema" })).toHaveCount(0);
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
-  await page.getByLabel("Responsable del master", { exact: true }).selectOption("f0000000-0000-0000-0000-000000000002");
+  await chooseOwner(page, "f0000000-0000-0000-0000-000000000002");
   await page.getByRole("button", { name: "Nuevo embarque" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("MXG MXT", { exact: true }).selectOption("MXG");
@@ -54,7 +55,7 @@ test("local configuration creates and edits real records without corporate login
   await reopened.goto("http://127.0.0.1:4200/");
   await expect(reopened.locator(".local-banner")).toBeVisible();
   await reopened.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
-  await reopened.getByLabel("Responsable del master", { exact: true }).selectOption("f0000000-0000-0000-0000-000000000002");
+  await chooseOwner(reopened, "f0000000-0000-0000-0000-000000000002");
   await expect(reopened.locator('td[data-row="0"][data-field="origin"]')).toHaveText("Origen guardado en SQLite");
   await expect(reopened.locator('td[data-row="0"][data-field="eta"]')).toHaveText("27/10/2026");
   await reopened.locator(".reference-link").first().click();
@@ -87,7 +88,7 @@ test("local responsible masters keep mixed operations separate and save exact pr
   await navigation.getByRole("button", { name: "Referencias", exact: true }).click();
   const owner = page.getByLabel("Responsable del master", { exact: true });
   await expect(owner.locator("option")).toHaveText(["Selecciona un responsable", "MAG", "ALEXA", "DENI", "ANDREA", "NAT"]);
-  await owner.selectOption({ label: "MAG" });
+  await chooseOwner(page, { label: "MAG" });
   let reference = "";
   for (const operation of ["AI", "SI"]) {
     await page.getByRole("button", { name: "Nuevo embarque" }).click();
@@ -156,7 +157,7 @@ test("all identification cells and the detail form persist real corrections on t
   await page.goto("/");
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
   const owner = "f0000000-0000-0000-0000-000000000002";
-  await page.getByLabel("Responsable del master", { exact: true }).selectOption(owner);
+  await chooseOwner(page, owner);
   const before = (await (await page.request.get(`/api/v1/masters/shipments?owner_id=${owner}`)).json()).items[0];
   for (const [field, value] of [["reference_raw", "REFERENCIA MANUAL DE PRUEBA"], ["business_unit", "M19"], ["operation_code", "R1"], ["company_code", "MXT"]]) {
     await page.locator(`td[data-row="0"][data-field="${field}"]`).click();
@@ -185,7 +186,7 @@ test("all identification cells and the detail form persist real corrections on t
   const reopened = await context.newPage();
   await reopened.goto("http://127.0.0.1:4200/");
   await reopened.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
-  await reopened.getByLabel("Responsable del master", { exact: true }).selectOption(owner);
+  await chooseOwner(reopened, owner);
   await expect(reopened.locator('td[data-field="reference_raw"] .cell-text').first()).toHaveText("REFERENCIA CORREGIDA EN DETALLE");
   await expect(reopened.locator('td[data-field="business_unit"]').first()).toHaveText("M19");
   await expect(reopened.locator('td[data-field="company_code"]').first()).toHaveText("MXT");
@@ -199,7 +200,7 @@ test("manual master capture survives a new browser and preserves catalog links w
   await page.goto("/");
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
   const owner = "f0000000-0000-0000-0000-000000000002";
-  await page.getByLabel("Responsable del master", { exact: true }).selectOption(owner);
+  await chooseOwner(page, owner);
   const rows = (await (await page.request.get(`/api/v1/masters/shipments?owner_id=${owner}`)).json()).items;
   const before = rows[0];
   const values: Record<string, string> = { operation_code: "LI", status: "Outgated for Transload", carrier_broker_id: "Transportista libre de prueba", shipping_line_id: "Naviera libre de prueba" };
@@ -221,7 +222,7 @@ test("manual master capture survives a new browser and preserves catalog links w
   const reopened = await context.newPage();
   await reopened.goto("http://127.0.0.1:4200/");
   await reopened.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
-  await reopened.getByLabel("Responsable del master", { exact: true }).selectOption(owner);
+  await chooseOwner(reopened, owner);
   for (const [field, value] of Object.entries(values)) await expect(reopened.locator(`td[data-row="0"][data-field="${field}"]`)).toHaveText(field === "operation_code" ? "LAND IMPO" : value);
   await reopened.locator('td[data-row="0"][data-field="carrier_broker_id"]').dblclick();
   await reopened.getByLabel("Editar Carrier / Broker", { exact: true }).fill("Proveedor local de ejemplo");
@@ -255,7 +256,7 @@ test("each real master uses its Excel columns and its own create and edit form",
     const owner = owners.find((row: any) => row.layout_code === code);
     const layout = layouts[code], example = examples[code];
     const field = layout.fields.find(item => item.key === example.field)!;
-    await page.getByLabel("Responsable del master", { exact: true }).selectOption(owner.id);
+    await chooseOwner(page, owner.id);
     await page.getByRole("button", { name: "Nuevo embarque", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.locator(".profile-form")).toHaveAttribute("data-layout", code);
@@ -319,7 +320,7 @@ test("each real master uses its Excel columns and its own create and edit form",
   const reopened = await context.newPage();
   await reopened.goto("http://127.0.0.1:4200/");
   await reopened.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
-  await reopened.getByLabel("Responsable del master", { exact: true }).selectOption({ label: "ALEXA" });
+  await chooseOwner(reopened, { label: "ALEXA" });
   await expect(reopened.locator('td[data-row="0"][data-field="master.part_number"]')).toHaveText("NP-SYNTHETIC detalle");
   await context.close();
   expect(errors).toEqual([]);
@@ -329,7 +330,7 @@ test("each real master uses its Excel columns and its own create and edit form",
 test("a department is optional for new references and can be completed without renaming the record", async ({ page, browser }) => {
   await page.goto("/");
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
-  await page.getByLabel("Responsable del master", { exact: true }).selectOption({ label: "DENI" });
+  await chooseOwner(page, { label: "DENI" });
   await page.getByRole("button", { name: "Nuevo embarque", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("MXG MXT", { exact: true }).selectOption("MXG");
@@ -351,7 +352,7 @@ test("a department is optional for new references and can be completed without r
   expect(saved).toMatchObject({ id: created.id, reference_raw: created.reference_raw, reference_normalized: created.reference_normalized, department_code: "MAT", row_version: created.row_version + 1 });
   await expect(dialog.getByRole("button", { name: "Guardar cambios", exact: true })).toBeEnabled();
   await dialog.getByRole("button", { name: "Cerrar detalle", exact: true }).click();
-  await page.getByLabel("Responsable del master", { exact: true }).selectOption({ label: "MAG" });
+  await chooseOwner(page, { label: "MAG" });
   await page.getByRole("button", { name: "Nuevo embarque", exact: true }).click();
   await dialog.getByLabel("MXG MXT", { exact: true }).selectOption("MXG");
   await dialog.getByLabel("TYPE", { exact: true }).selectOption("LI");
@@ -370,7 +371,7 @@ test("a department is optional for new references and can be completed without r
   const reopened = await context.newPage();
   await reopened.goto("http://127.0.0.1:4200/");
   await reopened.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
-  await reopened.getByLabel("Responsable del master", { exact: true }).selectOption({ label: "DENI" });
+  await chooseOwner(reopened, { label: "DENI" });
   await reopened.locator(".reference-link").first().click();
   await expect(reopened.getByRole("dialog").getByLabel("Departamento", { exact: true })).toHaveValue("MAT");
   await expect(reopened.getByRole("dialog").getByLabel("Reference", { exact: true })).toHaveValue(created.reference_raw);
@@ -658,9 +659,8 @@ test("reference family creates a numbered movement and captures its provision an
 test("inline rows persist with real SEC, inferred fields and generated references in all five masters", async ({page}) => {
   await page.goto("/");
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
-  const owner = page.getByLabel("Responsable del master", {exact: true});
   for (const [i, name] of ["MAG", "ALEXA", "DENI", "ANDREA", "NAT"].entries()) {
-    await owner.selectOption({label: name});
+    await chooseOwner(page, {label: name});
     await page.getByRole("button", {name: /Nueva fila/}).click();
     const ref = `FG${i + 1}-0067LE26-M19-MAT`;
     await expect(page.locator('td.active-cell[data-field="reference_raw"]')).toBeFocused();
@@ -704,7 +704,7 @@ test("inline rows persist with real SEC, inferred fields and generated reference
   await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await page.reload();
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
-  await owner.selectOption({label: "NAT"});
+  await chooseOwner(page, {label: "NAT"});
   await expect(page.locator("tbody")).toContainText("FG5-0067LE26-M19-MAT");
   await expect(page.locator('tbody tr:not(.new-sheet-row) td[data-field="reference_raw"]').last()).toHaveText(/RM5-\d+SI25-M01/);
 });
@@ -712,7 +712,7 @@ test("inline rows persist with real SEC, inferred fields and generated reference
 test("the new shipment form suggests the same values as the sheet and respects overrides", async ({page}) => {
   await page.goto("/");
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
-  await page.getByLabel("Responsable del master", {exact: true}).selectOption({label: "MAG"});
+  await chooseOwner(page, {label: "MAG"});
   await page.getByRole("button", { name: "Nuevo embarque" }).click();
   const dialog = page.getByRole("dialog");
   const field = (label: string) => dialog.getByLabel(label, {exact:true});
@@ -740,9 +740,8 @@ test("the new shipment form suggests the same values as the sheet and respects o
 test("each real master preloads 20,000 rows and optional fields persist empty", async ({page}) => {
   await page.goto("/");
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
-  const selector = page.getByLabel("Responsable del master", {exact: true});
   for (const [name, owner] of [["MAG", "Magnolia"], ["ALEXA", "Alexa"], ["DENI", "Denisse"], ["ANDREA", "Andrea"], ["NAT", "Natalia"]]) {
-    await selector.selectOption({label: name});
+    await chooseOwner(page, {label: name});
     const grid = page.getByRole("grid", {name: "Embarques del master"});
     await expect(grid).toHaveAttribute("aria-rowcount", "20001");
     await grid.locator('td[data-field="master.sec"]').first().click();
@@ -770,7 +769,7 @@ test("each real master preloads 20,000 rows and optional fields persist empty", 
   await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   await page.reload();
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", {name: "Referencias", exact: true}).click();
-  await selector.selectOption({label:"NAT"});
+  await chooseOwner(page, {label:"NAT"});
   const stored = await page.request.get("/api/v1/shipments/" + saved.id);
   expect(await stored.json()).toMatchObject({id: saved.id, master_data:{sec:null,owner:null}, company_code:"", operation_code:null, business_unit:null});
   const actual = page.locator("tbody tr").filter({hasText:"PREFILL-OPTIONAL-REAL"});
@@ -790,7 +789,7 @@ test("row menu inserts, fills, restores, moves and deletes without recreating re
     created.push(await res.json());
   }
   await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
-  await page.getByLabel("Responsable del master",{exact:true}).selectOption(owner.id);
+  await chooseOwner(page, owner.id);
   const grid=page.getByRole("grid",{name:"Embarques del master"});
   const ref=(row:number)=>grid.locator(`td[data-row="${row}"][data-field="reference_raw"]`);
   const number=(row:number)=>grid.locator(`th[data-row-target="${row}"]`);
@@ -831,7 +830,7 @@ test("row menu inserts, fills, restores, moves and deletes without recreating re
   await expect(ref(0)).toContainText(initial!);
   await page.reload();
   await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
-  await page.getByLabel("Responsable del master",{exact:true}).selectOption(owner.id);
+  await chooseOwner(page, owner.id);
   await expect(ref(0)).toContainText(initial!);
 });
 
@@ -843,7 +842,7 @@ test("dragging cell contents inserts and saves a complete range together", async
   for(const [i,origin] of ["ORIGEN-1","ORIGEN-2","ORIGEN-3"].entries())
     expect((await page.request.post("/api/v1/shipments",{data:{...base,reference_raw:"CELL-MOVE-"+i,origin}})).status()).toBe(201);
   await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
-  await page.getByLabel("Responsable del master",{exact:true}).selectOption(owner.id);
+  await chooseOwner(page, owner.id);
   const origin=(r:number)=>page.locator(`td[data-row="${r}"][data-field="origin"]`);
   const first=await origin(0).innerText(),second=await origin(1).innerText();
   await origin(0).click();
@@ -868,8 +867,7 @@ test("Alt drag transfers a complete compatible row and opens the destination mas
   expect(response.status()).toBe(201);
   const original=await response.json();
   await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
-  const selector=page.getByLabel("Responsable del master",{exact:true});
-  await selector.selectOption(from.id);
+  await chooseOwner(page, from.id);
   const reference=page.locator('td[data-field="reference_raw"]').filter({hasText:"ALT-ROW-TRANSFER"});
   await expect(reference).toBeVisible();
   const row=await reference.getAttribute("data-row");
@@ -896,18 +894,17 @@ test("Alt drag transfers a complete compatible row and opens the destination mas
 test("original master colors and personal column formatting persist independently without editing data", async ({page}) => {
   await page.goto("/");
   await page.getByRole("navigation", {name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
-  const selector = page.getByLabel("Responsable del master",{exact:true});
   const grid = page.getByRole("grid",{name:"Embarques del master"});
   const header = (label: string) => grid.locator("thead th.sort-header").filter({has: page.getByRole("button",{name:"Ordenar por "+label,exact:true})});
   const sec = grid.locator('td[data-field="master.sec"]').first();
   const panel = page.getByRole("group",{name:"Formato de columna",exact:true});
   for (const name of ["MAG","ALEXA","DENI","ANDREA","NAT"]) {
-    await selector.selectOption({label:name});
+    await chooseOwner(page, {label:name});
     await expect(header("SEC")).toHaveCSS("background-color","rgb(11, 48, 65)");
     await expect(header("SEC")).toHaveCSS("color","rgb(255, 255, 255)");
     await expect(header(layouts[name].fields.find(f => f.source_column === "AB")!.label)).toHaveCSS("background-color","rgb(0, 176, 240)");
   }
-  await selector.selectOption({label:"ANDREA"});
+  await chooseOwner(page, {label:"ANDREA"});
   const days = layouts.ANDREA.fields.find(f => f.source_column === "AL")!;
   const eta = layouts.ANDREA.fields.find(f => f.source_column === "AN")!;
   await expect(header(days.label)).toHaveCSS("background-color","rgb(216, 110, 204)");
@@ -930,11 +927,11 @@ test("original master colors and personal column formatting persist independentl
   await page.getByLabel("Dirección de celda",{exact:true}).fill("B20000");
   await page.getByLabel("Dirección de celda",{exact:true}).press("Enter");
   await expect(grid.locator('td[data-row="19999"][data-field="master.sec"]')).toHaveCSS("background-color","rgb(211, 237, 194)");
-  await selector.selectOption({label:"MAG"});
+  await chooseOwner(page, {label:"MAG"});
   await expect(header("SEC")).toHaveCSS("background-color","rgb(11, 48, 65)");
   await page.reload();
   await page.getByRole("navigation", {name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
-  await selector.selectOption({label:"ANDREA"});
+  await chooseOwner(page, {label:"ANDREA"});
   await expect(header("SEC")).toHaveCSS("background-color","rgb(216, 110, 204)");
   await expect(header("SEC")).toHaveCSS("color","rgb(18, 52, 86)");
   await expect(sec).toHaveCSS("background-color","rgb(211, 237, 194)");
@@ -960,7 +957,7 @@ test("three header clicks restore the persisted master sheet order without chang
     expect(response.status()).toBe(201);
   }
   await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
-  await page.getByLabel("Responsable del master",{exact:true}).selectOption(owner.id);
+  await chooseOwner(page, owner.id);
   const grid = page.getByRole("grid",{name:"Embarques del master"});
   const sort = grid.getByRole("button",{name:"Ordenar por Reference",exact:true});
   const cells = grid.locator('tbody tr:not(.new-sheet-row) td[data-field="reference_raw"] .cell-text').filter({hasText:"SORT-CYCLE-"});

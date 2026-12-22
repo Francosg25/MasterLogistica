@@ -1,4 +1,4 @@
-<div class="sheet-actions">
+<div class="sheet-actions" [class.integrated-sheet-actions]="!!workspaceTools()">
   <div class="save-actions">
     @if (!readOnly()) {
       <button
@@ -11,11 +11,11 @@
       </button>
       <button class="button subtle sheet-redo" type="button" (click)="redo()" [disabled]="saving() || !canRedo" title="Rehacer · Ctrl+Y" aria-label="Rehacer"><app-icon name="redo" /><span class="undo-label">Rehacer</span></button>
       <button
-        class="button subtle"
+        class="button subtle" title="Descartar cambios pendientes" aria-label="Descartar"
         (click)="discard()"
         [disabled]="saving() || (!dirtyCount() && !editing() && !recoveryUnavailable())"
       >
-        Descartar
+        <app-icon name="close" /><span class="undo-label">Descartar</span>
       </button>
     }
     @if (dirtyCount() && !saving()) {
@@ -38,7 +38,8 @@
       <button class="button subtle" type="button" (click)="save()" title="Reintentar los cambios que no tienen conflicto"><app-icon name="refresh" />Reintentar</button>
     }
   </div>
-  @if (practice()) { <span class="practice-label">Práctica · Guardado local</span> }
+  @if (practice()) { <span class="practice-label" title="Datos ficticios · Guardado en este navegador">{{ workspaceTools() ? "Práctica" : "Práctica · Guardado local" }}</span> }
+  @if (workspaceTools(); as tools) { <ng-container [ngTemplateOutlet]="tools" /> }
   <div class="sheet-utilities">
     <button type="button" class="button subtle compact-toggle" aria-label="Filas compactas"
       [title]="compact() ? 'Volver al tamaño normal' : 'Ver más filas en la pantalla'"
@@ -50,7 +51,7 @@
     <button type="button" class="button secondary column-jump" aria-label="Ir a columna"
       title="Ver la fila y buscar una columna · Alt+G" [disabled]="!currentRow() || saving()"
       [attr.aria-expanded]="inspector() === 'row'" (click)="toggleInspector('row')">
-      <app-icon name="columns" />Ir a columna
+      <app-icon name="columns" /><span>Ir a columna</span>
     </button>
   </div>
   <div class="sheet-tools">
@@ -101,10 +102,10 @@
     }
   </div>
   @if (!workbookView()) {
-    <button class="button subtle" aria-label="Movimientos de referencia" title="Movimientos de referencia" (click)="showActivity(currentRow())" [disabled]="saving() || !currentRow() || isNew(currentRow())"><app-icon name="history" />Movimientos</button>
+    <button class="button subtle" aria-label="Movimientos de referencia" title="Movimientos de referencia" (click)="showActivity(currentRow())" [disabled]="saving() || !currentRow() || isNew(currentRow())"><app-icon name="history" /><span>Movimientos</span></button>
   }
   <button class="button subtle" aria-label="Exportar hoja CSV" title="Exportar todas las columnas en el orden original, incluidas las ocultas" (click)="exportSheet()" [disabled]="saving()">
-    <app-icon name="download" />Exportar CSV
+    <app-icon name="download" /><span>Exportar CSV</span>
   </button>
 </div>
 @if (findOpen()) {
@@ -197,9 +198,14 @@
       [title]="rule.expression ? rule.help + ' · Restaurar fórmula del master' : 'Escribir o editar una fórmula'" (click)="restoreFormula()">ƒx</button>
   }
   <input class="sheet-content" aria-label="Contenido de celda"
+    [attr.role]="formulaMenu() && editingBar() ? 'combobox' : null"
+    [attr.aria-autocomplete]="formulaMenu() && editingBar() ? 'list' : null"
+    [attr.aria-expanded]="formulaMenu() && editingBar() ? true : null"
+    [attr.aria-controls]="formulaMenu() && editingBar() ? 'formula-function-list' : null"
+    [attr.aria-activedescendant]="formulaMenu() && editingBar() ? 'formula-option-' + formulaChoice() : null"
     [readOnly]="!editable(active().row, active().col) || (!!editing() && !editingBar())"
     [value]="editing() ? editValue : (activeExpression() || activeValue())"
-    (input)="editBar($any($event.target).value)" (keydown)="barKey($event)" (blur)="editingBar() && commit()"
+    (input)="editFormulaBarInput($any($event.target))" (keydown)="barKey($event)" (keyup)="formulaCaret($event)" (click)="editingBar() && updateFormulaMenu($any($event.target))" (blur)="editingBar() && commit()"
     [placeholder]="editable(active().row, active().col) ? 'Escribe aquí o en la celda' : ''" />
   @if (!goToError() && !goToOpen()) {
     @if (formulaWarning(); as message) {
@@ -495,10 +501,16 @@
                     [attr.placeholder]="column.kind === 'date' ? 'dd/mm/aaaa' : null"
                     [attr.list]="column.kind === 'status' ? 'master-status-options' : column.kind === 'supplier' ? 'master-supplier-options' : null"
                     [attr.aria-label]="'Editar ' + column.label"
+                    [attr.role]="formulaMenu() && !editingBar() ? 'combobox' : null"
+                    [attr.aria-autocomplete]="formulaMenu() && !editingBar() ? 'list' : null"
+                    [attr.aria-expanded]="formulaMenu() && !editingBar() ? true : null"
+                    [attr.aria-controls]="formulaMenu() && !editingBar() ? 'formula-function-list' : null"
+                    [attr.aria-activedescendant]="formulaMenu() && !editingBar() ? 'formula-option-' + formulaChoice() : null"
                     [value]="editValue"
                     [attr.maxlength]="activeRule() ? null : (column.max ?? null)"
-                    (click)="$event.stopPropagation()"
-                    (input)="editValue = $any($event.target).value"
+                    (click)="$event.stopPropagation(); updateFormulaMenu($any($event.target))"
+                    (input)="editCellInput($any($event.target))"
+                    (keyup)="formulaCaret($event)"
                     (keydown)="editorKey($event)"
                     (blur)="commit()"
                   />
@@ -644,4 +656,27 @@
   } @error {
     <p class="error" role="alert">No se pudo abrir el historial. <button type="button" (click)="closeCellHistory()">Cerrar</button></p>
   }
+}
+
+
+@if (editing() && formulaMenu(); as menu) {
+  <div class="formula-suggestions" [style.left.px]="menu.left" [style.top.px]="menu.top"
+    [style.bottom.px]="menu.bottom" [style.width.px]="menu.width" [style.max-height.px]="menu.maxHeight">
+    <div class="formula-suggestions-header"><strong>Funciones</strong><span>↑ ↓ · Tab para insertar</span></div>
+    <div id="formula-function-list" role="listbox" aria-label="Funciones disponibles" class="formula-function-list">
+      @for (item of menu.items; track item.name; let i = $index) {
+        <button type="button" tabindex="-1" role="option" [id]="'formula-option-' + i"
+          [attr.aria-selected]="formulaChoice() === i" (pointermove)="formulaChoice.set(i)"
+          (pointerdown)="$event.preventDefault()" (mousedown)="$event.preventDefault()" (click)="chooseFormula(item)">
+          <span class="function-name">{{ item.insertName }} <small>{{ item.insertName === item.english && item.name !== item.english ? item.name : item.english !== item.name ? item.english : '' }}</small></span>
+        </button>
+      }
+    </div>
+    @if (menu.items[formulaChoice()]; as item) {
+      <div class="formula-function-detail">
+        <strong class="function-arguments">{{ item.insertName }}({{ item.arguments }})</strong>
+        <span class="function-description">{{ item.description }}</span>
+      </div>
+    }
+  </div>
 }

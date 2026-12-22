@@ -1,3 +1,4 @@
+import { chooseOwner } from "./master-navigation";
 import { expect, test } from "@playwright/test";
 import { loadEngine, compile, evaluate, translate } from "../src/app/formula-engine";
 import { calculate, formulaAt, masterRules, parseFormula } from "../src/app/master-formulas";
@@ -50,7 +51,7 @@ test("editing the grid calculates, overrides, restores and persists formulas in 
   const open = async () => {
     await page.goto("/");
     await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Referencias",exact:true}).click();
-    await page.getByLabel("Responsable del master",{exact:true}).selectOption(id);
+    await chooseOwner(page, id);
     await expect(page.locator("tbody")).toContainText(ref);
   };
   await open();

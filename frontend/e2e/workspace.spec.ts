@@ -1,3 +1,4 @@
+import { chooseOwner, selectedOwner } from "./master-navigation";
 import { test, expect, Page } from "@playwright/test";
 import { demoCatalogs, demoOwners, masterDemoShipments } from "../src/app/demo";
 import { ReferenceEntry } from "../src/app/reference-audit";
@@ -51,7 +52,7 @@ test("file workspace opens a master directly and connects references to finance"
  await expect(page.getByRole("list",{name:"Masters disponibles"}).getByRole("button", {name:/^Abrir master de /})).toHaveCount(demoOwners.length);
  await page.getByRole("button",{name:"Abrir master de DENI",exact:true}).focus();
  await page.keyboard.press("Enter");
- await expect(page.getByLabel("Responsable del master",{exact:true})).toHaveValue(owner.id);
+ await expect(selectedOwner(page)).toHaveAttribute("data-owner-id", owner.id);
  await expect(page.getByRole("grid",{name:"Embarques del master"})).toContainText(row.reference_raw);
  await navigate(page,"Provisiones");
  await expect(page.locator(".finance-table")).toContainText("Viva");
@@ -64,7 +65,7 @@ test("file workspace opens a master directly and connects references to finance"
  await expect(page.locator(".finance-table")).toBeVisible();
  await page.screenshot({path:"test-results/corporate-invoices.png",fullPage:true,animations:"disabled"});
  await navigate(page,"Referencias");
- await page.getByLabel("Responsable del master",{exact:true}).selectOption(owner.id);
+ await chooseOwner(page, owner.id);
  await expect(page.getByRole("grid",{name:"Embarques del master"})).toBeVisible();
  await page.screenshot({path:"test-results/workspace-references.png",fullPage:true,animations:"disabled"});
  await navigate(page,"Consolidar");
@@ -156,7 +157,7 @@ test("one action updates the linked masters from Inicio and reports results inde
   await update.click();
   await dialog.getByRole("button", { name: `Ver filas por revisar de ${pending.display_name}` }).click();
   const review = page.getByRole("region", { name: "Filas guardadas por revisar" });
-  await expect(page.getByLabel("Responsable del master", { exact: true })).toHaveValue(pending.id);
+  await expect(selectedOwner(page)).toHaveAttribute("data-owner-id", pending.id);
   await expect(review).toContainText("FALTA EMPRESA");
   await expect(review).toContainText("FECHA POR CORREGIR");
   await page.getByRole("button", { name: "Requieren acción 1", exact: true }).click();
@@ -576,7 +577,7 @@ test("home shows per-master alert counters and a color-coded reference review di
   await clean.getByRole("button", {name:"Cerrar",exact:true}).click();
   await deniButton.click();
   await dialog.getByRole("button",{name:"Abrir master",exact:true}).click();
-  await expect(page.getByLabel("Responsable del master",{exact:true})).toHaveValue(deni.id);
+  await expect(selectedOwner(page)).toHaveAttribute("data-owner-id", deni.id);
 });
 
 test("home alerts distinguish a failed request from zero and support retry and pagination", async ({ page }) => {
@@ -723,7 +724,7 @@ test("enterprise aviso opens its row by id and lands directly on the reference c
   await setup(page,{referenceEntries:[{id:row.id,owner_id:owner.id,master:"DENI",reference:row.reference_raw+".BAD",sec:"1"}]});
   await page.getByRole("button",{name:"Ver avisos de DENI: 1",exact:true}).click();
   await page.getByRole("button",{name:/Ir a la celda de/}).click();
-  await expect(page.getByLabel("Responsable del master")).toHaveValue(owner.id);
+  await expect(selectedOwner(page)).toHaveAttribute("data-owner-id", owner.id);
   await expect(page.locator(".active-cell")).toHaveAttribute("data-field","reference_raw");
   await expect(page.locator(".active-cell")).toContainText(row.reference_raw);
 });
@@ -734,7 +735,7 @@ test("enterprise Ctrl K opens an authorized master or searches invoice folios", 
   const input=page.getByLabel("Buscar referencia en todos los masters");
   await input.fill("master DENI");
   await page.getByRole("option",{name:/Abrir master DENI/}).click();
-  await expect(page.getByLabel("Responsable del master")).toHaveValue(owner.id);
+  await expect(selectedOwner(page)).toHaveAttribute("data-owner-id", owner.id);
   await expect(page.locator(".sheet-scroll")).toBeVisible();
   await page.keyboard.press("Control+k");
   await input.fill("factura PRUEBA-52");

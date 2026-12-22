@@ -1,3 +1,4 @@
+import { chooseOwner } from "./master-navigation";
 import { expect, test } from "@playwright/test";
 
 test("an unavailable service offers retry and optional preview without a login screen", async ({
@@ -42,9 +43,7 @@ test("an unavailable service offers retry and optional preview without a login s
   await expect(page.locator(".user-avatar")).toHaveText("UP");
   await expect(page.locator(".masters-panel tbody tr")).toHaveCount(0);
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
-  await page
-    .getByLabel("Responsable del master", { exact: true })
-    .selectOption("demo-owner-1");
+  await chooseOwner(page, "demo-owner-1");
   await expect(page.locator("tbody tr")).toHaveCount(8);
   await expect(page.locator("tbody tr").first()).toContainText("01/10/2026");
   await expect(

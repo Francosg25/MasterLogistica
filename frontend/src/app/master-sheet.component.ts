@@ -1,6 +1,7 @@
 import {
   ChangeDetectorRef,
   Component,
+  TemplateRef,
   ElementRef,
   HostListener,
   Injector,
@@ -17,8 +18,9 @@ import {
   untracked,
   viewChild,
 } from "@angular/core";
+import { NgTemplateOutlet } from "@angular/common";
 import { calculate, formulaAt, formulaKey, FormulaCatalog, FormulaRule, masterRules, parseFormula } from "./master-formulas";
-import { columnName, columnNumber, compile, Compiled, evaluate, loadEngine, translate } from "./formula-engine";
+import { columnName, columnNumber, compile, Compiled, evaluate, FormulaSuggestion, loadEngine, suggestFunctions, translate } from "./formula-engine";
 import { ApiError, ApiService } from "./api.service";
 import { missingFields, NewRow, newRowDefaults, operationDirection, RowPatch } from "./master-new-row";
 import { Shipment, STATUS, Supplier, OPERATIONS, MASTER_TYPES, masterOperationValue, masterStatusValue, supplierValues } from "./types";
@@ -115,7 +117,7 @@ const ROW_OVERSCAN = 6;
 @Component({
   selector: "master-sheet",
   standalone: true,
-  imports: [IconComponent, CellHistoryComponent, AutoDismissDirective, SheetInspectorComponent, SortHeaderComponent, ColumnValueFilterComponent, ColumnResizeHandleComponent],
+  imports: [NgTemplateOutlet, IconComponent, CellHistoryComponent, AutoDismissDirective, SheetInspectorComponent, SortHeaderComponent, ColumnValueFilterComponent, ColumnResizeHandleComponent],
   templateUrl: "./master-sheet.component.html",
 })
 export class MasterSheetComponent implements OnDestroy {
@@ -126,6 +128,7 @@ export class MasterSheetComponent implements OnDestroy {
   private changeDetector = inject(ChangeDetectorRef);
   sourceRows = input.required<SavedRow[]>({ alias: "rows" });
   workbookView = input(false);
+  workspaceTools = input<TemplateRef<unknown> | null>(null);
   referenceKey = input("reference_raw");
   layout = input<MasterLayout | null>(null);
   ordering = input<TableOrder>({ key: "", direction: "asc" });
@@ -433,6 +436,80 @@ export class MasterSheetComponent implements OnDestroy {
   });
   editing = signal<Position | null>(null);
   editingBar = signal(false);
+  readonly formulaMenu = signal<(NonNullable<ReturnType<typeof suggestFunctions>> & {
+    left:number; top:number|null; bottom:number|null; width:number; maxHeight:number;
+  }) | null>(null);
+  readonly formulaChoice = signal(0);
+  private formulaEditor(): HTMLInputElement | null {
+    return this.element.nativeElement.querySelector<HTMLInputElement>(this.editingBar() ? ".sheet-content" : ".cell-input");
+  }
+  updateFormulaMenu(editor: HTMLInputElement): void {
+    const position = this.editing();
+    const caret = editor.selectionStart ?? editor.value.length;
+    const suggestions = position && this.ruleByKey().has(this.columns()[position.col]?.key)
+      && editor.selectionEnd === caret ? suggestFunctions(editor.value,caret) : null;
+    if (!suggestions) { this.formulaMenu.set(null); return; }
+    const rect = editor.getBoundingClientRect(), win = editor.ownerDocument.defaultView!;
+    const width = Math.min(340, win.innerWidth-16);
+    const below = win.innerHeight-rect.bottom-8;
+    const above = rect.top-8;
+    const useAbove = below < 180 && above > below;
+    const maxHeight = Math.min(310, Math.max(80, useAbove ? above : below));
+    const left = Math.min(Math.max(8, rect.left), win.innerWidth-width-8);
+    const top = useAbove ? null : rect.bottom+4;
+    const bottom = useAbove ? win.innerHeight-rect.top+4 : null;
+    this.formulaMenu.set({...suggestions,left,top,bottom,width,maxHeight});
+    this.formulaChoice.set(0);
+  }
+  editCellInput(editor:HTMLInputElement): void {
+    this.editValue = editor.value;
+    this.updateFormulaMenu(editor);
+  }
+  editFormulaBarInput(editor:HTMLInputElement): void {
+    this.editBar(editor.value);
+    this.updateFormulaMenu(editor);
+  }
+  formulaCaret(event:KeyboardEvent): void {
+    if (["ArrowLeft","ArrowRight","Home","End"].includes(event.key) && event.target instanceof HTMLInputElement && this.editing())
+      this.updateFormulaMenu(event.target);
+  }
+  @HostListener("window:resize")
+  closeFormulaMenu(): void { this.formulaMenu.set(null); }
+  chooseFormula(item: FormulaSuggestion): void {
+    const menu = this.formulaMenu(), editor = this.formulaEditor();
+    if (!menu || !editor || !this.editing()) return;
+    const suffix = this.editValue.slice(menu.end);
+    const open = /^\s*\(/.exec(suffix);
+    const insertion = item.insertName + (open ? "" : "(");
+    this.editValue = this.editValue.slice(0,menu.start) + insertion + suffix;
+    editor.value = this.editValue;
+    const caret = menu.start+insertion.length+(open?.[0].length ?? 0);
+    this.closeFormulaMenu();
+    editor.focus({preventScroll:true});
+    editor.setSelectionRange(caret,caret);
+  }
+  private formulaMenuKey(event:KeyboardEvent): boolean {
+    const menu = this.formulaMenu();
+    if (!menu || !this.editing() || event.altKey || event.ctrlKey || event.metaKey) return false;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      this.closeFormulaMenu();
+      return true;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      this.formulaChoice.update(i=>(i+(event.key === "ArrowDown" ? 1 : -1)+menu.items.length)%menu.items.length);
+      this.changeDetector.detectChanges();
+      this.element.nativeElement.querySelector("#formula-option-"+this.formulaChoice())?.scrollIntoView({block:"nearest"});
+      return true;
+    }
+    if ((event.key === "Tab" && !event.shiftKey) || (event.key === "Enter" && !!menu.prefix)) {
+      event.preventDefault();
+      this.chooseFormula(menu.items[this.formulaChoice()]);
+      return true;
+    }
+    return false;
+  }
   editBar(value: string): void {
     const { row, col } = this.active();
     if (!this.editable(row, col)) return;
@@ -657,6 +734,7 @@ export class MasterSheetComponent implements OnDestroy {
     });
   }
   onScroll(): void {
+    if (this.formulaMenu() && !this.editingBar()) this.closeFormulaMenu();
     const viewport = this.viewport().nativeElement;
     const first = this.firstVisibleRow();
     const down = viewport.scrollTop > this.scrollTop();
@@ -908,6 +986,7 @@ export class MasterSheetComponent implements OnDestroy {
       const bar = this.element.nativeElement.querySelector<HTMLInputElement>(".sheet-content");
       bar?.focus();
       bar?.setSelectionRange(this.editValue.length,this.editValue.length);
+      if (bar) this.updateFormulaMenu(bar);
     }
   }
   private formulaRead(row: SheetRow, pending: RowPatch, letter: string): string {
@@ -1780,6 +1859,7 @@ export class MasterSheetComponent implements OnDestroy {
       const cursor = start+text.length;
       editor.setSelectionRange(cursor,cursor);
     };
+    this.closeFormulaMenu();
     insert(row,col);
     const drag = new AbortController();
     const stop = () => drag.abort();
@@ -1923,6 +2003,7 @@ export class MasterSheetComponent implements OnDestroy {
     control?.focus({ preventScroll: true });
     if (initial === undefined && control?.type === "text") control.select();
     else if (control?.type === "text") control.setSelectionRange(control.value.length, control.value.length);
+    if (control?.type === "text") this.updateFormulaMenu(control);
   }
   columnOptions(column: Column): { value: string; label: string }[] {
     return masterOptions(column, this.businessUnits(), !!this.layout());
@@ -2065,6 +2146,7 @@ export class MasterSheetComponent implements OnDestroy {
     this.focus();
   }
   commit(): boolean {
+    this.closeFormulaMenu();
     const cell = this.editing();
     if (!cell) return true;
     const record = this.rows()[cell.row], column = this.columns()[cell.col];
@@ -2089,7 +2171,7 @@ export class MasterSheetComponent implements OnDestroy {
   }
   editorKey(event: KeyboardEvent): void {
     event.stopPropagation();
-    if (event.isComposing) return;
+    if (event.isComposing || this.formulaMenuKey(event)) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
       void this.save();

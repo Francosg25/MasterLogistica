@@ -30,15 +30,66 @@ export function loadEngine() {
   });
 }
 
-const names: Record<string,string> = {
-  SUMA:"SUM", PROMEDIO:"AVERAGE", SI:"IF", "SI.ERROR":"IFERROR", Y:"AND", O:"OR", NO:"NOT",
-  CONTAR:"COUNT", CONTARA:"COUNTA", "CONTAR.SI":"COUNTIF", "SUMAR.SI":"SUMIF",
-  REDONDEAR:"ROUND", ENTERO:"INT", RESIDUO:"MOD", RAIZ:"SQRT", POTENCIA:"POWER",
-  CONCATENAR:"CONCATENATE", IZQUIERDA:"LEFT", DERECHA:"RIGHT", EXTRAE:"MID",
-  LARGO:"LEN", MAYUSC:"UPPER", MINUSC:"LOWER", ESPACIOS:"TRIM", FECHA:"DATE",
-  AÑO:"YEAR", MES:"MONTH", DIA:"DAY", MEDIANA:"MEDIAN", PRODUCTO:"PRODUCT",
-};
-const allowed = new Set([...Object.values(names), "MIN", "MAX", "ABS"]);
+// The autocomplete and parser share this catalog, so the menu cannot advertise
+// functions that the calculation engine would reject.
+export interface FormulaFunction { name: string; english: string; arguments: string; description: string }
+export const formulaFunctions: readonly FormulaFunction[] = [
+  ["SUMA","SUM","número1; número2; …","Suma números y rangos de celdas."],
+  ["PROMEDIO","AVERAGE","número1; número2; …","Calcula el promedio de los valores."],
+  ["SI","IF","condición; valor_si_verdadero; valor_si_falso","Devuelve un resultado según una condición."],
+  ["REDONDEAR","ROUND","número; decimales","Redondea un número a los decimales indicados."],
+  ["MAX","MAX","número1; número2; …","Devuelve el valor mayor."],
+  ["MIN","MIN","número1; número2; …","Devuelve el valor menor."],
+  ["CONTAR","COUNT","valor1; valor2; …","Cuenta las celdas con números."],
+  ["CONTARA","COUNTA","valor1; valor2; …","Cuenta las celdas que contienen datos."],
+  ["SUMAR.SI","SUMIF","rango; criterio; rango_suma","Suma los valores que cumplen un criterio."],
+  ["CONTAR.SI","COUNTIF","rango; criterio","Cuenta los valores que cumplen un criterio."],
+  ["SI.ERROR","IFERROR","valor; valor_si_error","Devuelve un valor alternativo si hay un error."],
+  ["Y","AND","condición1; condición2; …","Comprueba que todas las condiciones se cumplan."],
+  ["O","OR","condición1; condición2; …","Comprueba que al menos una condición se cumpla."],
+  ["NO","NOT","condición","Invierte el resultado lógico."],
+  ["ABS","ABS","número","Devuelve el valor absoluto."],
+  ["ENTERO","INT","número","Redondea hacia abajo al entero más cercano."],
+  ["RESIDUO","MOD","número; divisor","Devuelve el resto de una división."],
+  ["RAIZ","SQRT","número","Calcula la raíz cuadrada."],
+  ["POTENCIA","POWER","número; potencia","Eleva un número a una potencia."],
+  ["MEDIANA","MEDIAN","número1; número2; …","Devuelve la mediana."],
+  ["PRODUCTO","PRODUCT","número1; número2; …","Multiplica los números indicados."],
+  ["CONCATENAR","CONCATENATE","texto1; texto2; …","Une textos."],
+  ["IZQUIERDA","LEFT","texto; caracteres","Extrae caracteres desde el principio."],
+  ["DERECHA","RIGHT","texto; caracteres","Extrae caracteres desde el final."],
+  ["EXTRAE","MID","texto; posición_inicial; caracteres","Extrae una parte del texto."],
+  ["LARGO","LEN","texto","Cuenta los caracteres de un texto."],
+  ["MAYUSC","UPPER","texto","Convierte a mayúsculas."],
+  ["MINUSC","LOWER","texto","Convierte a minúsculas."],
+  ["ESPACIOS","TRIM","texto","Quita espacios adicionales."],
+  ["FECHA","DATE","año; mes; día","Construye una fecha."],
+  ["AÑO","YEAR","fecha","Devuelve el año de una fecha."],
+  ["MES","MONTH","fecha","Devuelve el mes de una fecha."],
+  ["DIA","DAY","fecha","Devuelve el día de una fecha."],
+].map(([name,english,args,description]) => ({name,english,arguments:args,description}));
+const names: Record<string,string> = Object.fromEntries(formulaFunctions.map(f=>[f.name,f.english]));
+const allowed = new Set(formulaFunctions.map(f=>f.english));
+export interface FormulaSuggestion extends FormulaFunction { insertName: string }
+export function suggestFunctions(expression:string, caret:number) {
+  if (!expression.startsWith("=")) return null;
+  const before = expression.slice(0,caret);
+  // Quoted text (including escaped double quotes) is not a function name.
+  if ((before.match(/"/g)?.length ?? 0) % 2) return null;
+  const match = /(?:^|[=+*/^&%,;(<>=-])\s*([A-ZÑ.]*)$/i.exec(before);
+  if (!match || (!match[1] && before.trim() !== "=")) return null;
+  const prefix = match[1].toUpperCase();
+  const suffix = expression.slice(caret);
+  const rest = /^[A-ZÑ.]*/i.exec(suffix)?.[0] ?? "";
+  // If the caret is inside a cell reference, leave the address alone.
+  if (/^\$?\d/.test(suffix.slice(rest.length))) return null;
+  const items: FormulaSuggestion[] = formulaFunctions.flatMap(f => {
+    if (f.name.startsWith(prefix)) return [{...f,insertName:f.name}];
+    if (f.english.startsWith(prefix)) return [{...f,insertName:f.english}];
+    return [];
+  });
+  return items.length ? {start:caret-match[1].length,end:caret+rest.length,prefix,items} : null;
+}
 const token = /"(?:[^"]|"")*"|\$?[A-Za-z]{1,3}\$?\d+|[A-Za-zÑñ.]+(?=\s*\()|\d+(?:\.\d+)?|\.\d+|\s+|./g;
 const refPattern = /^(\$?)([A-Z]{1,3})(\$?)(\d+)$/i;
 export function columnNumber(letter: string) {
