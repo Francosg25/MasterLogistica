@@ -50,6 +50,12 @@
                 <i [style.background]="color.after" [title]="color.after || 'Sin relleno'"></i>
               </span>
             }
+            @if (changes && entry.font; as color) {
+              <span class="colors">Letra
+                <i [style.background]="color.before" [title]="color.before || 'Automático'"></i> →
+                <i [style.background]="color.after" [title]="color.after || 'Automático'"></i>
+              </span>
+            }
             @if (entry.row < 0) { <span class="reveal">Quitar filtros e ir a la fila</span> }
           </span>
         </button>

@@ -173,6 +173,10 @@ class ShipmentPatch(Schema):
         Annotated[str, Field(pattern=r"^(?:master\.)?[a-z][a-z0-9_]{0,47}$")],
         Annotated[str, Field(pattern=r"^#[a-fA-F0-9]{6}$")] | None,
     ] = Field(default_factory=dict, max_length=80)
+    cell_font_colors: dict[
+        Annotated[str, Field(pattern=r"^(?:master\.)?[a-z][a-z0-9_]{0,47}$")],
+        Annotated[str, Field(pattern=r"^#[a-fA-F0-9]{6}$")] | None,
+    ] = Field(default_factory=dict, max_length=80)
     reference_raw: Annotated[str, Field(min_length=1, max_length=160)] | None = None
     company_code: OptionalCompany = ""
     process_code: Process | None = None
@@ -222,6 +226,7 @@ class ShipmentRead(VersionedRead):
                     "excel_formula_columns",
                     "has_excel_source",
                     "cell_fills",
+                    "cell_font_colors",
                     "excel_cells",
                     "sheet_position",
                 }
@@ -237,6 +242,7 @@ class ShipmentRead(VersionedRead):
             fields["sheet_position"] = metadata.get("sheet_position")
             fields["excel_cells"] = excel.get("excel_values", {})
             fields["cell_fills"] = metadata.get("cell_fills", {})
+            fields["cell_font_colors"] = metadata.get("cell_font_colors", {})
             return fields
         return value
 
@@ -245,6 +251,7 @@ class ShipmentRead(VersionedRead):
     movement_number: int | None = None
     master_data: dict[str, str | None] = Field(default_factory=dict)
     cell_fills: dict[str, str] = Field(default_factory=dict)
+    cell_font_colors: dict[str, str] = Field(default_factory=dict)
     excel_cells: dict[str, Annotated[str, StringConstraints(strip_whitespace=False)] | None] = (
         Field(default_factory=dict)
     )

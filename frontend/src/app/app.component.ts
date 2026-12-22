@@ -42,7 +42,6 @@ import {
   Owner,
   Page,
   Shipment,
-  STATUS,
   Summary,
   Supplier,
   User,
@@ -283,7 +282,6 @@ export class AppComponent implements OnInit {
   userInitials = computed(() => this.auth.local || this.demo() ? "UP" : this.accountName().trim().split(/\s+/).slice(0, 2).map(part => part[0] ?? "").join("").toUpperCase());
   demo = signal(false);
   practice = signal(false);
-  filtersVisible = signal(false);
   readonly showMasterColumnFilters = signal(true);
   readonly masterColumnFilters = signal<Partial<Record<string, string[]>>>({});
   readonly masterColumnWidths = signal<Partial<Record<string, number>>>({});
@@ -314,20 +312,7 @@ export class AppComponent implements OnInit {
   identifierError = signal("");
   identifiersLoading = signal(false);
   conflict = signal(false);
-  readonly views = [
-    { status: "", label: "Todas" },
-    { status: "IN_TRANSIT", label: "En tránsito" },
-    { status: "CUSTOMS", label: "En aduana" },
-    { status: "DELIVERED", label: "Entregadas" },
-  ];
-  activeStatus = signal("");
-  async selectStatus(status: string): Promise<void> {
-    this.filters.controls.status.setValue(status);
-    await this.apply();
-  }
-  status = STATUS;
   readonly operationLabel = operationLabel;
-  get statusCodes(): string[] { return [...new Set([...Object.keys(STATUS), ...this.catalog()?.shipment_statuses ?? [], ...Object.keys(this.summary()?.by_status ?? {}).filter(Boolean)])]; }
   canWrite = computed(
     () =>
       !this.demo() &&
@@ -464,7 +449,6 @@ export class AppComponent implements OnInit {
     this.masterColumnWidths.set({});
     this.showMasterColumnFilters.set(true);
     this.applied = {};
-    this.activeStatus.set("");
     this.ordering.set({ key: "", direction: "asc" });
     return true;
   }
@@ -525,7 +509,6 @@ export class AppComponent implements OnInit {
   );
   filters = new FormBuilder().nonNullable.group({
     q: [""],
-    status: [""],
     business_unit: [""],
     company_code: [""],
     operation_code: [""],
@@ -630,7 +613,6 @@ export class AppComponent implements OnInit {
     this.demoRows = data.masterDemoShipments;
     this.filters.reset();
     this.applied = {};
-    this.activeStatus.set("");
     this.error.set("");
     this.notice.set("");
     await this.resetMaster();
@@ -676,7 +658,6 @@ export class AppComponent implements OnInit {
     if (this.sheet && !await this.sheet.canLeave()) return;
     values.q = referenceQuery.trim();
     this.filters.controls.q.setValue(values.q);
-    this.activeStatus.set(values.status);
     this.ordering.set({ key: sort_by, direction: sort_direction === "desc" ? "desc" : "asc" });
     this.applied = Object.fromEntries(
       Object.entries(values)
@@ -808,11 +789,6 @@ export class AppComponent implements OnInit {
     return (
       this.owners().find((owner) => owner.id === id)?.display_name ?? "Usuario"
     );
-  }
-  count(status: string): string {
-    return this.summary()
-      ? String(this.summary()!.by_status[status] ?? 0)
-      : "—";
   }
   openBatchMasterUpdate(): void {
     if (this.section() === "home" && this.canRefreshMasters()) this.batchMasterUpdate.set(true);

@@ -159,6 +159,7 @@ export const EVENTS: Record<string, string> = {
 };
 export const FIELDS: Record<string, string> = {
   cell_fills: "Color de relleno",
+  cell_font_colors: "Color de letra",
   amount_basis: "Base de conciliación",
   settlement_fx: "Tipo de cambio aplicado (MXN por USD)",
   provision_amount: "Descontado de la provisión",

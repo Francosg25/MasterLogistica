@@ -67,6 +67,33 @@ def test_cell_history_filters_values_colors_and_enforces_ownership(review_enviro
     assert [x["after"] for x in history("master.week")["items"]][:2] == ["15", "11"]
 
 
+def test_cell_font_color_is_independent_of_content_and_fill(review_environment):
+    e = review_environment
+    row = create_shipment(e, origin="Laredo")
+    path = "/api/v1/shipments/" + row["id"]
+    headers = e["headers"]("one")
+
+    def paint(version, color, **extra):
+        return e["client"].patch(
+            path, headers=headers,
+            json={"expected_version": version, "cell_font_colors": {"origin": color}, **extra},
+        )
+
+    assert paint(1, "red").status_code == 422
+    first = paint(1, "#C00000", cell_fills={"origin": "#fff2b3"})
+    assert first.status_code == 200, first.text
+    assert first.json()["cell_font_colors"] == {"origin": "#c00000"}
+    assert paint(2, None).status_code == 200
+    saved = e["client"].get(path, headers=headers).json()
+    assert saved["origin"] == "Laredo"
+    assert saved["cell_font_colors"] == {}
+    assert saved["cell_fills"] == {"origin": "#fff2b3"}
+    history = e["client"].get(path + "/cell-history?field=origin", headers=headers).json()
+    latest = history["items"][0]
+    assert latest["before_font"] == "#c00000" and latest["after_font"] is None
+    assert latest["before_fill"] == latest["after_fill"] == "#fff2b3"
+
+
 def test_reference_index_ignores_date_alerts_and_preserves_date_cells(review_environment):
     e = review_environment
     row = create_shipment(e, ship_date="2026-10-20", delivery_date="2026-10-12")

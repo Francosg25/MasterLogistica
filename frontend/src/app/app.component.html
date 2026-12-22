@@ -161,8 +161,7 @@
                 </form>
                 <small>Incluye columnas fijas y ocultas. Solo en este navegador y para este master.</small>
               </div>
-              <button class="button subtle" type="button" (click)="filtersVisible.set(!filtersVisible())"
-                [attr.aria-expanded]="filtersVisible()" aria-controls="master-filters" aria-label="Filtros generales" title="Filtros generales"><app-icon name="changes" /></button>
+              <button class="button subtle" type="button" popovertarget="master-filters" aria-controls="master-filters" aria-label="Filtros generales" title="Filtros generales"><app-icon name="changes" /></button>
             }
             <button class="button secondary" type="button" (click)="focusedSheet.set(!focusedSheet())" [attr.aria-label]="focusedSheet() ? 'Salir de vista ampliada' : 'Ampliar master'" [title]="focusedSheet() ? 'Salir de vista ampliada' : 'Ampliar master'"><app-icon name="expand" /></button>
             @if (canWrite()) {
@@ -218,43 +217,11 @@
             @if (loading() || error() || !showOperations() || (!rows().length && !canCreate())) {
               <div class="master-fallback-tools"><ng-container [ngTemplateOutlet]="masterControls" /></div>
             }
-            <form id="master-filters" class="filters" [hidden]="!filtersVisible() || !showOperations()" [formGroup]="filters" (ngSubmit)="apply()">
-              <div class="filter-main">
-                <label
-                  ><span class="sr-only">Estado</span
-                  ><select aria-label="Estado" formControlName="status">
-                    <option value="">Todos los estados</option>
-                    @for (code of statusCodes; track code) {
-                      <option [value]="code">{{ status[code] || code }}</option>
-                    }
-                  </select></label
-                >
-                <button
-                  class="button secondary"
-                  type="submit"
-                  [disabled]="loading() || sheet?.saving()"
-                >
-                  Aplicar
-                </button>
-                <button
-                  class="button subtle"
-                  type="button"
-                  (click)="clear()"
-                  [disabled]="loading() || sheet?.saving()"
-                >
-                  Limpiar filtros
-                </button>
-                <button
-                  class="button subtle refresh-button"
-                  type="button"
-                  (click)="refresh()"
-                  [disabled]="loading() || sheet?.saving()"
-                >
-                  Actualizar
-                </button>
-              </div>
-              <details class="more-filters">
-                <summary>Más filtros</summary>
+            <form id="master-filters" #advanced popover="auto" aria-label="Filtros generales"
+              [formGroup]="filters" (ngSubmit)="advanced.hidePopover(); apply()">
+              <header><strong>Filtros generales</strong>
+                <button type="button" class="icon-button" aria-label="Cerrar filtros" (click)="advanced.hidePopover()">×</button>
+              </header>
                 <div class="filter-grid">
                   <label>Ordenar por<select aria-label="Ordenar columna del master" formControlName="sort_by">
                     <option value="">Registros recientes</option>
@@ -300,7 +267,31 @@
                       formControlName="ship_date_to"
                   /></label>
                 </div>
-              </details>
+              <div class="filter-main">
+                <button
+                  class="button secondary"
+                  type="submit"
+                  [disabled]="loading() || sheet?.saving()"
+                >
+                  Aplicar
+                </button>
+                <button
+                  class="button subtle"
+                  type="button"
+                  (click)="advanced.hidePopover(); clear()"
+                  [disabled]="loading() || sheet?.saving()"
+                >
+                  Limpiar filtros
+                </button>
+                <button
+                  class="button subtle refresh-button"
+                  type="button"
+                  (click)="advanced.hidePopover(); refresh()"
+                  [disabled]="loading() || sheet?.saving()"
+                >
+                  Actualizar
+                </button>
+              </div>
             </form>
             @if (error()) {
               <div class="error table-error" role="alert">

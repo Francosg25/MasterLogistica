@@ -25,6 +25,12 @@
             <i [style.background-color]="entry.after_fill"></i>{{ entry.after_fill || 'Sin color' }}
           </span></div>
         }
+        @if (entry.before_font !== entry.after_font) {
+          <div class="value"><small>Letra</small><span>
+            <i [style.background-color]="entry.before_font"></i>{{ entry.before_font || 'Automático' }} →
+            <i [style.background-color]="entry.after_font"></i>{{ entry.after_font || 'Automático' }}
+          </span></div>
+        }
       </article>
     } @empty {
       @if (!busy() && !error()) { <p>No hay cambios registrados para esta celda.</p> }

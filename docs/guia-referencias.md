@@ -14,7 +14,7 @@ Trabaja en **Vista de operaciones**. Si abres **Hoja de Excel**, estarás consul
 | Ver solo las filas con la misma BU | Haz clic derecho en la BU y elige **Filtrar por…**. Quita ese filtro con la **×** junto a su nombre. Los demás filtros se conservan. |
 | Buscar en todos los masters disponibles | Pulsa **Ctrl+K** y escribe la referencia. Desde su ficha puedes consultar los movimientos. |
 
-Las pestañas inferiores permiten cambiar entre tus masters autorizados. El botón de cuadrícula a su izquierda vuelve a la selección de responsables. La barra superior reúne búsqueda, filtros, vistas, creación, acciones de edición y herramientas. Pasa el ratón por los iconos para ver su nombre. Al regresar a un master en la misma pestaña se recupera la última celda y su desplazamiento cuando la operación sigue disponible. Los filtros, el orden y los anchos se conservan mientras cambias entre masters durante la sesión. En **Mis vistas** asigna un nombre a los filtros, el orden, los anchos y la selección de columnas fijas u ocultas para reutilizarlos en este navegador. **Vista original** restaura el diseño y quita todos los filtros y el orden personalizado. Los colores del master se gestionan por separado mediante **Colores**.
+Las pestañas inferiores permiten cambiar entre tus masters autorizados. El botón de cuadrícula a su izquierda vuelve a la selección de responsables. La barra superior reúne búsqueda, filtros, vistas, creación, acciones de edición y herramientas. Pasa el ratón por los iconos para ver su nombre. Al regresar a un master en la misma pestaña se recupera la última celda y su desplazamiento cuando la operación sigue disponible. Los filtros, el orden y los anchos se conservan mientras cambias entre masters durante la sesión. En **Mis vistas** asigna un nombre a los filtros, el orden, los anchos y la selección de columnas fijas u ocultas para reutilizarlos en este navegador. **Vista original** restaura el diseño y quita todos los filtros y el orden personalizado. Los colores del master se gestionan por separado mediante **Formato**.
 
 En **Inicio**, pulsa **Facturas por aplicar** o **Provisiones vivas** para abrir el mismo periodo y los estados que componen el indicador. Pulsa **Ver todos** para retirar el filtro. En el listado de avisos, usa **Ir a la celda** para localizar la operación exacta; se abren las referencias sin los filtros previos para que el aviso quede visible. El distintivo .ARRASTRE es válido.
 
@@ -80,16 +80,22 @@ Selecciona un rango y arrastra su borde azul (el pequeño control de movimiento 
 
 ### Personalizar las columnas
 
-En **Referencias → Vista de operaciones**, abre **Columnas** junto a **Colores**. Busca un encabezado por nombre o letra. Desmarca la casilla para ocultarlo y vuelve a marcarla para mostrarlo. También puedes hacer clic derecho en el encabezado y elegir **Fijar columna** u **Ocultar columna**.
+En **Referencias → Vista de operaciones**, abre **Columnas** junto a **Formato**. Busca un encabezado por nombre o letra. Desmarca la casilla para ocultarlo y vuelve a marcarla para mostrarlo. También puedes hacer clic derecho en el encabezado y elegir **Fijar columna** u **Ocultar columna**.
 
 - Las columnas fijas quedan a la izquierda en su orden original y conservan su letra. Cada analista puede elegirlas. La columna D empieza libre.
 - Para quitar la fijación de una sola columna, elige **Liberar**. **Restaurar columnas** muestra y libera todas, conservando los filtros, anchos y colores.
 - El navegador recuerda la selección de cada usuario para cada master. Al reducir la ventana, algunas columnas pueden liberarse temporalmente para dejar sitio a la captura.
 - Al pegar un bloque se usan las columnas visibles en el orden de la pantalla. Los filtros de las columnas ocultas siguen activos y aparecen sobre la hoja. **Exportar CSV** incluye todas las columnas en su orden original, incluidas las ocultas.
 
+### Cambiar el color de las celdas
+
+Selecciona una celda o un rango de filas guardadas. Junto a la barra de fórmulas, usa el bote para el **Color de relleno** y la **A** para el **Color de letra**. Pulsa la flecha para elegir un tono o abre **Más colores…**. La franja bajo cada icono indica qué color se repetirá al pulsarlo.
+
+Usa **Sin relleno** o **Automático** para quitar solo ese color. El autoguardado conserva ambos formatos en el master. Para personalizar una columna completa o su encabezado solo en tu navegador, usa **Formato de columna** o haz clic derecho en el encabezado.
+
 ### Consultar un cambio
 
-En una celda de una operación guardada, haz clic derecho o pulsa **Mayús+F10** y elige **Historial de celda**. El panel muestra primero el cambio más reciente, con autor, fecha, valor anterior, valor nuevo y cambios de relleno cuando existen. Usa **Esc** para volver a la celda. El historial usa los registros disponibles en el servidor. Las preferencias visuales del navegador, los borradores y la práctica local quedan fuera del historial.
+En una celda de una operación guardada, haz clic derecho o pulsa **Mayús+F10** y elige **Historial de celda**. El panel muestra primero el cambio más reciente, con autor, fecha, valor anterior, valor nuevo y los cambios de relleno o color de letra. Usa **Esc** para volver a la celda. El historial usa los registros disponibles en el servidor. Las preferencias visuales del navegador, los borradores y la práctica local quedan fuera del historial.
 
 ### Revisar referencias y facturas
 

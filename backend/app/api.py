@@ -1194,7 +1194,7 @@ def apply_shipment_patch(shipment_id, data, request, session, user, *, commit_no
         raise HTTPException(409, "La fila ya no está disponible")
     version_matches(row, data.expected_version)
     updates = data.model_dump(exclude_unset=True, exclude={"expected_version"})
-    cell_fills = updates.pop("cell_fills", {})
+    formats = {k: updates.pop(k) for k in ("cell_fills", "cell_font_colors") if k in updates}
     edited_fields = {*updates, *(f"master.{key}" for key in updates.get("master_data") or {})}
     for prefix in ("carrier_broker", "shipping_line"):
         if prefix + "_name" in edited_fields:
@@ -1212,19 +1212,19 @@ def apply_shipment_patch(shipment_id, data, request, session, user, *, commit_no
             },
         }
         updates["source_metadata"] = metadata
-    if "master_data" in updates or cell_fills:
+    if "master_data" in updates or formats:
         owner = session.get(User, row.owner_id)
         try:
             if "master_data" in updates:
                 updates["master_data"] = merge_master_data(
                     owner, row.master_data, updates["master_data"]
                 )
-            if cell_fills:
-                colors = merge_cell_fills(owner, metadata.get("cell_fills", {}), cell_fills)
+            for field, changes in formats.items():
+                colors = merge_cell_fills(owner, metadata.get(field, {}), changes)
                 if colors:
-                    metadata["cell_fills"] = colors
+                    metadata[field] = colors
                 else:
-                    metadata.pop("cell_fills", None)
+                    metadata.pop(field, None)
                 updates["source_metadata"] = metadata
         except ValueError as error:
             raise HTTPException(422, str(error)) from None

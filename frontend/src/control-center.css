@@ -269,23 +269,51 @@ body { font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
 .workspace.master-workspace .sheet-actions .button { border-radius: 7px; }
 .workspace.master-workspace .masters-panel { border-radius: 12px; border-color: var(--border); box-shadow: var(--shadow-panel); }
 .workspace.master-workspace .sheet-actions { background: #f8faff; }
-.workspace.master-workspace .formula-bar .sheet-color-trigger {
-  flex: 0 0 32px; padding-inline: 0; justify-content: center;
+#master-filters, .sheet-color-palette {
+  box-sizing: border-box; max-height: calc(100dvh - 24px); overflow: auto;
+  border: 1px solid #c8d6e8; border-radius: 9px; background: #fff; color: #243954;
+  box-shadow: 0 10px 28px #182f542b, 0 2px 5px #182f5412; font-size: 13px;
 }
-.sheet-color-palette {
-  padding: 8px; border: 1px solid var(--border-strong); border-radius: 8px;
-  background: var(--surface); color: var(--text); box-shadow: var(--shadow-panel);
+#master-filters { width: min(610px, 96vw); padding: 16px; }
+#master-filters header { display: flex; align-items: center; justify-content: space-between; }
+#master-filters .filter-grid { grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr)); margin-bottom: 16px; }
+#master-filters :is(input,select) { width: 100%; min-width: 0; }
+.cell-color-control { display: flex; align-items: center; flex: none; border-radius: 5px; }
+.cell-color-control button {
+  display: grid; place-items: center; align-content: center; gap: 1px; background: transparent;
+  color: #263f60; cursor: pointer; border: 0; padding: 0; height: 28px; width: 29px; border-radius: 4px;
 }
-@supports (position-area: bottom span-right) {
+.cell-color-control button + button { width: 16px; }
+.cell-color-control button + button app-icon { width: 13px; }
+.cell-color-control b { font: 600 18px/17px Arial,sans-serif; }
+.cell-color-control i { width: 19px; height: 4px; border-radius: 1px; box-shadow: inset 0 0 0 1px #0b304125; }
+.cell-color-control button:disabled { opacity: .48; cursor: default; }
+.cell-color-control:is(:hover,:focus-within) { box-shadow: inset 0 0 0 1px #c4d3e6; }
+.cell-color-control button:not(:disabled):hover { background: #dae6fa; }
+.sheet-color-palette { width: min(254px, 96vw); padding: 10px; }
+@supports (position-area: bottom span-left) {
   .sheet-color-palette {
-    inset: auto; margin: 4px 0; position-area: bottom span-right; align-self: start; justify-self: start;
+    inset: auto; margin: 4px 0; position-area: bottom span-left; align-self: start; justify-self: end;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
 }
-.sheet-color-swatches { display: grid; grid-template-columns: repeat(4, 30px); gap: 5px; margin-bottom: 5px; }
-.sheet-color-swatches button { width: 30px; height: 30px; border: 1px solid #7a94aa; border-radius: 4px; cursor: pointer; }
-.sheet-color-swatches button:is(:hover, :focus-visible, [aria-pressed="true"]) { outline: 2px solid #285388; outline-offset: 1px; }
-.sheet-color-palette > .button { width: 100%; }
+.sheet-color-palette strong { display: block; padding: 2px 6px 6px; }
+.sheet-color-swatches {
+  display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; padding: 10px 2px;
+  border-block: 1px solid #e3e9f1; margin-block: 4px;
+}
+.sheet-color-swatches button {
+  aspect-ratio: 1; border: 1px solid #0b304125; border-radius: 3px; cursor: pointer; padding: 0;
+}
+.sheet-color-swatches button:is(:hover, :focus-visible, [aria-pressed="true"]) { outline: 2px solid #1d5dbb; outline-offset: 1px; }
+.sheet-color-palette :is(.cell-reset-color,label) {
+  width: 100%; display: flex; align-items: center; gap: 10px; background: transparent; border: 0;
+  border-radius: 5px; color: inherit; font: inherit; padding: 6px; cursor: pointer;
+}
+.sheet-color-palette :is(.cell-reset-color,label):hover { background: #edf3fc; }
+.sheet-color-palette input[type="color"] { cursor: pointer; padding: 0; width: 22px; min-height: 0; height: 22px; border: 0; }
+.cell-reset-color i { width: 17px; height: 17px; border: 1px solid #afbed1; background: linear-gradient(135deg,white 45%,#d94343 47% 53%,white 55%); }
+.cell-reset-color i.auto-text { background: #182a42; }
 .workspace.master-workspace .spreadsheet td.filled-cell.selected-cell {
   background-image: linear-gradient(#245b931a, #245b931a);
 }

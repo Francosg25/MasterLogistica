@@ -40,6 +40,7 @@ test("formulas follow the five masters and support bounded master ranges", async
 });
 
 test("editing the grid calculates, overrides, restores and persists formulas in SQLite", async ({page}) => {
+  test.setTimeout(60_000);
   const id = "f0000000-0000-0000-0000-000000000014";
   const ref = "RM4-9981SI26-M01-MAT";
   const result = await page.request.post("/api/v1/shipments", {data:{
@@ -109,7 +110,20 @@ test("editing the grid calculates, overrides, restores and persists formulas in 
   await paste("master.amount","300");
   await expect(cell("master.usd_standard_cost")).toHaveText("155");
   await save();
+  await cell("origin").click();
+  await page.getByRole("button", { name: "Aplicar color de relleno" }).click();
+  await page.getByRole("button", { name: "Color de letra", exact: true }).click();
+  await page.getByRole("button", { name: "Granate", exact: true }).click();
+  await save();
+  await open();
+  await cell("origin").click();
+  await expect(cell("origin")).toHaveCSS("background-color", "rgb(255, 242, 179)");
+  await expect(cell("origin").locator(".cell-text")).toHaveCSS("color", "rgb(192, 0, 0)");
+  await expect(bar).toHaveValue("=23+32");
+  await expect(cell("origin")).toHaveText("55");
   const saved = await (await page.request.get("/api/v1/shipments/"+item.id)).json();
   expect(saved.master_data.usd_standard_cost).toBe("155");
   expect(saved.ship_date).toBe("2026-12-17");
+  expect(saved.cell_fills.origin).toBe("#fff2b3");
+  expect(saved.cell_font_colors.origin).toBe("#c00000");
 });

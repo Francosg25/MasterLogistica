@@ -29,7 +29,7 @@ import { IconComponent } from "./icon.component";
 import { AutoDismissDirective } from "./auto-dismiss.directive";
 import { ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { ColumnResizeHandleComponent } from "./column-resize-handle.component";
-import { CELL_FILL_PREFIX, defaultOwner, masterOptions, masterValue, shipmentValues } from "./master-layout";
+import { CELL_FILL_PREFIX, CELL_FONT_PREFIX, defaultOwner, masterOptions, masterValue, shipmentValues } from "./master-layout";
 import { MasterField, MasterLayout } from "./types";
 import { nextSortDirection, SortDirection, SortHeaderComponent, TableOrder } from "./sort-header.component";
 import { InspectorMode, SheetEntry, SheetInspectorComponent } from "./sheet-inspector.component";
@@ -230,7 +230,8 @@ export class MasterSheetComponent implements OnDestroy {
   }
 
   bodyColumnText(colors: ColumnColors, cellFill: string | null): string | null {
-    return colors.text ?? (colors.fill ? contrastText(cellFill || colors.fill) : null);
+    const fill = cellFill || colors.fill;
+    return colors.text ?? (fill ? contrastText(fill) : null);
   }
 
   highestSavedSec = input(0);
@@ -534,7 +535,20 @@ export class MasterSheetComponent implements OnDestroy {
   private history: Changes[] = [];
   private forward: Changes[] = [];
   readonly toolsOpen = signal(false);
+  readonly paintTools = [
+    { kind: "fill", label: "Color de relleno", reset: "Sin relleno" },
+    { kind: "text", label: "Color de letra", reset: "Automático" },
+  ] as const;
+  readonly lastPaint = signal({ fill: "#fff2b3", text: "#c00000" });
   readonly colorPalette = [
+    { label: "Blanco", color: "#ffffff" },
+    { label: "Niebla", color: "#f2f2f2" },
+    { label: "Plata", color: "#d9d9d9" },
+    { label: "Ceniza", color: "#bfbfbf" },
+    { label: "Gris", color: "#808080" },
+    { label: "Grafito", color: "#595959" },
+    { label: "Carbón", color: "#262626" },
+    { label: "Negro", color: "#000000" },
     { label: "Amarillo", color: "#fff2b3" },
     { label: "Naranja", color: "#fbdab9" },
     { label: "Rojo", color: "#ffd6d6" },
@@ -543,6 +557,22 @@ export class MasterSheetComponent implements OnDestroy {
     { label: "Turquesa", color: "#c8efe7" },
     { label: "Azul", color: "#cce5fc" },
     { label: "Morado", color: "#e3d8f7" },
+    { label: "Dorado", color: "#ffc000" },
+    { label: "Mandarina", color: "#ed7d31" },
+    { label: "Escarlata", color: "#ff0000" },
+    { label: "Fucsia", color: "#e14993" },
+    { label: "Lima", color: "#92d050" },
+    { label: "Aguamarina", color: "#00b7a3" },
+    { label: "Celeste", color: "#00b0f0" },
+    { label: "Violeta", color: "#9966cc" },
+    { label: "Ocre", color: "#806000" },
+    { label: "Cobre", color: "#a64b00" },
+    { label: "Granate", color: "#c00000" },
+    { label: "Frambuesa", color: "#99004d" },
+    { label: "Bosque", color: "#006100" },
+    { label: "Petróleo", color: "#0b3041" },
+    { label: "Marino", color: "#1f4e78" },
+    { label: "Ciruela", color: "#7030a0" },
   ];
   readonly findOpen = signal(false);
   readonly findText = signal("");
@@ -893,7 +923,7 @@ export class MasterSheetComponent implements OnDestroy {
     const show = hidden.includes(field.key);
     if (!show && this.columns().length === 1) return;
     if (!show && (!this.commit() || Object.values(this.pendingDrafts()).some(patch =>
-        field.key in patch || CELL_FILL_PREFIX + field.key in patch))) {
+        field.key in patch || CELL_FILL_PREFIX + field.key in patch || CELL_FONT_PREFIX + field.key in patch))) {
       this.warn("Guarda o revisa los cambios de esta columna antes de ocultarla.");
       return;
     }
@@ -927,7 +957,7 @@ export class MasterSheetComponent implements OnDestroy {
   cellCount = computed(() =>
     Object.values(this.pendingDrafts()).reduce(
       (sum, row) => sum + new Set(Object.keys(row).map(key =>
-        this.rules().find(r => formulaKey(r) === key)?.key ?? (key.startsWith(CELL_FILL_PREFIX) ? key.slice(CELL_FILL_PREFIX.length) : key))).size,
+        this.rules().find(r => formulaKey(r) === key)?.key ?? key.replace(/^cell_(?:fills|font_colors)\./, ""))).size,
       0,
     ),
   );
@@ -1245,6 +1275,7 @@ export class MasterSheetComponent implements OnDestroy {
       if (changes && !changed) continue;
       const letter = this.letter(col);
       const fill = CELL_FILL_PREFIX + column.key;
+      const font = CELL_FONT_PREFIX + column.key;
       fields.push({
         id: record.id, row, col, letter, reference, changed, label: column.label,
         hint: FIELD_NAMES[column.key] && FIELD_NAMES[column.key] !== column.label ? FIELD_NAMES[column.key] : "",
@@ -1254,6 +1285,8 @@ export class MasterSheetComponent implements OnDestroy {
         before: changed ? this.formatValue(this.storedValue(record, column), column, this.isExcelValue(record, column)) : "",
         color: patch && fill in patch && !this.isNew(record) && !("values" in record)
           ? { before: record.cell_fills?.[column.key] ?? null, after: patch[fill] } : undefined,
+        font: patch && font in patch && !this.isNew(record) && !("values" in record)
+          ? { before: record.cell_font_colors?.[column.key] ?? null, after: patch[font] } : undefined,
       });
     }
     return fields;
@@ -1275,7 +1308,7 @@ export class MasterSheetComponent implements OnDestroy {
     this.toolsOpen.set(false);
     if (this.inspector() === mode) return this.closeInspector();
     if (mode === "changes") this.revealColumns(Object.values(this.pendingDrafts())
-      .flatMap(patch => Object.keys(patch).map(key => key.replace(/^cell_fills\./, ""))));
+      .flatMap(patch => Object.keys(patch).map(key => key.replace(/^cell_(?:fills|font_colors)\./, ""))));
     this.inspector.set(mode);
     this.changeDetector.detectChanges();
     this.inspectorPanel()?.focusSearch();
@@ -1313,16 +1346,16 @@ export class MasterSheetComponent implements OnDestroy {
     const key = this.columns()[entry.col].key;
     // Removing the draft restores the exact original, including literal Excel values.
     const rule = this.rules().find(r => r.key === key);
-    const keys = [key, CELL_FILL_PREFIX + key];
+    const keys = [key, CELL_FILL_PREFIX + key, CELL_FONT_PREFIX + key];
     if (rule) keys.push(formulaKey(rule));
     this.stageChanges(keys.map(key => ({
       id: entry.id, key, original: null, value: null,
     })));
   }
-  readonly activeFill = computed(() => {
+  activeColor(kind: "fill" | "text") {
     const row = this.rows()[this.active().row];
-    return row ? this.cellFill(row, this.activeColumn()) : null;
-  });
+    return row ? this.cellColor(row, this.activeColumn(), kind) : null;
+  }
   get canRedo(): boolean { return this.forward.length > 0; }
   get canUndo(): boolean {
     return this.history.length > 0;
@@ -1424,14 +1457,15 @@ export class MasterSheetComponent implements OnDestroy {
   }
   isDirty(row: SheetRow, column: Column): boolean {
     const patch = this.drafts()[row.id];
-    return !!patch && (column.key in patch || CELL_FILL_PREFIX + column.key in patch ||
+    return !!patch && (column.key in patch || CELL_FILL_PREFIX + column.key in patch || CELL_FONT_PREFIX + column.key in patch ||
       (this.ruleByKey().has(column.key) && formulaKey(this.ruleByKey().get(column.key)!) in patch));
   }
-  cellFill(row: SheetRow, column: Column): string | null {
+  cellColor(row: SheetRow, column: Column, kind: "fill" | "text"): string | null {
     if (this.isNew(row) || "values" in row) return null;
     const patch = this.drafts()[row.id];
-    const key = CELL_FILL_PREFIX + column.key;
-    return patch && key in patch ? patch[key] : row.cell_fills?.[column.key] ?? null;
+    const key = (kind === "fill" ? CELL_FILL_PREFIX : CELL_FONT_PREFIX) + column.key;
+    const saved = kind === "fill" ? row.cell_fills : row.cell_font_colors;
+    return patch && key in patch ? patch[key] : saved?.[column.key] ?? null;
   }
   editable(row: number, col: number): boolean {
     return (
@@ -2124,9 +2158,10 @@ export class MasterSheetComponent implements OnDestroy {
     this.error.set(""); this.dismissWarning();
     this.notice.set("");
   }
-  paintCells(color: string | null, palette: HTMLElement): void {
+  paintCells(kind: "fill" | "text", color: string | null, palette?: HTMLElement): void {
+    if (color !== null && !isColor(color)) return;
     if (this.readOnly() || this.saving() || !this.rows().length || !this.commit()) return;
-    palette.hidePopover();
+    palette?.hidePopover();
     const rows = this.rows(), columns = this.columns(), cells = this.range();
     if (cells.some(({ row }) => this.isNew(rows[row]))) {
       this.warn("Espera a que se guarden las filas nuevas antes de aplicarles un color.");
@@ -2136,11 +2171,15 @@ export class MasterSheetComponent implements OnDestroy {
       this.warn("Recarga las filas con errores antes de cambiar su color.");
       return;
     }
+    if (color) this.lastPaint.update(previous => ({ ...previous, [kind]: color }));
+    const prefix = kind === "fill" ? CELL_FILL_PREFIX : CELL_FONT_PREFIX;
     this.stageChanges(cells.map(({ row, col }) => {
       const record = rows[row], column = columns[col].key;
       return {
-        id: record.id, key: CELL_FILL_PREFIX + column,
-        original: this.isNew(record) || "values" in record ? null : record.cell_fills?.[column] ?? null, value: color,
+        id: record.id, key: prefix + column,
+        original: this.isNew(record) || "values" in record ? null :
+          (kind === "fill" ? record.cell_fills : record.cell_font_colors)?.[column] ?? null,
+        value: color,
       };
     }));
     this.focus();
@@ -2867,6 +2906,7 @@ export class MasterSheetComponent implements OnDestroy {
     const stored = (row: Shipment, key: string): string | null => {
       if (key.startsWith("master.fx_")) return row.master_data?.[key.slice(7)] ?? null;
       if (key.startsWith(CELL_FILL_PREFIX)) return row.cell_fills?.[key.slice(CELL_FILL_PREFIX.length)] ?? null;
+      if (key.startsWith(CELL_FONT_PREFIX)) return row.cell_font_colors?.[key.slice(CELL_FONT_PREFIX.length)] ?? null;
       const column = columns.get(key);
       return column ? this.storedValue(row, column) || null : null;
     };

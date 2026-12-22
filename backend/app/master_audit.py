@@ -81,7 +81,10 @@ def cell_history(session, shipment_id, field, owner_name, offset, limit):
         old_fill, new_fill = (
             (snapshot.get("cell_fills") or {}).get(key) for snapshot in (old, new)
         )
-        if previous == current and old_fill == new_fill:
+        old_font, new_font = (
+            (snapshot.get("cell_font_colors") or {}).get(key) for snapshot in (old, new)
+        )
+        if previous == current and old_fill == new_fill and old_font == new_font:
             continue
         if count >= offset:
             when = entry.occurred_at
@@ -99,6 +102,8 @@ def cell_history(session, shipment_id, field, owner_name, offset, limit):
                     after=current,
                     before_fill=old_fill,
                     after_fill=new_fill,
+                    before_font=old_font,
+                    after_font=new_font,
                     before_literal=key in (old.get("excel_cells") or {}),
                     after_literal=key in (new.get("excel_cells") or {}),
                 )

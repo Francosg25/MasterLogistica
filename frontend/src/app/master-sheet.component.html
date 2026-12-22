@@ -250,24 +250,42 @@
     </button>
     <button class="button subtle sheet-column-format-trigger" type="button"
       aria-label="Formato de columna" title="Formato de columna · también con clic derecho en el encabezado"
-      (click)="openColumnFormat($event)"><app-icon name="paint" /> <span>Colores</span></button>
+      (click)="openColumnFormat($event)"><app-icon name="grid" /> <span>Formato</span></button>
 
   }
   @if (readOnly()) {
     <span class="locked-label">Solo lectura</span>
   } @else {
-    <button class="button subtle sheet-color-trigger" type="button" popovertarget="sheet-color-palette"
-      [disabled]="saving() || !rows().length || isNew(currentRow())" aria-label="Color de relleno" title="Color de relleno"><app-icon name="paint" /></button>
-    <div #palette class="sheet-color-palette" id="sheet-color-palette" popover role="group" aria-label="Color de relleno">
-      <div class="sheet-color-swatches">
-        @for (entry of colorPalette; track entry.color) {
-          <button type="button" [style.background-color]="entry.color" [title]="entry.label"
-            [attr.aria-label]="entry.label" [attr.aria-pressed]="activeFill() === entry.color"
-            (click)="paintCells(entry.color, palette)"></button>
-        }
+    @let unavailable = saving() || !rows().length || isNew(currentRow());
+    @for (tool of paintTools; track tool.kind) {
+      @let chosen = lastPaint()[tool.kind];
+      <div class="cell-color-control">
+        <button type="button" [disabled]="unavailable" [attr.aria-label]="'Aplicar ' + tool.label.toLowerCase()"
+          [title]="tool.label + ' · ' + chosen" (click)="paintCells(tool.kind, chosen)">
+          @if (tool.kind === 'fill') { <app-icon name="paint" /> } @else { <b aria-hidden="true">A</b> }
+          <i [style.background-color]="chosen"></i>
+        </button>
+        <button type="button" [disabled]="unavailable" [attr.popovertarget]="'cell-palette-' + tool.kind"
+          [attr.aria-label]="tool.label" [title]="tool.label + ' · Elegir color'"><app-icon name="chevron" /></button>
       </div>
-      <button class="button subtle" type="button" (click)="paintCells(null, palette)">Sin relleno</button>
-    </div>
+      <div #palette class="sheet-color-palette" [id]="'cell-palette-' + tool.kind" popover="auto"
+        role="group" [attr.aria-label]="tool.label">
+        <strong>{{ tool.label }}</strong>
+        <button type="button" class="cell-reset-color" (click)="paintCells(tool.kind, null, palette)">
+          <i [class.auto-text]="tool.kind === 'text'"></i>{{ tool.reset }}
+        </button>
+        @let currentColor = activeColor(tool.kind);
+        <div class="sheet-color-swatches">
+          @for (entry of colorPalette; track entry.color) {
+            <button type="button" [style.background-color]="entry.color" [title]="entry.label"
+              [attr.aria-label]="entry.label" [attr.aria-pressed]="currentColor === entry.color"
+              (click)="paintCells(tool.kind, entry.color, palette)"></button>
+          }
+        </div>
+        <label><input type="color" [attr.aria-label]="'Personalizar ' + tool.label.toLowerCase()" [value]="chosen"
+          (change)="paintCells(tool.kind, $any($event.target).value, palette)" />Más colores…</label>
+      </div>
+    }
     <button
       class="button subtle"
       (click)="begin(active().row, active().col)"
@@ -444,9 +462,9 @@
             @let selected = isSelected(r, c);
             @let writable = editable(r, c);
             @let shown = display(row, column);
-            @let fill = cellFill(row, column);
+            @let fill = cellColor(row, column, 'fill');
             @let bodyColors = columnStyles()[column.key].body;
-            @let textColor = bodyColumnText(bodyColors, fill);
+            @let textColor = cellColor(row, column, 'text') ?? bodyColumnText(bodyColors, fill);
             <td
               role="gridcell"
               [class.fixed-column]="c < pinnedLeft().length" [class.last-fixed]="c === pinnedLeft().length - 1"

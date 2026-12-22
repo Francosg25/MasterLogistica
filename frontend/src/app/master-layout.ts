@@ -1,6 +1,7 @@
 import { Catalogs, MasterData, MasterField, MasterLayout, MASTER_TYPES, OPERATIONS, Owner, Shipment, ShipmentValues } from "./types";
 
 export const CELL_FILL_PREFIX = "cell_fills.";
+export const CELL_FONT_PREFIX = "cell_font_colors.";
 
 export function defaultOwner(layout: MasterLayout | null, name: string): string {
   // A custom account can use the same column layout as a named master.
@@ -47,13 +48,15 @@ export function masterValue(row: Shipment, key: string, owner = ""): string {
 }
 
 export function shipmentValues(draft: Record<string, string | null>): ShipmentValues {
-  const values: ShipmentValues = {}, master: MasterData = {}, fills: MasterData = {};
+  const values: ShipmentValues = {}, master: MasterData = {}, fills: MasterData = {}, fonts: MasterData = {};
   for (const [key, value] of Object.entries(draft)) {
     if (key.startsWith("master.")) master[key.slice(7)] = value;
     else if (key.startsWith(CELL_FILL_PREFIX)) fills[key.slice(CELL_FILL_PREFIX.length)] = value;
+    else if (key.startsWith(CELL_FONT_PREFIX)) fonts[key.slice(CELL_FONT_PREFIX.length)] = value;
     else values[key] = value;
   }
   if (Object.keys(master).length) values["master_data"] = master;
   if (Object.keys(fills).length) values["cell_fills"] = fills;
+  if (Object.keys(fonts).length) values["cell_font_colors"] = fonts;
   return values;
 }

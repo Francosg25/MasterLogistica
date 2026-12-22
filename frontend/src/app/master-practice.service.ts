@@ -65,12 +65,12 @@ export class MasterPracticeService {
         }
         continue;
       }
-      if (key === "cell_fills") {
+      if (key === "cell_fills" || key === "cell_font_colors") {
         if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length > 80 ||
             Object.entries(value).some(([name, color]) => (
               (!this.fillFields.has(name) && !Object.hasOwn(this.limits, name)) ||
               (color !== null && (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)))
-            ))) throw new Error("El color de relleno de la práctica no es válido.");
+            ))) throw new Error("El color de la práctica no es válido.");
         continue;
       }
       if (!Object.hasOwn(this.limits, key) ||
@@ -121,13 +121,14 @@ export class MasterPracticeService {
     if (patch["master_data"]) merged["master_data"] = {
       ...latest.rows[base.id]?.patch["master_data"] as MasterData | undefined, ...patch["master_data"] as MasterData,
     };
-    if (patch["cell_fills"]) {
-      const fills = { ...latest.rows[base.id]?.patch["cell_fills"] as MasterData | undefined };
-      for (const [key, color] of Object.entries(patch["cell_fills"] as MasterData)) {
-        if (color === null) delete fills[key];
-        else fills[key] = color;
+    for (const field of ["cell_fills", "cell_font_colors"]) {
+      if (!patch[field]) continue;
+      const colors = { ...latest.rows[base.id]?.patch[field] as MasterData | undefined };
+      for (const [key, color] of Object.entries(patch[field] as MasterData)) {
+        if (color === null) delete colors[key];
+        else colors[key] = color;
       }
-      merged["cell_fills"] = fills;
+      merged[field] = colors;
     }
     latest.rows[base.id] = { version: version + 1, patch: merged };
     const content = JSON.stringify(latest);

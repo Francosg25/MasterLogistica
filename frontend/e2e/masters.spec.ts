@@ -271,6 +271,7 @@ async function mock(
       ...row, ...patch, row_version: row.row_version + 1,
       master_data: { ...row.master_data, ...patch.master_data },
       cell_fills: { ...row.cell_fills, ...patch.cell_fills },
+      cell_font_colors: { ...row.cell_font_colors, ...patch.cell_font_colors },
     });
     if (path === "/masters/shipments/batch-patch" && req.method() === "POST") {
       const items = body.items as { id: string; patch: Record<string, any> }[];
@@ -367,7 +368,6 @@ async function mock(
   await page.getByRole("navigation", { name: "Secciones" }).getByRole("button", { name: "Referencias", exact: true }).click();
   if (!options.noMaster) {
     await chooseOwner(page, "owner-1");
-    if (!options.collapsed) await page.getByRole("button", { name: "Filtros generales", exact: true }).click();
   }
   return requests;
 }
@@ -439,21 +439,15 @@ test("the Excel worksheet preserves original sheet order, hidden rows and duplic
 test("filters and reset retain the selected master", async ({ page }) => {
   await mock(page);
   await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
-  await page.getByLabel("Estado", { exact: true }).selectOption("CUSTOMS");
+  await page.getByRole("searchbox", { name: "Buscar referencia en el master" }).fill("RM1-0001");
+  await page.getByRole("button", { name: "Filtros generales", exact: true }).click();
+  await expect(page.locator('#master-filters select[aria-label="Estado"]')).toHaveCount(0);
   await page.getByRole("button", { name: "Aplicar", exact: true }).click();
-  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(2);
-  await page
-    .getByRole("button", { name: "Limpiar filtros", exact: true })
-    .click();
+  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(1);
+  await page.getByRole("button", { name: "Filtros generales", exact: true }).click();
+  await page.getByRole("button", { name: "Limpiar filtros", exact: true }).click();
   await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
   await expect(selectedOwner(page)).toHaveAttribute("data-owner-id", "owner-1");
-  await page.getByLabel("Estado", { exact: true }).selectOption("IN_TRANSIT");
-  await page.getByRole("button", { name: "Aplicar", exact: true }).click();
-  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(2);
-  await page
-    .getByRole("button", { name: "Limpiar filtros", exact: true })
-    .click();
-  await expect(page.locator("tbody tr[aria-rowindex]:not(.new-sheet-row)")).toHaveCount(8);
 });
 
 test("reference search and column filters reach every row of the selected master", async ({ page }) => {
@@ -678,7 +672,7 @@ test("database errors do not masquerade as empty success", async ({ page }) => {
 test("empty state and date range validation", async ({ page }) => {
   await mock(page, { empty: true });
   await expect(page.locator(".sheet-total")).toHaveText("0 operaciones");
-  await page.locator("summary").click();
+  await page.getByRole("button", { name: "Filtros generales", exact: true }).click();
   await page.getByLabel("Embarque desde").fill("2026-10-20");
   await page.getByLabel("Embarque hasta").fill("2026-10-01");
   await page.getByRole("button", { name: "Aplicar", exact: true }).click();
@@ -1022,6 +1016,7 @@ test("an offline draft survives scrolling and prevents a master switch", async (
   await expect(page.locator(".save-state")).toContainText("Sin conexión");
   await page.keyboard.press("Control+Home");
   await expect(cell(page, 0, "origin")).toHaveText("Cambio pendiente");
+  await page.getByRole("button", { name: "Filtros generales", exact: true }).click();
   await page.getByRole("button", { name: "Actualizar", exact: true }).click();
   await expect(cell(page, 0, "origin")).toHaveText("Cambio pendiente");
   await chooseOwner(page, "owner-2");
@@ -1615,7 +1610,7 @@ test("sorting from a master header flushes pending edits and preserves the filte
 
 test("sorting requests the entire filtered master", async ({ page }) => {
   await mock(page, { count: 65, profiles: true });
-  await page.getByText("Más filtros", { exact: true }).click();
+  await page.getByRole("button", { name: "Filtros generales", exact: true }).click();
   await page.getByLabel("Ordenar columna del master").selectOption("master.sec");
   await page.getByLabel("Dirección del orden").selectOption("desc");
   const order = page.waitForRequest(request => {
@@ -2714,4 +2709,40 @@ test("compact toolbar leaves the ready master selector only in the footer", asyn
   await page.keyboard.type("=SU");
   await expect(page.getByRole("listbox",{name:"Funciones disponibles"})).toBeVisible();
   await page.screenshot({path:"test-results/compact-formulas.png"});
+});
+
+test("font color and fill work independently on ranges and remember the last color", async ({ page }) => {
+  await mock(page, { profiles: true, count: 3 });
+  const first = cell(page, 0, "origin"), second = cell(page, 1, "origin");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const red = "rgb(192, 0, 0)";
+  await first.click();
+  await page.keyboard.press("Shift+ArrowDown");
+  await button("Aplicar color de relleno").click();
+  await button("Color de letra").click();
+  await button("Granate").click();
+  await expect(first.locator(".cell-text")).toHaveCSS("color", red);
+  await expect(second).toHaveCSS("color", red);
+  await expect(page.locator(".save-state")).toHaveText("2 celdas sin guardar");
+  await button("Deshacer").click();
+  await expect(first).not.toHaveCSS("color", red);
+  await expect(first).toHaveCSS("background-color", "rgb(255, 242, 179)");
+  await button("Rehacer").click();
+  await expect(second).toHaveCSS("color", red);
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
+  await first.click();
+  await button("Color de letra").click();
+  await button("Automático").click();
+  await expect(first).not.toHaveCSS("color", red);
+  await expect(second).toHaveCSS("color", red);
+  await button("Color de letra").click();
+  await page.getByLabel("Personalizar color de letra").fill("#204080");
+  await expect(first).toHaveCSS("color", "rgb(32, 64, 128)");
+  await second.click();
+  await button("Aplicar color de letra").click();
+  await expect(second).toHaveCSS("color", "rgb(32, 64, 128)");
+  await button("Color de relleno").click();
+  await button("Sin relleno").click();
+  await expect(second).toHaveCSS("color", "rgb(32, 64, 128)");
 });

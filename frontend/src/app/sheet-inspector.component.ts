@@ -16,6 +16,7 @@ export interface SheetEntry {
   missing: boolean;
   changed: boolean;
   color?: { before: string | null; after: string | null };
+  font?: { before: string | null; after: string | null };
 }
 
 const normalize = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();

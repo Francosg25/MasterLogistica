@@ -68,6 +68,7 @@ export interface Shipment {
   excel_formula_columns?: string[];
   excel_cells?: Record<string, string | null>;
   cell_fills?: Record<string, string>;
+  cell_font_colors?: Record<string, string>;
   has_excel_source?: boolean;
   reference_sequence?: number | null;
   direction?: string;

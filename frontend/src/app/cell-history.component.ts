@@ -8,6 +8,7 @@ export interface CellHistoryTarget {
 interface CellEvent {
   id: string; actor: string; occurred_at: string; created: boolean;
   before: string; after: string; before_fill: string | null; after_fill: string | null;
+  before_font: string | null; after_font: string | null;
   before_literal: boolean; after_literal: boolean;
 }
 
