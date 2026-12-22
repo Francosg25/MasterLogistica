@@ -217,12 +217,22 @@ class ShipmentRead(VersionedRead):
             fields = {
                 name: getattr(value, name)
                 for name in cls.model_fields
-                if name not in {"has_excel_source", "cell_fills", "excel_cells", "sheet_position"}
+                if name
+                not in {
+                    "excel_formula_columns",
+                    "has_excel_source",
+                    "cell_fills",
+                    "excel_cells",
+                    "sheet_position",
+                }
             }
             fields["master_data"] = stored_master_data(value)
             fields["operation_code"] = canonical_operation(fields["operation_code"])
             metadata = value.source_metadata or {}
             excel = metadata.get("master_import", {})
+            fields["excel_formula_columns"] = [
+                c for c in excel.get("formula_columns", []) if c in {"I", "Z", "AA", "AE"}
+            ]
             fields["has_excel_source"] = "original_cells" in excel
             fields["sheet_position"] = metadata.get("sheet_position")
             fields["excel_cells"] = excel.get("excel_values", {})
@@ -238,6 +248,7 @@ class ShipmentRead(VersionedRead):
     excel_cells: dict[str, Annotated[str, StringConstraints(strip_whitespace=False)] | None] = (
         Field(default_factory=dict)
     )
+    excel_formula_columns: list[str] = Field(default_factory=list)
     has_excel_source: bool = False
     sheet_position: int | None = None
     company_code: str
@@ -310,6 +321,7 @@ class MasterReferenceEntry(Schema):
 
 
 class MasterSheetPage(Page[ShipmentRead]):
+    formula_catalog: dict[str, dict[str, str]] = Field(default_factory=dict)
     highest_sec: int = 0
     pending_review: int = 0
     excel_sheets: list[MasterWorkbookSheet] = Field(default_factory=list)

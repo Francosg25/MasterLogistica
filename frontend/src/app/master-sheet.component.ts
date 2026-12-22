@@ -17,6 +17,7 @@ import {
   untracked,
   viewChild,
 } from "@angular/core";
+import { calculate, formulaAt, formulaKey, FormulaCatalog, FormulaRule, masterRules, parseFormula, precedents } from "./master-formulas";
 import { ApiError, ApiService } from "./api.service";
 import { missingFields, NewRow, newRowDefaults, operationDirection, RowPatch } from "./master-new-row";
 import { Shipment, STATUS, Supplier, OPERATIONS, MASTER_TYPES, masterOperationValue, masterStatusValue, supplierValues } from "./types";
@@ -347,7 +348,7 @@ export class MasterSheetComponent implements OnDestroy {
   // Prefilled cells are a template, so they do not create empty operations.
   private hasCapturedData(patch: RowPatch | undefined): boolean {
     return !!patch && Object.entries(patch).some(([key, value]) =>
-      key !== "master.sec" && key !== "master.owner" && !!value);
+      !key.startsWith("master.fx_") && key !== "master.sec" && key !== "master.owner" && !!value);
   }
   readonly pendingDrafts = computed<Changes>(() => Object.fromEntries(Object.entries(this.drafts())
     .filter(([id, patch]) => !id.startsWith("new-") || this.hasCapturedData(patch))));
@@ -846,12 +847,102 @@ export class MasterSheetComponent implements OnDestroy {
   cellCount = computed(() =>
     Object.values(this.pendingDrafts()).reduce(
       (sum, row) => sum + new Set(Object.keys(row).map(key =>
-        key.startsWith(CELL_FILL_PREFIX) ? key.slice(CELL_FILL_PREFIX.length) : key)).size,
+        this.rules().find(r => formulaKey(r) === key)?.key ?? (key.startsWith(CELL_FILL_PREFIX) ? key.slice(CELL_FILL_PREFIX.length) : key))).size,
       0,
     ),
   );
   address = computed(() => this.letter(this.active().col) + this.rowNumber(this.rows()[this.active().row], this.active().row));
   activeColumn = computed(() => this.columns()[this.active().col]);
+  readonly formulaCatalog = input<FormulaCatalog>({});
+  private readonly rules = computed(() => this.workbookView() ? [] : masterRules(this.layout()?.code)
+    .filter(rule => this.allColumns().some(c => c.key === rule.key && c.source_column === rule.letter)));
+  private readonly byLetter = computed(() => new Map(this.allColumns().map(c => [c.source_column, c])));
+  readonly activeRule = computed(() => this.rules().find(r => r.key === this.activeColumn()?.key));
+
+  private savedMode(row: SheetRow, rule: FormulaRule): string | null {
+    return this.isNew(row) || "values" in row ? null : row.master_data?.[formulaKey(rule).slice(7)] ?? null;
+  }
+  private formulaMode(row: SheetRow, rule: FormulaRule): string {
+    const draft = this.drafts()[row.id];
+    const explicit = draft && formulaKey(rule) in draft ? draft[formulaKey(rule)] : this.savedMode(row, rule);
+    if (explicit) return explicit;
+    if (this.isNew(row) || "values" in row || row.excel_formula_columns?.includes(rule.letter)) return "auto";
+    // A literal captured in Excel or by an earlier version takes precedence.
+    const value = this.storedValue(row, this.byLetter().get(rule.letter)!);
+    if (rule.letter === "AE" && !this.isExcelValue(row, this.byLetter().get(rule.letter)!)
+        && !Object.hasOwn(row.master_data ?? {}, "ocean_bl")) return "auto";
+    return value ? "manual" : "auto";
+  }
+  private expression(row: SheetRow, column: Column, number: number) {
+    const rule = this.rules().find(r => r.key === column?.key);
+    if (!rule || !row) return "";
+    const mode = this.formulaMode(row, rule);
+    return mode === "manual" ? "" : formulaAt(mode === "auto" ? rule.expression : mode, number);
+  }
+  readonly activeExpression = computed(() => {
+    const {row, col} = this.active();
+    return this.expression(this.rows()[row], this.columns()[col], row + 1);
+  });
+  restoreFormula() {
+    const rule = this.activeRule(), cell = this.active();
+    if (rule && this.editable(cell.row, cell.col) && this.commit()) {
+      this.stage([{...cell, value: formulaAt(rule.expression, cell.row + 1)}]);
+      this.focus();
+    }
+  }
+  private formulaRead(row: SheetRow, pending: RowPatch, letter: string): string {
+    const column = this.byLetter().get(letter);
+    if (!column) throw Error("La columna " + letter + " no existe en este master.");
+    if (this.rules().some(r => r.key === column.key))
+      throw Error("Usa columnas de captura para evitar referencias circulares.");
+    const value = Object.hasOwn(pending, column.key) ? pending[column.key] ?? "" : this.value(row, column);
+    return column.kind === "supplier" ? this.supplierNames().get(value) ?? value : value;
+  }
+  readonly formulaWarning = computed(() => {
+    const row = this.rows()[this.active().row], rule = this.activeRule();
+    if (!row || !rule || !this.activeExpression() || this.editing()) return "";
+    try {
+      const result = calculate(rule, this.formulaMode(row, rule), c => this.formulaRead(row, {}, c), this.formulaCatalog());
+      return result.warning || "";
+    } catch (e) { return e instanceof Error ? e.message : ""; }
+  });
+  private applyFormulas(changes: CellChange[], touched: Map<number,RowPatch>) {
+    let warning = "";
+    for (const [index, patch] of touched) {
+      const row = this.rows()[index];
+      for (const rule of this.rules()) {
+        const column = this.byLetter().get(rule.letter)!;
+        const raw = patch[rule.key];
+        const direct = Object.hasOwn(patch,rule.key);
+        if (direct && !raw && !this.value(row, column) && !this.savedMode(row, rule) &&
+            !this.drafts()[row.id]?.[formulaKey(rule)] && !rule.inputs.some(c => {
+              const input = this.byLetter().get(c);
+              return input && patch[input.key];
+            })) continue;
+        const mode = direct ? (raw?.startsWith("=") ? parseFormula(raw, index+1, rule) : "manual")
+          : this.formulaMode(row, rule);
+        if (!direct && (mode === "manual" || !precedents(rule, mode).some(c => {
+          const field = this.byLetter().get(c);
+          return field && Object.hasOwn(patch, field.key);
+        }))) continue;
+        let changed = false;
+        if (mode !== "manual") {
+          const result = calculate(rule, mode, c => this.formulaRead(row, patch, c), this.formulaCatalog());
+          if (result.warning && !warning) warning = rule.letter + (index+1) + " · " + result.warning;
+          const original = this.storedValue(row, column) || null;
+          const value = this.normalize(result.value, column);
+          changed = original !== value;
+          changes.push({id:row.id, key:rule.key, original, value});
+        }
+        // Store the mode with the result so a manual override survives subsequent edits.
+        if (direct || (changed && !this.savedMode(row,rule))) {
+          changes.push({id:row.id, key:formulaKey(rule), original:this.savedMode(row,rule), value:mode});
+        }
+      }
+    }
+    return warning;
+  }
+
   activeValue = computed(() => {
     const row = this.rows()[this.active().row];
     return row ? this.display(row, this.activeColumn()) : "";
@@ -980,7 +1071,10 @@ export class MasterSheetComponent implements OnDestroy {
     if (this.saving() || this.readOnly() || !this.commit()) return;
     const key = this.columns()[entry.col].key;
     // Removing the draft restores the exact original, including literal Excel values.
-    this.stageChanges([key, CELL_FILL_PREFIX + key].map(key => ({
+    const rule = this.rules().find(r => r.key === key);
+    const keys = [key, CELL_FILL_PREFIX + key];
+    if (rule) keys.push(formulaKey(rule));
+    this.stageChanges(keys.map(key => ({
       id: entry.id, key, original: null, value: null,
     })));
   }
@@ -1089,7 +1183,8 @@ export class MasterSheetComponent implements OnDestroy {
   }
   isDirty(row: SheetRow, column: Column): boolean {
     const patch = this.drafts()[row.id];
-    return !!patch && (column.key in patch || CELL_FILL_PREFIX + column.key in patch);
+    return !!patch && (column.key in patch || CELL_FILL_PREFIX + column.key in patch ||
+      this.rules().some(r => r.key === column.key && formulaKey(r) in patch));
   }
   cellFill(row: SheetRow, column: Column): string | null {
     if (this.isNew(row) || "values" in row) return null;
@@ -1490,7 +1585,8 @@ export class MasterSheetComponent implements OnDestroy {
     if (end <= last || this.readOnly() || this.saving()) return;
     const col = first.col, column = this.columns()[col];
     const source = this.rows().slice(first.row, last + 1).map(row => this.value(row, column));
-    if (!source.some(Boolean)) {
+    const formulas = this.rows().slice(first.row, last + 1).map(row => this.expression(row, column, 1));
+    if (!source.some(Boolean) && !formulas.some(Boolean)) {
       this.notice.set("Selecciona una celda con datos para rellenar.");
       return;
     }
@@ -1498,7 +1594,8 @@ export class MasterSheetComponent implements OnDestroy {
     const step = numeric ? BigInt(source[1]) - BigInt(source[0]) : 0n;
     const cells = Array.from({length: end - last}, (_, i) => ({
       row: last + i + 1, col,
-      value: numeric ? String(BigInt(source[1]) + BigInt(i + 1) * step) : source[i % source.length],
+      value: this.expression(this.rows()[first.row + i % source.length],column,last+i+2) ||
+        (numeric ? String(BigInt(source[1]) + BigInt(i + 1) * step) : source[i % source.length]),
     }));
     if (this.stage(cells)) this.notice.set(numeric ? "Serie extendida." : "Relleno aplicado.");
   }
@@ -1610,7 +1707,7 @@ export class MasterSheetComponent implements OnDestroy {
     const current = column.kind === "operation" ? masterOperationValue(this.value(this.rows()[row], column)) : this.value(this.rows()[row], column);
     this.editValue = options.length
       ? initial === undefined ? current : options.find(option => option.value.toLowerCase().startsWith(initial.toLowerCase()))?.value ?? current
-      : initial ?? this.display(this.rows()[row], column);
+      : initial ?? (this.expression(this.rows()[row],column,row+1) || this.display(this.rows()[row], column));
     this.editing.set({ row, col });
     // Render and focus before returning the first key event. Deferring focus
     // loses subsequent characters when typing quickly into a selected cell.
@@ -1675,7 +1772,9 @@ export class MasterSheetComponent implements OnDestroy {
     if (this.readOnly()) return false;
     try {
       // Validate the complete paste before staging any cell, so invalid ranges never apply partially.
-      const prepared = cells.map((cell) => {
+      const touched = new Map<number, RowPatch>();
+      const prepared: CellChange[] = [];
+      for (const cell of cells) {
         const row = this.rows()[cell.row], column = this.columns()[cell.col];
         if (!row || !column)
           throw new Error(
@@ -1687,13 +1786,19 @@ export class MasterSheetComponent implements OnDestroy {
           );
         if (column.kind === "sequence" && cell.value.trim() && cell.value.trim() !== this.value(row, column))
           throw new Error("No se permite asignar un SEC manualmente; puedes borrarlo.");
-        return {
-          id: row.id, key: column.key, original: this.storedValue(row, column) || null,
-          value: this.isNew(row) && !cell.value.trim() ? null : this.normalize(cell.value, column),
+        const formula = cell.value.trim().startsWith("=") && this.rules().some(r => r.key === column.key);
+        const value = formula ? cell.value.trim() : this.isNew(row) && !cell.value.trim() ? null : this.normalize(cell.value, column);
+        const patch = touched.get(cell.row) ?? {};
+        patch[column.key] = value;
+        touched.set(cell.row, patch);
+        if (!formula) prepared.push({
+          id: row.id, key: column.key, original: this.storedValue(row, column) || null, value,
           keepBlank: this.isNew(row) && OPTIONAL_MASTER_FIELDS.has(column.key),
-        };
-      });
+        });
+      }
+      const warning = this.applyFormulas(prepared, touched);
       this.stageChanges(prepared);
+      if (warning) this.warn(warning);
       return true;
     } catch (error) {
       this.error.set(
@@ -1755,7 +1860,8 @@ export class MasterSheetComponent implements OnDestroy {
     const cell = this.editing();
     if (!cell) return true;
     const record = this.rows()[cell.row], column = this.columns()[cell.col];
-    if (this.editValue === this.value(record, column) ||
+    if ((this.editValue.startsWith("=") && this.editValue === this.expression(record,column,cell.row+1)) ||
+        this.editValue === this.value(record, column) ||
         (column.kind === "operation" && this.editValue === masterOperationValue(this.value(record, column))) ||
         (!this.columnOptions(column).length && this.editValue === this.display(record, column))) {
       this.editing.set(null);
@@ -1855,7 +1961,7 @@ export class MasterSheetComponent implements OnDestroy {
   copyAbove() {
     if (this.canCopyAbove()) {
       const { row, col } = this.active();
-      if (this.stage([{ row, col, value: this.value(this.rows()[row - 1], this.columns()[col]) }]))
+      if (this.stage([{ row, col, value: this.expression(this.rows()[row-1], this.columns()[col], row+1) || this.value(this.rows()[row - 1], this.columns()[col]) }]))
         this.notice.set("Valor copiado de la fila anterior.");
     } else this.notice.set("Elige una celda con un dato arriba, distinta de Referencia y SEC.");
     this.focus();
@@ -2112,7 +2218,7 @@ export class MasterSheetComponent implements OnDestroy {
       if (!canFill(cell.col)) return [];
       const source = direction === "down" ? {row: minRow, col: cell.col} : {row: cell.row, col: minCol};
       if (!canFill(source.col) || (source.row === cell.row && source.col === cell.col)) return [];
-      return [{...cell, value: this.value(this.rows()[source.row], this.columns()[source.col])}];
+      return [{...cell, value: (direction === "down" && this.expression(this.rows()[source.row], this.columns()[source.col], cell.row+1)) || this.value(this.rows()[source.row], this.columns()[source.col])}];
     });
     if (cells.length && this.stage(cells)) {
       this.notice.set("Relleno aplicado al rango. Guarda los cambios para confirmarlo.");
@@ -2446,6 +2552,7 @@ export class MasterSheetComponent implements OnDestroy {
   private rebaseHistory(changes: { before: Shipment; after: Shipment; patch: RowPatch }[]): void {
     const columns = new Map(this.allColumns().map(column => [column.key, column]));
     const stored = (row: Shipment, key: string): string | null => {
+      if (key.startsWith("master.fx_")) return row.master_data?.[key.slice(7)] ?? null;
       if (key.startsWith(CELL_FILL_PREFIX)) return row.cell_fills?.[key.slice(CELL_FILL_PREFIX.length)] ?? null;
       const column = columns.get(key);
       return column ? this.storedValue(row, column) || null : null;

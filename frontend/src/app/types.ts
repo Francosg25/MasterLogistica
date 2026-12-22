@@ -65,6 +65,7 @@ export interface Shipment {
   parent_shipment_id?: string | null;
   movement_number?: number | null;
   master_data?: Record<string, string | null>;
+  excel_formula_columns?: string[];
   excel_cells?: Record<string, string | null>;
   cell_fills?: Record<string, string>;
   has_excel_source?: boolean;

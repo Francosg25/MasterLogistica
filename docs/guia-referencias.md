@@ -31,6 +31,21 @@ Para ver más filas, activa **Filas compactas**. El navegador recordará la elec
 - **Enter** baja una fila y **Tab** avanza una columna. **Esc** cancela lo que estás escribiendo.
 - Para pegar desde Excel, selecciona solo la primera celda de destino y pulsa **Ctrl+V**. Si seleccionas un área que admite el bloque varias veces de forma exacta, la hoja lo repetirá en toda la selección. **Ctrl+Z** deshace el pegado completo.
 
+### Fórmulas en la vista de operaciones
+
+Selecciona una celda calculada. La barra junto a **ƒx** muestra la fórmula de la fila y la tabla muestra su resultado. Puedes escribir también en la celda con **F2**. Pulsa **Enter** para aplicar o **Esc** para cancelar. Si escribes un valor fijo, esa celda conserva tu captura hasta que pulses **ƒx** para recuperar el cálculo del master.
+
+| Columna | Masters | Cálculo al cambiar los datos de la fila |
+| --- | --- | --- |
+| I | Los cinco | Usa día (F), mes (G) y año (H). Una fecha incompleta queda vacía. |
+| Z | Andrea, Deni, Mag y Nat | Para MXN divide el importe de O entre el tipo de cambio del mes G. Para USD devuelve 0, como la plantilla. |
+| AA | Andrea, Deni, Mag y Nat | Busca el transportista de R y muestra su estatus de seguridad. |
+| AE | Andrea y Deni | Copia el BL de T. |
+
+Los catálogos se leen del último libro confirmado de esa responsable, en **BD** (mes en R, tipo de cambio en S) y **SC SAF S** (transportista en B, estatus en C). Para bases anteriores se intenta leer el archivo asociado. El tipo de cambio se busca por mes, sin distinguir el año, como en la plantilla. Si falta el dato, revisa el aviso y actualiza el master desde Excel o captura el resultado manualmente. **ƒx** permite recalcular una celda tras actualizar los catálogos. Abrir la hoja no modifica en lote los importes históricos.
+
+En estas columnas puedes crear una fórmula de hasta 256 caracteres. Por ejemplo, en Z12 escribe `=(O12+Q12)/20` para dividir la suma de dos cantidades entre un divisor fijo de ejemplo. En AE12, `="BL-"&T12` añade un prefijo. Usa letras de columnas de captura de la misma fila, paréntesis, números con punto decimal, texto entre comillas, +, -, *, / o &. Para extender una fórmula hacia abajo usa el controlador de relleno o **Ctrl+D**. Las referencias se adaptan al número de fila. Las funciones FECHA, SI y BUSCARV están disponibles en las fórmulas predeterminadas. No se ejecutan macros ni vínculos externos.
+
 ## 3. Autoguardado
 
 Pulsa el contador amarillo de **celdas sin guardar**. Verás el valor anterior y el nuevo, incluso cuando una fila esté oculta por un filtro. Selecciona un cambio para ir a su celda. Usa la flecha **Revertir** junto al cambio si solo quieres recuperar ese dato.

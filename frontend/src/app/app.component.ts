@@ -342,6 +342,7 @@ export class AppComponent implements OnInit {
   masterOwner = signal("");
   readonly pendingMasterCount = signal(0);
   readonly highestMasterSec = signal(0);
+  readonly formulaCatalog = signal<import("./master-formulas").FormulaCatalog>({});
   readonly excelSheets = signal<WorkbookSheetChoice[]>([]);
   private readonly masterSheetView = signal<"operations" | "excel" | "pending" | null>(null);
   readonly showPendingMaster = computed(() => this.masterSheetView() === "pending");
@@ -448,6 +449,7 @@ export class AppComponent implements OnInit {
     this.masterOwner.set("");
     this.rows.set([]);
     this.pendingMasterCount.set(0);
+    this.formulaCatalog.set({});
     this.excelSheets.set([]);
     this.masterSheetView.set(null);
     this.loading.set(false);
@@ -773,6 +775,7 @@ export class AppComponent implements OnInit {
           query.set("sort_direction", order.direction);
         }
         const sheet = await this.api.request<Page<Shipment> & {
+          formula_catalog?: import("./master-formulas").FormulaCatalog;
           pending_review?: number; excel_sheets?: WorkbookSheetChoice[]; highest_sec?: number;
         }>(
           `/masters/shipments?${query}`,
@@ -787,6 +790,7 @@ export class AppComponent implements OnInit {
         this.highestMasterSec.set(sheet.highest_sec ?? 0);
         this.rows.set(sheet.items);
         this.pendingMasterCount.set(sheet.pending_review ?? 0);
+        this.formulaCatalog.set(sheet.formula_catalog ?? {});
         this.excelSheets.set(sheet.excel_sheets ?? []);
         if (!this.pendingMasterCount() && this.showPendingMaster()) this.masterSheetView.set(null);
       }

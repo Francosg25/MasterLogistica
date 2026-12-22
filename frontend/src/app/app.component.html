@@ -332,7 +332,7 @@
                   <p>Prueba con otros filtros.</p>
                 </div>
               } @else if (!error() && (rows().length || canCreate())) {
-                <master-sheet #operationsSheet
+                <master-sheet #operationsSheet [formulaCatalog]="formulaCatalog()"
                   [layout]="masterLayout()"
                   [rows]="rows()"
                   [ordering]="ordering()"

@@ -52,6 +52,14 @@ def layout_code(owner):
     return name if name in LAYOUTS else ANALYST_LAYOUTS.get(getattr(owner, "analyst_code", None))
 
 
+def formula_keys(code):
+    if code in {"ANDREA", "DENI"}:
+        return {"fx_i", "fx_z", "fx_aa", "fx_ae"}
+    if code in {"MAG", "NAT"}:
+        return {"fx_i", "fx_z", "fx_aa"}
+    return {"fx_i"} if code == "ALEXA" else set()
+
+
 def merge_master_data(owner, current, changes):
     layout = LAYOUTS.get(layout_code(owner))
     fields = {
@@ -61,6 +69,18 @@ def merge_master_data(owner, current, changes):
     }
     result = dict(current or {})
     for key, value in changes.items():
+        if key.startswith("fx_"):
+            if key not in formula_keys(layout_code(owner)):
+                raise ValueError("Esa columna no admite fórmulas en este master.")
+            if value is None:
+                result.pop(key, None)
+            elif value in {"manual", "auto"} or (
+                value.startswith("=") and len(value) <= 256 and not any(ord(c) < 32 for c in value)
+            ):
+                result[key] = value
+            else:
+                raise ValueError("Fórmula inválida o demasiado larga.")
+            continue
         field = fields.get(key)
         if field is None:
             raise ValueError(f"El campo {key} no pertenece al master de este responsable")

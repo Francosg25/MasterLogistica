@@ -191,13 +191,20 @@
     }
   </div>
   <span class="formula-label">{{ activeColumn().label }}</span>
+  @if (activeRule(); as rule) {
+    <button type="button" class="master-fx" [class.enabled]="!!activeExpression()"
+      [disabled]="!editable(active().row, active().col)" aria-label="Restaurar fórmula del master"
+      [title]="rule.help + ' · Restaurar fórmula del master'" (click)="restoreFormula()">ƒx</button>
+  }
   <input class="sheet-content" aria-label="Contenido de celda"
     [readOnly]="!editable(active().row, active().col) || (!!editing() && !editingBar())"
-    [value]="editing() ? editValue : activeValue()"
+    [value]="editing() ? editValue : (activeExpression() || activeValue())"
     (input)="editBar($any($event.target).value)" (keydown)="barKey($event)" (blur)="editingBar() && commit()"
     [placeholder]="editable(active().row, active().col) ? 'Escribe aquí o en la celda' : ''" />
   @if (!goToError() && !goToOpen()) {
-    @if (selectionStats(); as stats) {
+    @if (formulaWarning(); as message) {
+      <span class="master-fx-warning" role="status" [title]="message">{{ message }}</span>
+    } @else if (selectionStats(); as stats) {
       <span class="sheet-selection-stats" title="Tamaño y cálculo del rango seleccionado; incluye los cambios sin guardar">
         <span class="sheet-selection-size">{{ selectionSize().rows }} × {{ selectionSize().columns }}</span>
         <span>Recuento <strong>{{ stats.count }}</strong></span>
@@ -489,7 +496,7 @@
                     [attr.list]="column.kind === 'status' ? 'master-status-options' : column.kind === 'supplier' ? 'master-supplier-options' : null"
                     [attr.aria-label]="'Editar ' + column.label"
                     [value]="editValue"
-                    [attr.maxlength]="column.max ?? null"
+                    [attr.maxlength]="activeRule() ? null : (column.max ?? null)"
                     (click)="$event.stopPropagation()"
                     (input)="editValue = $any($event.target).value"
                     (keydown)="editorKey($event)"

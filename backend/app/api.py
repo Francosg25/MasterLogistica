@@ -22,7 +22,14 @@ from app.catalogs import COMPANY_CODES
 from app.db import get_session
 from app.locking import lock_rows, lock_transaction
 from app.master_audit import cell_history
-from app.master_layouts import LAYOUTS, layout_code, merge_cell_fills, merge_master_data
+from app.master_formulas import configured_catalog
+from app.master_layouts import (
+    LAYOUTS,
+    formula_keys,
+    layout_code,
+    merge_cell_fills,
+    merge_master_data,
+)
 from app.master_sequences import positive_sequence
 from app.models import (
     AccountingPeriod,
@@ -602,6 +609,7 @@ def reference_entries(session: DB, user: Actor):
 
 @router.get("/masters/shipments", response_model=MasterSheetPage, tags=["Masters"])
 def master_shipments(
+    request: Request,
     session: DB,
     user: Actor,
     limit: Limit = 50,
@@ -646,6 +654,23 @@ def master_shipments(
             )
             .order_by(MasterPendingWorkbook.updated_at.desc(), MasterPendingWorkbook.source_key)
         ).mappings()
+        catalog = {}
+        if can_edit_masters(user):
+            owner = session.get(User, owner_id)
+            code = layout_code(owner)
+            catalog = session.scalar(
+                select(source["formula_catalog"])
+                .where(
+                    MasterPendingWorkbook.owner_id == owner_id,
+                    source["excel_rows"].as_integer().is_not(None),
+                )
+                .order_by(MasterPendingWorkbook.updated_at.desc(), MasterPendingWorkbook.source_key)
+                .limit(1)
+            )
+            if not isinstance(catalog, dict):
+                catalog = configured_catalog(
+                    request.app.state.settings.master_excel_sources.get(code), code
+                )
         # Use the whole selected master, even when searching or filtering.
         # Capture templates continue beyond existing SEC without creating records.
         captured = session.execute(
@@ -675,6 +700,7 @@ def master_shipments(
             "offset": 0,
             "pending_review": pending,
             "excel_sheets": list(sheets),
+            "formula_catalog": catalog,
         }
     return page(session, statement, ShipmentRead, limit, offset)
 
@@ -751,9 +777,14 @@ def master_row_action(
         if destination:
             target_slots = sheet_slots(sheet_records(session, destination.id, lock=True))
             allowed = {f["key"] for f in LAYOUTS[layout_code(destination)]["fields"]}
+            allowed.update("master." + k for k in formula_keys(layout_code(destination)))
             source_fields = {f["key"] for f in LAYOUTS[layout_code(owner)]["fields"]}
             for row in actual:
-                data_values = row.master_data or {}
+                data_values = {
+                    key: value
+                    for key, value in (row.master_data or {}).items()
+                    if not key.startswith("fx_") or "master." + key in allowed
+                }
                 excel = (row.source_metadata or {}).get("master_import", {}).get("excel_values", {})
                 if (
                     any(

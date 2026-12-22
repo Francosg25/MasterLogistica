@@ -264,3 +264,10 @@
 .column-chooser footer, .column-quick-actions { margin-top: 12px; }
 .column-quick-actions button { flex: 1; }
 @media(max-width: 1280px) { .sheet-column-format-trigger span { display: none; } }
+.workspace.master-workspace .master-fx {
+  flex: 0 0 32px; height: 25px; padding: 0; border: 1px solid var(--border);
+  border-radius: 5px; color: var(--subtle); background: white; font: italic 600 15px Georgia, serif;
+}
+.workspace.master-workspace .master-fx.enabled { background: #e5f2ec; color: #146341; border-color: #c1dfd0; }
+.workspace.master-workspace .master-fx:hover:not(:disabled) { border-color: currentColor; }
+.master-fx-warning { color: #865207; font-size: 12px; max-width: 35%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

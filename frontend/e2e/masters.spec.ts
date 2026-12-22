@@ -1397,7 +1397,7 @@ test("SEC can be cleared while choice cells support dropdown edits and validated
   await page.keyboard.press("Control+s");
   await expect(page.locator(".save-state")).toHaveText("Cambios guardados");
   expect(requests.find(request => request.method === "PATCH")?.body).toEqual({
-    master_data: { sec: null, owner: "Titular de prueba", currency: "USD", io: "O" }, company_code: "MXT", operation_code: "AE", expected_version: 1,
+    master_data: { sec: null, owner: "Titular de prueba", currency: "USD", io: "O", fx_z: "auto", usd_standard_cost: "0" }, company_code: "MXT", operation_code: "AE", expected_version: 1,
   });
   await expect(sec).toHaveText("");
   await page.locator(".reference-link").first().click();
@@ -2526,4 +2526,28 @@ test("TSM cell history is scoped to a field and returns focus after reading chan
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(origin).toBeFocused();
+});
+
+test("master formulas extend by row, undo with their inputs and reject other rows", async ({page}) => {
+  await mock(page, {profiles:true, collapsed:true, count:3});
+  const cost = "master.usd_standard_cost";
+  await pasteCells(page,0,"master.amount","200\n300");
+  await pasteCells(page,0,cost,"=O1/2");
+  await expect(cell(page,0,cost)).toHaveText("100");
+  await cell(page,0,cost).click();
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Control+d");
+  await expect(cell(page,1,cost)).toHaveText("150");
+  await cell(page,1,cost).click();
+  await expect(page.getByLabel("Contenido de celda")).toHaveValue("=O2/2");
+  await pasteCells(page,1,"master.amount","500");
+  await expect(cell(page,1,cost)).toHaveText("250");
+  await page.keyboard.press("Control+z");
+  await expect(cell(page,1,cost)).toHaveText("150");
+  await expect(cell(page,1,"master.amount")).toHaveText("300");
+  await pasteCells(page,1,cost,"=O1/3");
+  await expect(page.getByRole("alert")).toContainText("misma fila");
+  await expect(cell(page,1,cost)).toHaveText("150");
+  await pasteCells(page,1,cost,"=Z2+1");
+  await expect(page.getByRole("alert")).toContainText("circulares");
 });

@@ -45,6 +45,7 @@ from app.master_excel import (
     reference_year,
     value_from_cell,
 )
+from app.master_formulas import formula_catalog
 from app.master_import import (
     Row,
     add_shipments,
@@ -122,6 +123,7 @@ class Workbook:
     date1904: bool = False
     rows: list[ExcelRow] = field(default_factory=list)
     template_rows: int = 0
+    catalog: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -309,7 +311,15 @@ def read_workbook(path, options, code):
                     hidden=element.get("hidden") in {"1", "true"},
                 )
             )
-        return Workbook(list(choices), sheet, headers, workbook.date1904, sheet_rows, template_rows)
+        return Workbook(
+            list(choices),
+            sheet,
+            headers,
+            workbook.date1904,
+            sheet_rows,
+            template_rows,
+            formula_catalog(workbook, code),
+        )
 
 
 def snapshot(shipment):
@@ -724,6 +734,7 @@ def workbook_snapshot(plans, source, workbook):
             for definition in workbook.headers.mapping.values()
             if excel_date_column(definition)
         ],
+        "formula_catalog": workbook.catalog,
         "excel_rows": len(plans),
         "rows": [
             {

@@ -57,6 +57,8 @@ export class MasterPracticeService {
       if (key === "master_data") {
         if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length > 80) throw new Error("Los datos del master no son válidos.");
         for (const [name, text] of Object.entries(value)) {
+          if (/^fx_(i|z|aa|ae)$/.test(name) && (text === null ||
+              (typeof text === "string" && /^(?:auto|manual|=.{0,255})$/.test(text)))) continue;
           const field = this.extraFields.get(name);
           if (!field || (text !== null && (typeof text !== "string" || text.length > (field.max ?? 10000)))) throw new Error("La práctica contiene un campo o valor no válido.");
           if (field.kind === "date") this.validateDate(text);
