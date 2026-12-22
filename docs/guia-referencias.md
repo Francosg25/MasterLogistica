@@ -16,7 +16,7 @@ Trabaja en **Vista de operaciones**. Si abres **Hoja de Excel**, estarás consul
 
 Las pestañas inferiores permiten cambiar entre tus masters autorizados. El botón de cuadrícula a su izquierda vuelve a la selección de responsables. La barra superior reúne búsqueda, filtros, vistas, creación, acciones de edición y herramientas. Pasa el ratón por los iconos para ver su nombre. Al regresar a un master en la misma pestaña se recupera la última celda y su desplazamiento cuando la operación sigue disponible. Los filtros, el orden y los anchos se conservan mientras cambias entre masters durante la sesión. En **Mis vistas** asigna un nombre a los filtros, el orden, los anchos y la selección de columnas fijas u ocultas para reutilizarlos en este navegador. **Vista original** restaura el diseño y quita todos los filtros y el orden personalizado. Los colores del master se gestionan por separado mediante **Formato**.
 
-En **Inicio**, pulsa **Facturas por aplicar** o **Provisiones vivas** para abrir el mismo periodo y los estados que componen el indicador. Pulsa **Ver todos** para retirar el filtro. En el listado de avisos, usa **Ir a la celda** para localizar la operación exacta; se abren las referencias sin los filtros previos para que el aviso quede visible. El distintivo .ARRASTRE es válido.
+En **Inicio → Resumen financiero**, pulsa **Facturas por aplicar** o **Provisiones vivas** para abrir el mismo periodo y los estados que componen el indicador. Pulsa **Ver todos** para retirar el filtro. En el listado de avisos, usa **Ir a la celda** para localizar la operación exacta; se abren las referencias sin los filtros previos para que el aviso quede visible. El distintivo .ARRASTRE es válido.
 
 **Ctrl+K** también permite abrir secciones y masters por nombre. Escribe, por ejemplo, `factura 12345` para buscar folios, referencias o proveedores del año en curso, o `provisión RM3-0001SI26-M23-MAT` para buscar provisiones del mes actual. Puedes ajustar el periodo después.
 
@@ -122,7 +122,7 @@ Sin las tres variables la conciliación sigue disponible con sus reglas y filtro
 
 ## Centro de control financiero
 
-**Inicio** presenta las prioridades financieras del mes contable. Cambia el mes en el encabezado y selecciona USD o MXN. Las monedas nunca se suman entre sí. El atajo **Ir a masters** lleva directamente a las hojas de las analistas.
+**Inicio** permite abrir directamente los masters autorizados y acceder a las tareas frecuentes. Los avisos se consultan con el botón de cada responsable; el detalle y sus conteos se muestran al abrirlo. Selecciona **Resumen financiero** para consultar las prioridades del mes contable. Cambia el mes y selecciona USD o MXN. Las monedas nunca se suman entre sí. Usa **Volver a Inicio** para regresar a los masters. Los indicadores se cargan cuando abres el resumen o consultas las referencias recientes.
 
 - **Provisionado en el mes** muestra las altas del periodo; **Saldo de provisiones** incorpora arrastres, aplicaciones y ajustes al cierre del mes.
 - **Facturado en el mes** usa los importes de las líneas en su periodo contable y base de conciliación registrada. **Conciliación del mes** es el porcentaje monetario de esas mismas líneas aplicado hasta el periodo seleccionado; no suma provisiones de otra moneda.

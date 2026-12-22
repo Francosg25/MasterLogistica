@@ -1,5 +1,8 @@
 import {
   Component,
+  afterNextRender,
+  ElementRef,
+  Injector,
   EventEmitter,
   Input,
   OnDestroy,
@@ -16,8 +19,8 @@ import { FinancialControlComponent } from "./financial-control.component";
 import { ControlCurrency, ControlItem, ControlSummary, QueueKey, FinanceSearch, demoControl } from "./financial-control.types";
 import { InvoiceSelection } from "./analytics.types";
 import { money } from "./finance-format";
-import { Catalogs, Owner, STATUS } from "./types";
-import { masterValue, ownerLayout } from "./master-layout";
+import { Catalogs, Owner } from "./types";
+import { masterValue } from "./master-layout";
 import { MasterPracticeService } from "./master-practice.service";
 import { MasterReferenceAlertsComponent } from "./master-reference-alerts.component";
 import { groupReferenceAlerts, MasterReferenceAlerts, ReferenceEntry } from "./reference-audit";
@@ -87,7 +90,9 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   loading = signal(false);
   view = signal<"masters" | "recent">("masters");
   recentSearch = signal("");
-  status = STATUS;
+  readonly showControl = signal(false);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   today = new Date();
   month = `${this.today.getFullYear()}-${String(this.today.getMonth() + 1).padStart(2, "0")}-01`;
   readonly currency = signal<ControlCurrency>("USD");
@@ -96,19 +101,29 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
     if (this.demo) this.month = "2026-10-01";
     else if (this.initialMonth) this.month = this.initialMonth;
     this.currency.set(this.initialCurrency);
-    void this.load();
+    void this.loadReferences();
   }
   ngOnDestroy() {
     this.controller?.abort();
     this.referenceController?.abort();
   }
-  layout(owner: Owner) { return ownerLayout(this.catalogs, owner); }
-  columnPreview(owner: Owner): string {
-    const structure = this.layout(owner);
-    if (!structure) return "Columnas propias de este master";
-    const others = Object.values(this.catalogs?.master_layouts ?? {}).filter(layout => layout.code !== structure.code);
-    const distinctive = structure.fields.filter(field => others.filter(layout => layout.fields.some(other => other.key === field.key)).length <= 1);
-    return (distinctive.length ? distinctive : structure.fields.slice(7)).slice(0, 4).map(field => field.label).join(" · ");
+  private focusHeading(id: string) {
+    afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>(id)?.focus(), { injector: this.injector });
+  }
+  selectView(view: "masters" | "recent") {
+    this.view.set(view);
+    this.recentSearch.set("");
+    if (view === "recent" && (!this.data() || this.error()) && !this.loading()) void this.load(false);
+  }
+  openControl() {
+    this.showControl.set(true);
+    if ((!this.data() || this.error()) && !this.loading()) void this.load(false);
+    this.focusHeading("#home-finance-title");
+  }
+  returnHome() {
+    this.showControl.set(false);
+    this.selectView("masters");
+    this.focusHeading("#home-title");
   }
   recent() {
     const query = this.recentSearch().trim().toLocaleLowerCase("es-MX");
@@ -163,7 +178,18 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   }
   setCurrency(value: ControlCurrency) { this.currency.set(value); this.currencyChanged.emit(value); }
   async load(refreshReferences = true) {
-    if (refreshReferences) void this.loadReferences();
+    if (refreshReferences) {
+      void this.loadReferences();
+      // A workbook update invalidates the optional summary without loading it
+      // while the user is working in the simple master list.
+      if (!this.showControl() && this.view() === "masters") {
+        this.controller?.abort();
+        this.data.set(null);
+        this.error.set("");
+        this.loading.set(false);
+        return;
+      }
+    }
     this.controller?.abort();
     const controller = new AbortController();
     this.controller = controller;

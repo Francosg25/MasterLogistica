@@ -29,6 +29,9 @@ test("financial control uses the ledger, retains the period and opens queue and 
   }});
   expect(invoice.status()).toBe(201);
   await page.goto("/");
+  await expect(page.getByRole("list",{name:"Masters disponibles"})).toBeVisible();
+  await expect(page.locator("financial-control")).toHaveCount(0);
+  await page.getByRole("button",{name:"Resumen financiero",exact:true}).click();
   const control = page.getByRole("region",{name:"Centro de control financiero"});
   await expect(control).toBeVisible();
   const monthInput = page.getByLabel("Mes contable del centro de control");
@@ -54,11 +57,13 @@ test("financial control uses the ledger, retains the period and opens queue and 
   await review.getByRole("button",{name:"Buscar factura"}).click();
   await expect(page.locator(".finance-table")).toContainText("DEMO-CONTROL-USD");
   await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Inicio",exact:true}).click();
+  await page.getByRole("button",{name:"Resumen financiero",exact:true}).click();
   await expect(monthInput).toHaveValue(month);
   await control.getByRole("button",{name:"Ver facturas de 00123"}).click();
   await expect(page.locator(".finance-table")).toContainText("DEMO-CONTROL-USD");
   await page.getByRole("button",{name:"Volver a Inicio",exact:true}).click();
+  await page.getByRole("button",{name:"Resumen financiero",exact:true}).click();
   await expect(monthInput).toHaveValue(month);
-  await page.getByRole("button",{name:"Ir a masters",exact:true}).click();
+  await page.getByRole("button",{name:"Volver a Inicio",exact:true}).click();
   await expect(page.getByRole("list",{name:"Masters disponibles"})).toBeVisible();
 });

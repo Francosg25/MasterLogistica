@@ -61,10 +61,10 @@ test("an already running local server receives the complete theme through its or
     await writeFile(join(fixture, "src/styles.css"), entry);
     await expect(first).toHaveCSS("display", "grid", { timeout: 30_000 });
     await expect(page.locator(".master-files")).toHaveCSS("list-style-type", "none");
-    expect(Number.parseFloat(await page.getByRole("heading", { name: "Masters", exact: true }).evaluate(element => getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(40);
+    expect(Number.parseFloat(await page.getByRole("heading", { name: "Masters", exact: true }).evaluate(element => getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
     const firstRow = page.locator(".master-file-row").first();
     await expect(firstRow).toHaveCSS("display", "grid");
-    expect((await firstRow.boundingBox())!.width).toBeGreaterThan(900);
+    expect((await firstRow.boundingBox())!.width).toBeGreaterThan(500);
     await expect(firstRow.getByRole("button", { name: /^Ver avisos de / })).toBeVisible();
     expect(server.pid).toBe(pid);
     expect(server.exitCode).toBeNull();

@@ -1,11 +1,64 @@
 :host { display:block; min-width:0; }
 .control-heading {display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:0 0 15px; }
-.control-kicker {font-weight:650;font-size:12px;color:#3a5d8d;margin:0 0 4px;}
-.control-heading h1 {font-size:clamp(24px,3vw,36px);font-weight:750;letter-spacing:-.04em;line-height:1.12;margin:0;color:var(--text);}
+.control-heading h1 {font-size:clamp(24px,3vw,36px);font-weight:700;letter-spacing:-.035em;line-height:1.12;margin:8px 0 0;color:var(--text);}
 .control-heading-actions {display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;}
 .control-heading-actions label {display:grid;gap:3px;font-size:11px;color:#607087;font-weight:650;}
 .control-heading-actions input {min-height:34px;background:#fff;border:1px solid #cdd9e6;border-radius:7px;padding:5px 8px;color:#283b53;}
-.archive-heading.compact-masters {background:transparent;border:none;box-shadow:none;padding:4px 0;margin:8px 0 12px;min-height:0;}
-.archive-heading.compact-masters::after {display:none;}
-.archive-heading.compact-masters h2 {font-size:24px;letter-spacing:-.03em;margin:0;color:var(--text);}
+.home-back {display:inline-flex;align-items:center;gap:8px;background:transparent;border:0;padding:4px 0;color:var(--accent);font-weight:600;}
+.home-back app-icon {width:16px;height:16px;transform:rotate(180deg);}
 .archive-feedback {margin:10px 0;}
+/* Keep the everyday tasks above the fold, independent of the financial summary. */
+.home-heading.archive-heading {
+  margin:0 0 24px;padding:8px 0 0;min-height:0;border:0;box-shadow:none;background:none;
+}
+.home-heading.archive-heading::after {display:none;}
+.home-heading h1 {font-size:32px;font-weight:700;letter-spacing:-.035em;line-height:1.2;color:var(--text);margin:0;}
+.home-heading p {margin:7px 0 0;color:var(--muted);font-size:14px;}
+.home-layout {display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:24px;align-items:start;}
+.home-layout h2 {font-size:17px;font-weight:680;letter-spacing:-.015em;color:var(--text);margin:0 0 12px;}
+.home-masters,.home-actions {min-width:0;}
+.home-masters .archive-file-panel,.home-action-list {
+  background:var(--surface,#fff);border:1px solid var(--border,#dae2ed);border-radius:12px;box-shadow:0 2px 8px #142f4e08;padding:0 14px;
+}
+.home-masters .archive-tools {gap:12px;min-height:56px;}
+.home-masters .archive-views {gap:18px;min-width:0;}
+.home-masters .archive-views button {white-space:nowrap;padding:15px 0;}
+.home-update {white-space:nowrap;font-size:12px;}
+.home-masters .master-files .master-file-row {grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:6px 0;border-bottom:1px solid var(--border);}
+.home-masters .master-files .master-file-row:last-child {border-bottom:0;}
+.home-masters .master-file-row .master-file {grid-template-columns:minmax(0,1fr) 18px;min-height:53px;padding:8px;border-radius:8px;}
+.home-masters .master-file-row .file-identity {column-gap:10px;row-gap:4px;}
+.home-masters .master-file-row .file-identity .file-icon {margin:0;color:#24634d;background:#eaf5ef;border-color:#d6e9de;}
+.home-masters .file-identity > strong {font-size:16px;font-weight:650;}
+.home-masters .master-file-row .file-identity > small {margin:0;font-weight:500;}
+.home-masters .master-alert-button {border:0;background:transparent;color:var(--muted);padding:7px 10px;min-width:76px;}
+.home-masters .master-alert-button:is(.has-duplicates,.has-format) app-icon {color:#a27119;}
+.home-masters .master-alert-button.is-clear app-icon {color:#428466;}
+.home-masters .master-alert-button:hover {background:#f1f5fa;color:var(--text);filter:none;}
+.home-masters .archive-activity {margin:0;}
+.home-action-list {padding:6px;}
+.home-action-list > button {display:grid;grid-template-columns:36px minmax(0,1fr) 17px;align-items:center;gap:12px;min-height:64px;width:100%;background:transparent;border:0;border-radius:8px;color:var(--text);text-align:left;padding:10px 12px;}
+.home-action-list > button + button {border-top:1px solid var(--border);border-radius:0;}
+.home-action-list > button:hover {background:#f1f6fc;border-radius:8px;}
+.home-action-list > button > strong {font-size:14px;font-weight:600;overflow-wrap:anywhere;}
+.home-action-list > button > app-icon {width:16px;height:16px;color:var(--subtle);}
+.home-action-icon {display:grid;place-items:center;width:36px;height:36px;color:#315e9f;background:#eef3fc;border:1px solid #e1e9f6;border-radius:8px;}
+.home-action-icon app-icon {width:19px;height:19px;}
+@media (max-width:1050px) {
+  .home-layout {grid-template-columns:minmax(0,1fr) minmax(240px,.55fr);gap:16px;}
+  .home-masters .archive-tools {flex-wrap:wrap;padding-block:4px;}
+  .home-masters .archive-views {gap:14px;}
+}
+@media (max-width:760px) {
+  .home-layout {grid-template-columns:minmax(0,1fr);gap:22px;}
+  .home-heading.archive-heading {margin-bottom:18px;}
+  .home-heading h1 {font-size:28px;}
+  .home-masters .archive-file-panel {padding-inline:10px;}
+  .home-masters .master-file-row .file-identity > small {margin-left:43px;}
+}
+@media (max-width:410px) {
+  .home-masters .archive-tools {gap:7px;}
+  .home-masters .archive-views {gap:12px;}
+  .home-masters .archive-views button {font-size:12px;}
+  .home-masters .archive-search {width:100%;}
+}

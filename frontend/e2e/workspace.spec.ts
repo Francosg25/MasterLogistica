@@ -37,12 +37,21 @@ async function setup(page:Page, {historicalCatalog = false, homeOwners = demoOwn
 async function navigate(page:Page,label:string){const menu=page.getByRole("button",{name:"Abrir navegación",exact:true});if(await menu.isVisible())await menu.click();await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:label,exact:true}).click();}
 
 test("file workspace opens a master directly and connects references to finance",async({page})=>{
+ const overviewRequests: string[] = [];
+ page.on("request", request => { if (request.url().includes("/workspace/overview?")) overviewRequests.push(request.url()); });
  await setup(page);
- await expect(page.getByRole("button",{name:"Referencias activas 24",exact:true})).toBeVisible();
  await expect(page.getByRole("list", {name:"Masters disponibles"}).getByRole("button", {name:/^Abrir master de /})).toHaveCount(demoOwners.length);
- await expect(page.locator(".archive-ledger")).toContainText("700.00");
- await expect(page.getByRole("button",{name:"Abrir master de DENI",exact:true})).toContainText("51 columnas");
+ await expect(page.getByRole("button",{name:"Ver avisos de DENI: 0",exact:true})).toHaveText("Avisos");
+ await expect(page.locator(".archive-ledger, financial-control, .file-structure")).toHaveCount(0);
+ expect(overviewRequests).toHaveLength(0);
  await page.screenshot({path:"test-results/workspace-home.png",fullPage:true,animations:"disabled"});
+ await page.getByRole("button",{name:"Resumen financiero",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Referencias activas 24",exact:true})).toBeVisible();
+ await expect(page.locator(".archive-ledger")).toContainText("700.00");
+ expect(overviewRequests).toHaveLength(1);
+ await page.getByRole("button",{name:"Volver a Inicio",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Inicio",exact:true})).toBeFocused();
+ await expect(page.locator(".archive-ledger")).toHaveCount(0);
  await page.getByRole("button",{name:"Referencias recientes",exact:true}).click();
  await expect(page.getByRole("region",{name:"Referencias recientes"})).toContainText(row.reference_raw);
  await page.getByRole("searchbox",{name:"Filtrar referencias recientes",exact:true}).fill("SIN COINCIDENCIAS");
@@ -73,6 +82,7 @@ test("file workspace opens a master directly and connects references to finance"
  await expect(page.getByLabel("Archivo consolidado (.xlsx)")).toBeVisible();
  await page.screenshot({path:"test-results/workspace-consolidate.png",fullPage:true,animations:"disabled"});
  await navigate(page,"Inicio");
+ await page.getByRole("button",{name:"Resumen financiero",exact:true}).click();
  await page.getByRole("button",{name:"Ver reporte mensual",exact:true}).click();
  await expect(page.getByLabel("Mes",{exact:true})).toHaveValue("2026-10");
  await expect(page.locator(".report-balances")).toContainText("Liquidada");
@@ -703,6 +713,7 @@ test("metrics and invoice imports do not offer recovery of historical AE account
 test("enterprise Inicio queues preserve the month and exact pending status", async ({page})=>{
   await setup(page);
   const invoiceRequest = page.waitForRequest(req => new URL(req.url()).pathname.endsWith("/finance/invoices") && new URL(req.url()).searchParams.get("status")==="UNDER_REVIEW");
+  await page.getByRole("button",{name:"Resumen financiero",exact:true}).click();
   await page.getByRole("button",{name:/Facturas por aplicar/}).click();
   const q = new URL((await invoiceRequest).url()).searchParams;
   expect(q.get("from_month")).toBe("2026-10-01");
@@ -711,6 +722,7 @@ test("enterprise Inicio queues preserve the month and exact pending status", asy
   await navigate(page,"Inicio");
   await page.route("**/api/v1/finance/balances/query?**",route=>route.fulfill({json:{items:demoReport.balances.filter(b=>["OPEN","PARTIALLY_MATCHED"].includes(b.status)),total:3,totals:demoReport.totals}}));
   const provisionRequest = page.waitForRequest(req=>new URL(req.url()).pathname.endsWith("/finance/balances/query"));
+  await page.getByRole("button",{name:"Resumen financiero",exact:true}).click();
   await page.getByRole("button",{name:/Provisiones vivas/}).click();
   const req = await provisionRequest;
   expect(new URL(req.url()).searchParams.get("month")).toBe("2026-10-01");

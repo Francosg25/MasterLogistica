@@ -1005,6 +1005,7 @@ test("enterprise Inicio queues match real SQLite balances and pending invoices",
   }
   const overview=await (await page.request.get("/api/v1/workspace/overview?month="+date)).json();
   await page.goto("/");
+  await page.getByRole("button",{name:"Resumen financiero",exact:true}).click();
   await page.getByRole("button",{name:/Facturas por aplicar/}).click();
   await expect(page.locator(".home-queue-banner")).toContainText("Facturas por aplicar");
   await expect(page.locator(".finance-table")).toContainText("ENTERPRISE-1");
@@ -1012,6 +1013,7 @@ test("enterprise Inicio queues match real SQLite balances and pending invoices",
   expect((await page.locator(".finance-status").allTextContents()).every(s=>s.trim()==="Pendiente")).toBe(true);
   expect(overview.pending_invoices).toBeGreaterThanOrEqual(1);
   await page.getByRole("navigation",{name:"Secciones"}).getByRole("button",{name:"Inicio",exact:true}).click();
+  await page.getByRole("button",{name:"Resumen financiero",exact:true}).click();
   await page.getByRole("button",{name:/Provisiones vivas/}).click();
   await expect(page.locator(".home-queue-banner")).toContainText("Provisiones vivas");
   await expect(page.locator(".finance-table")).toContainText("TEST-ENTERPRISE-2");
