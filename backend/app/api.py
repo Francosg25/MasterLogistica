@@ -29,6 +29,7 @@ from app.master_layouts import (
     layout_code,
     merge_cell_fills,
     merge_master_data,
+    transferable_formula,
 )
 from app.master_sequences import positive_sequence
 from app.models import (
@@ -783,7 +784,9 @@ def master_row_action(
                 data_values = {
                     key: value
                     for key, value in (row.master_data or {}).items()
-                    if not key.startswith("fx_") or "master." + key in allowed
+                    if transferable_formula(
+                        key, value, layout_code(owner), layout_code(destination)
+                    )
                 }
                 excel = (row.source_metadata or {}).get("master_import", {}).get("excel_values", {})
                 if (

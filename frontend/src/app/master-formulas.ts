@@ -1,4 +1,4 @@
-// Only same-row references and the two named master lookups are supported.
+import { columnName, columnNumber, compile, evaluate } from "./formula-engine";
 // Templates store @ instead of a row number so sorting never changes a precedent.
 export interface FormulaCatalog {
   rates?: Record<string, string>;
@@ -25,26 +25,22 @@ export function masterRules(code?: string) {
   return rules.slice(0, code && Object.hasOwn(count, code) ? count[code] : 0);
 }
 export const formulaKey = (rule: FormulaRule) => "master.fx_" + rule.letter.toLowerCase();
-const strings = /"(?:[^"]|"")*"/g;
 export function formulaAt(expression: string, row: number) {
   return expression.replace(/"(?:[^"]|"")*"|@/g, token => token === "@" ? String(row) : token);
 }
 export function parseFormula(raw: string, row: number, rule: FormulaRule): string {
   if (raw.length > 256 || /[\r\n]/.test(raw)) throw Error("Usa una fórmula de hasta 256 caracteres.");
-  const expression = raw.replace(/"(?:[^"]|"")*"|[A-Za-z]+\d+|@/g, token => {
+  const expression = raw.replace(/"(?:[^"]|"")*"|\$?[A-Za-z]+\$?\d+|@/g, token => {
     if (token.startsWith('"')) return token;
-    const match = /^([A-Za-z]+)(\d+)$/.exec(token);
-    if (!match || Number(match[2]) !== row) throw Error("Usa celdas de la misma fila, por ejemplo T" + row + ".");
-    return match[1].toUpperCase() + "@";
+    const match = /^(\$?[A-Za-z]+)(\$?)(\d+)$/.exec(token);
+    if (!match) throw Error("Referencia de celda inválida.");
+    return match[1].toUpperCase() + (!match[2] && Number(match[3]) === row ? "@" : match[2]+match[3]);
   });
   const compact = expression.toUpperCase().replace(/\s/g,"").replaceAll(",", ";")
     .replace("VLOOKUP(", "BUSCARV(").replace("IF(", "SI(").replace("DATE(", "FECHA(")
     .replace("(BUSCARV(G@;BD!R:S;2;0))", "BUSCARV(G@;BD!R:S;2;0)");
   if (compact === rule.expression.replace(/\s/g,"") || (rule.letter === "I" && compact === "=F@&-G@&-H@")) return "auto";
   return expression;
-}
-export function precedents(rule: FormulaRule, mode: string) {
-  return mode === "auto" ? rule.inputs : Array.from(mode.replace(strings,"").matchAll(/([A-Z]+)@/g), m => m[1]);
 }
 type Read = (letter: string) => string;
 function numeric(value: string) {
@@ -57,48 +53,8 @@ function decimal(value: number) {
   return String(Number(value.toPrecision(15)));
 }
 
-// Bounded expression grammar, no JavaScript evaluation, external links or dynamic calls.
-function arithmetic(expression: string, read: Read): string {
-  if (expression.length > 256 || !expression.startsWith("=")) throw Error("Fórmula inválida.");
-  const tokens = expression.slice(1).match(/"(?:[^"]|"")*"|[A-Z]+@|\d+(?:\.\d+)?|\.\d+|\S/g) ?? [];
-  let index = 0, missing = false;
-  function term(): string {
-    const token = tokens[index++];
-    if (token === "(") {
-      const result = parse(0);
-      if (tokens[index++] !== ")") throw Error("Falta cerrar el paréntesis.");
-      return result;
-    }
-    if (token === "-" || token === "+") return decimal((token === "-" ? -1 : 1) * numeric(term()));
-    if (token?.endsWith("@")) {
-      const value = read(token.slice(0,-1));
-      if (!value) missing = true;
-      return value || "0";
-    }
-    if (token?.length > 1 && token.startsWith('"')) return token.slice(1,-1).replaceAll('""','"');
-    if (token && /^[.\d]/.test(token)) return decimal(numeric(token));
-    throw Error("Usa la fórmula del master o celdas de esta fila con +, −, *, / y &.");
-  }
-  const priority: Record<string, number> = {"&":1, "+":2, "-":2, "*":3, "/":3};
-  function parse(min: number): string {
-    let left = term();
-    while (priority[tokens[index]] > min) {
-      const op = tokens[index++], right = parse(priority[op]);
-      if (op === "&") left += right;
-      else {
-        const a = numeric(left), b = numeric(right);
-        if (op === "/" && !b && !missing) throw Error("No se puede dividir entre cero.");
-        left = decimal(op === "+" ? a+b : op === "-" ? a-b : op === "*" ? a*b : a/(b || 1));
-      }
-    }
-    return left;
-  }
-  const result = parse(0);
-  if (index !== tokens.length) throw Error("Revisa los operadores de la fórmula.");
-  return missing ? "" : result;
-}
 export function calculate(rule: FormulaRule, mode: string, read: Read, catalog: FormulaCatalog): FormulaResult {
-  if (mode !== "auto") return {value: arithmetic(mode, read)};
+  if (mode !== "auto") return {value:evaluate(compile(formulaAt(mode,1)), {row:1,col:columnNumber(rule.letter)}, a=>read(columnName(a.col)))};
   const blank = {value: ""};
   switch (rule.letter) {
     case "I": {

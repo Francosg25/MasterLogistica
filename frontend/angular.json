@@ -12,6 +12,7 @@
           "builder": "@angular/build:application",
           "options": {
             "outputPath": "dist/web",
+            "allowedCommonJsDependencies": ["fast-formula-parser"],
             "index": "src/index.html",
             "browser": "src/main.ts",
             "tsConfig": "tsconfig.app.json",

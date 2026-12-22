@@ -2528,7 +2528,7 @@ test("TSM cell history is scoped to a field and returns focus after reading chan
   await expect(origin).toBeFocused();
 });
 
-test("master formulas extend by row, undo with their inputs and reject other rows", async ({page}) => {
+test("master formulas extend by row, undo with their inputs and support other rows", async ({page}) => {
   await mock(page, {profiles:true, collapsed:true, count:3});
   const cost = "master.usd_standard_cost";
   await pasteCells(page,0,"master.amount","200\n300");
@@ -2546,8 +2546,87 @@ test("master formulas extend by row, undo with their inputs and reject other row
   await expect(cell(page,1,cost)).toHaveText("150");
   await expect(cell(page,1,"master.amount")).toHaveText("300");
   await pasteCells(page,1,cost,"=O1/3");
-  await expect(page.getByRole("alert")).toContainText("misma fila");
-  await expect(cell(page,1,cost)).toHaveText("150");
+  await expect(cell(page,1,cost)).toHaveText("66.6666666666667");
   await pasteCells(page,1,cost,"=Z2+1");
   await expect(page.getByRole("alert")).toContainText("circulares");
+});
+
+test("regular cells recalculate ranges, chains and conditional results with no partial updates", async ({page}) => {
+  await mock(page, {profiles:true, collapsed:true, count:4});
+  await pasteCells(page,0,"master.amount","10\n20\n30");
+  await pasteCells(page,0,"master.extra_charges",'=SUMA(O1:O3)\n=PROMEDIO(O1:O3)\n=SI(Q1>55;"Sí";"No")');
+  const extra = (r:number)=>cell(page,r,"master.extra_charges");
+  await expect(extra(0)).toHaveText("60");
+  await expect(extra(1)).toHaveText("20");
+  await expect(extra(2)).toHaveText("Sí");
+  await pasteCells(page,2,"master.amount","15");
+  await expect(extra(0)).toHaveText("45");
+  await expect(extra(1)).toHaveText("15");
+  await expect(extra(2)).toHaveText("No");
+  await pasteCells(page,0,"master.amount","=Q1");
+  await expect(page.getByRole("alert")).toContainText("circulares");
+  await expect(cell(page,0,"master.amount")).toHaveText("10");
+  await expect(extra(0)).toHaveText("45");
+  await pasteCells(page,0,"master.amount","30\n=1/0");
+  await expect(page.getByRole("alert")).toContainText("cero");
+  await expect(cell(page,0,"master.amount")).toHaveText("10");
+});
+
+test("formula bar picks cells with the mouse and copy adjusts references", async ({page})=>{
+  await mock(page,{profiles:true,collapsed:true,count:4});
+  await pasteCells(page,0,"master.amount","10\n20");
+  const extra=(r:number)=>cell(page,r,"master.extra_charges");
+  await extra(0).click();
+  const bar=page.getByLabel("Contenido de celda");
+  await bar.fill("=");
+  await cell(page,0,"master.amount").click();
+  await expect(bar).toHaveValue("=O1");
+  await page.keyboard.type("*2");
+  await page.keyboard.press("Enter");
+  await expect(extra(0)).toHaveText("20");
+  await extra(0).click();
+  await extra(0).evaluate(element=>{
+    const clipboardData = new DataTransfer();
+    element.dispatchEvent(new ClipboardEvent("copy",{clipboardData,bubbles:true,cancelable:true}));
+    const target = document.querySelector<HTMLElement>('td[data-row="1"][data-field="master.extra_charges"]')!;
+    target.click();
+    target.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
+  });
+  await expect(extra(1)).toHaveText("40");
+  await expect(bar).toHaveValue("=O2*2");
+});
+
+test("ordinary formulas work on all five masters", async ({page})=>{
+  await mock(page,{profiles:true,collapsed:true,mixed:true,role:"SUPER_ADMIN"});
+  const owner = page.getByLabel("Responsable del master",{exact:true});
+  for(let n=1;n<=5;n++){
+    await owner.selectOption("owner-"+n);
+    const target=cell(page,0,"origin");
+    await target.click();
+    await page.keyboard.type("=23+32");
+    await page.keyboard.press("Enter");
+    await expect(target).toHaveText("55");
+    await target.click();
+    await expect(page.getByLabel("Contenido de celda")).toHaveValue("=23+32");
+    await page.keyboard.press("Control+z");
+  }
+});
+
+test("ordinary formulas saved as literal text convert with F2 and Enter", async ({page})=>{
+  await mock(page,{profiles:true,collapsed:true,excelCells:[{origin:"=23+32"}]});
+  const target=cell(page,0,"origin");
+  await expect(target).toHaveText("=23+32");
+  await target.click();
+  await page.keyboard.press("F2");
+  await page.keyboard.press("Enter");
+  await expect(target).toHaveText("55");
+});
+
+test("ordinary formulas cannot read other rows while sorted", async ({page})=>{
+  await mock(page,{profiles:true,collapsed:true,count:4});
+  const sort = page.getByRole("button",{name:"Ordenar por Reference",exact:true});
+  await sort.click();
+  await expect(sort.locator("..")).toHaveAttribute("aria-sort","ascending");
+  await pasteCells(page,0,"master.extra_charges","=O1+O2");
+  await expect(page.getByRole("alert")).toContainText("Quita el orden");
 });

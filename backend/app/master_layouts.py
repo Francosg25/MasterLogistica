@@ -1,6 +1,7 @@
 """Column contracts for the five masters, independent of transport operation."""
 
 import json
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -52,12 +53,41 @@ def layout_code(owner):
     return name if name in LAYOUTS else ANALYST_LAYOUTS.get(getattr(owner, "analyst_code", None))
 
 
-def formula_keys(code):
+def automatic_keys(code):
     if code in {"ANDREA", "DENI"}:
         return {"fx_i", "fx_z", "fx_aa", "fx_ae"}
     if code in {"MAG", "NAT"}:
         return {"fx_i", "fx_z", "fx_aa"}
     return {"fx_i"} if code == "ALEXA" else set()
+
+
+def formula_keys(code):
+    if not automatic_keys(code):
+        return set()
+    return {
+        "fx_" + field["source_column"].lower()
+        for field in LAYOUTS[code]["fields"]
+        if field["kind"] in {"text", "date"} and field["key"] != "reference_raw"
+    }
+
+
+def transferable_formula(key, mode, origin, destination):
+    """Keep the result as a literal if the formula has no equivalent in the target master."""
+    if not key.startswith("fx_"):
+        return True
+    if not mode or key not in formula_keys(destination):
+        return False
+    if mode in {"manual", "auto"}:
+        return key in automatic_keys(destination)
+    columns = [
+        {f.get("source_column"): f["key"] for f in LAYOUTS[code]["fields"]}
+        for code in (origin, destination)
+    ]
+    expression = re.sub(r'"(?:[^"]|"")*"', "", mode)
+    if re.search(r"[A-Z]+\$?\d+", expression, re.I):
+        return False
+    letters = [key[3:].upper(), *re.findall(r"([A-Z]+)@", expression.upper())]
+    return all(c in columns[0] and columns[0][c] == columns[1].get(c) for c in letters)
 
 
 def merge_master_data(owner, current, changes):
@@ -74,7 +104,7 @@ def merge_master_data(owner, current, changes):
                 raise ValueError("Esa columna no admite fórmulas en este master.")
             if value is None:
                 result.pop(key, None)
-            elif value in {"manual", "auto"} or (
+            elif (value in {"manual", "auto"} and key in automatic_keys(layout_code(owner))) or (
                 value.startswith("=") and len(value) <= 256 and not any(ord(c) < 32 for c in value)
             ):
                 result[key] = value

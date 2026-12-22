@@ -44,7 +44,16 @@ Selecciona una celda calculada. La barra junto a **ƒx** muestra la fórmula de 
 
 Los catálogos se leen del último libro confirmado de esa responsable, en **BD** (mes en R, tipo de cambio en S) y **SC SAF S** (transportista en B, estatus en C). Para bases anteriores se intenta leer el archivo asociado. El tipo de cambio se busca por mes, sin distinguir el año, como en la plantilla. Si falta el dato, revisa el aviso y actualiza el master desde Excel o captura el resultado manualmente. **ƒx** permite recalcular una celda tras actualizar los catálogos. Abrir la hoja no modifica en lote los importes históricos.
 
-En estas columnas puedes crear una fórmula de hasta 256 caracteres. Por ejemplo, en Z12 escribe `=(O12+Q12)/20` para dividir la suma de dos cantidades entre un divisor fijo de ejemplo. En AE12, `="BL-"&T12` añade un prefijo. Usa letras de columnas de captura de la misma fila, paréntesis, números con punto decimal, texto entre comillas, +, -, *, / o &. Para extender una fórmula hacia abajo usa el controlador de relleno o **Ctrl+D**. Las referencias se adaptan al número de fila. Las funciones FECHA, SI y BUSCARV están disponibles en las fórmulas predeterminadas. No se ejecutan macros ni vínculos externos.
+### Escribir tu propia fórmula
+
+En una celda editable de texto o importe escribe `=23+32` y pulsa **Enter**. Verás **55** en la tabla y la fórmula en la barra **ƒx** al seleccionar la celda. Si la operación ya estaba guardada como texto, pulsa **F2** y luego **Enter** para calcularla. También puedes usar fórmulas en fechas si el resultado es una fecha válida. SEC, Reference y las listas de selección conservan sus reglas de captura.
+
+- Para sumar tres importes, escribe `=SUMA(O1:O3)` en Q1. Al modificar O2, se actualiza Q1. También puedes usar `=PROMEDIO(O1:O3)` o `=SI(O1>0;"Con importe";"Pendiente")`. Se admiten los nombres en inglés SUM, AVERAGE e IF y los separadores de argumentos `;` o `,`. Usa punto para los decimales.
+- Para señalar celdas, escribe `=` en la barra y haz clic en la celda que quieres usar. Arrastra para seleccionar un rango. Completa la operación y pulsa **Enter**.
+- Para repetir una fórmula, selecciona la celda y las de abajo y pulsa **Ctrl+D**, o arrastra el controlador de relleno. Al copiar `=O1*2` una fila hacia abajo verás `=O2*2`. Usa `$O$1` para fijar tanto la columna como la fila al copiar.
+- Si la fórmula usa otras filas, trabaja con el master completo en su orden original y sin filtros. Las direcciones numéricas indican posiciones. Revisa esas fórmulas si mueves o eliminas filas. Al transferir una operación a otro master, las fórmulas entre filas o sin columnas equivalentes se transfieren como resultados fijos.
+
+Cada fórmula admite hasta 256 caracteres y cada rango hasta 20,000 celdas. El motor admite un conjunto de funciones de Excel. Las búsquedas en BD y SC SAF S corresponden a las plantillas del master. No se ejecutan macros ni vínculos externos.
 
 ## 3. Autoguardado
 

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.master_formulas import configured_catalog
-from app.master_layouts import merge_master_data
+from app.master_layouts import merge_master_data, transferable_formula
 from tests.test_local import local_financial_environment as local_financial_environment
 from tests.test_master_import import book
 from tests.test_master_layouts import create
@@ -73,7 +73,7 @@ def test_only_the_selected_columns_can_store_formula_settings():
             merge_master_data(owner, {}, {"fx_i": "=" + "0" * 256})
 
 
-def test_transfer_preserves_common_formulas_and_keeps_other_results_as_literals(local_master):
+def test_transfer_preserves_common_user_formulas(local_master):
     _, _, client = local_master
     owners = {o["layout_code"]: o["id"] for o in client.get("/api/v1/masters/owners").json()}
     create(
@@ -86,5 +86,19 @@ def test_transfer_preserves_common_formulas_and_keeps_other_results_as_literals(
     assert result.status_code == 200, result.text
     data = sheet(client, owners["ALEXA"])[0]["master_data"]
     assert data["fx_i"] == "auto"
-    assert "fx_z" not in data
+    assert data["fx_z"] == "=O@/2"
     assert data["usd_standard_cost"] == "10"
+
+
+def test_regular_formulas_and_restricted_targets():
+    for code in ("ANDREA", "DENI", "MAG", "NAT", "ALEXA"):
+        owner = SimpleNamespace(display_name=code)
+        for key in ("fx_o", "fx_k", "fx_q"):
+            assert merge_master_data(owner, {}, {key: "=23+32"})[key] == "=23+32"
+        for key in ("fx_b", "fx_d", "fx_p", "fx_u", "fx_v", "fx_w"):
+            with pytest.raises(ValueError):
+                merge_master_data(owner, {}, {key: "=1+2"})
+    assert not transferable_formula("fx_z", "auto", "DENI", "ALEXA")
+    assert not transferable_formula("fx_z", "=SUMA(O1:O2)", "DENI", "MAG")
+    assert not transferable_formula("fx_ae", "=T@", "DENI", "MAG")
+    assert transferable_formula("fx_k", "=23+32", "DENI", "MAG")

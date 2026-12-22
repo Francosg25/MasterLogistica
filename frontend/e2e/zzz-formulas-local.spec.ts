@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { loadEngine, compile, evaluate, translate } from "../src/app/formula-engine";
 import { calculate, formulaAt, masterRules, parseFormula } from "../src/app/master-formulas";
 
-test("formulas follow the five masters and use only local, same-row data", () => {
+test("formulas follow the five masters and support bounded master ranges", async () => {
+  await loadEngine();
   for (const [code, columns] of Object.entries({ANDREA:"I Z AA AE", DENI:"I Z AA AE", MAG:"I Z AA", NAT:"I Z AA", ALEXA:"I"})) {
     expect(masterRules(code).map(r => r.letter).join(" ")).toBe(columns);
   }
@@ -20,7 +22,17 @@ test("formulas follow the five masters and use only local, same-row data", () =>
   expect(parseFormula('=IF(P2="MXN",O2/(VLOOKUP(G2,BD!R:S,2,0)),0)',2,cost)).toBe("auto");
   expect(parseFormula('=F2&-G2&-H2',2,date)).toBe("auto");
   expect(formulaAt(parseFormula('="BL1-"&T2',2,bl),19)).toBe('="BL1-"&T19');
-  expect(() => parseFormula("=O3",2,cost)).toThrow();
+  expect(parseFormula("=O3",2,cost)).toBe("=O3");
+  const run = (expr:string) => evaluate(compile(expr),{col:17,row:2},a=>String(a.row*10));
+  expect(run("=23+32")).toBe("55");
+  expect(() => run("=23 32")).toThrow();
+  expect(() => run("=SUMA(O1:O2:O3)")).toThrow();
+  expect(run("=SUMA(O1:O3)")).toBe("60");
+  expect(run("=AVERAGE(O1:O3)")).toBe("20");
+  expect(run('=SI(SUMA(O1:O3)>50;"Sí";"No")')).toBe("Sí");
+  expect(translate('=O2+$Q$1+O$1+$B2',2,1)).toBe("=P4+$Q$1+P$1+$B4");
+  expect(() => run("=SUM(A1:Z20000)")).toThrow();
+  expect(() => run('=WEBSERVICE("https://example.org")')).toThrow();
   for (const value of ["=1/0","=window.alert(1)","=[1]BD!R1","=1+","=1e9"]) {
     expect(() => calculate(cost,value,read,catalog)).toThrow();
   }
@@ -58,6 +70,11 @@ test("editing the grid calculates, overrides, restores and persists formulas in 
     await page.keyboard.press("Control+s");
     await expect(row.locator(".dirty-cell")).toHaveCount(0);
   };
+  await cell("origin").click();
+  await page.keyboard.type("=23+32");
+  await page.keyboard.press("Enter");
+  await expect(cell("origin")).toHaveText("55");
+  await save();
   await paste("master.day","17\t12\t2026");
   await expect(cell("ship_date")).toHaveText("17/12/2026");
   await save();
@@ -85,6 +102,9 @@ test("editing the grid calculates, overrides, restores and persists formulas in 
   await open();
   await cell("master.usd_standard_cost").click();
   await expect(bar).toHaveValue("=(O"+number+"+10)/2");
+  await cell("origin").click();
+  await expect(bar).toHaveValue("=23+32");
+  await expect(cell("origin")).toHaveText("55");
   await paste("master.amount","300");
   await expect(cell("master.usd_standard_cost")).toHaveText("155");
   await save();

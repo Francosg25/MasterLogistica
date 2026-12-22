@@ -17,7 +17,8 @@ import {
   untracked,
   viewChild,
 } from "@angular/core";
-import { calculate, formulaAt, formulaKey, FormulaCatalog, FormulaRule, masterRules, parseFormula, precedents } from "./master-formulas";
+import { calculate, formulaAt, formulaKey, FormulaCatalog, FormulaRule, masterRules, parseFormula } from "./master-formulas";
+import { columnName, columnNumber, compile, Compiled, evaluate, loadEngine, translate } from "./formula-engine";
 import { ApiError, ApiService } from "./api.service";
 import { missingFields, NewRow, newRowDefaults, operationDirection, RowPatch } from "./master-new-row";
 import { Shipment, STATUS, Supplier, OPERATIONS, MASTER_TYPES, masterOperationValue, masterStatusValue, supplierValues } from "./types";
@@ -622,6 +623,7 @@ export class MasterSheetComponent implements OnDestroy {
       : [];
   });
   constructor() {
+    void loadEngine().catch(error => this.error.set(error.message));
     effect(() => {
       const ready = this.recoveryReady();
       const editing = this.editing(), saving = this.saving(), paused = this.savePaused();
@@ -854,27 +856,38 @@ export class MasterSheetComponent implements OnDestroy {
   address = computed(() => this.letter(this.active().col) + this.rowNumber(this.rows()[this.active().row], this.active().row));
   activeColumn = computed(() => this.columns()[this.active().col]);
   readonly formulaCatalog = input<FormulaCatalog>({});
-  private readonly rules = computed(() => this.workbookView() ? [] : masterRules(this.layout()?.code)
-    .filter(rule => this.allColumns().some(c => c.key === rule.key && c.source_column === rule.letter)));
+  private readonly rules = computed(() => {
+    const presets = masterRules(this.layout()?.code);
+    if (this.workbookView() || !presets.length) return [];
+    return this.allColumns().flatMap<FormulaRule>(column => {
+      const letter = column.source_column;
+      if (!letter || column.key === "reference_raw" || !["text","date"].includes(column.kind)) return [];
+      return [presets.find(r => r.key === column.key && r.letter === letter) ??
+        {key:column.key, letter, inputs:[], expression:"", help:"Escribir una fórmula"}];
+    });
+  });
   private readonly byLetter = computed(() => new Map(this.allColumns().map(c => [c.source_column, c])));
-  readonly activeRule = computed(() => this.rules().find(r => r.key === this.activeColumn()?.key));
+  private readonly ruleByKey = computed(() => new Map(this.rules().map(r => [r.key,r])));
+  private readonly presets = computed(() => this.rules().filter(r => r.expression));
+  readonly activeRule = computed(() => this.ruleByKey().get(this.activeColumn()?.key));
 
   private savedMode(row: SheetRow, rule: FormulaRule): string | null {
-    return this.isNew(row) || "values" in row ? null : row.master_data?.[formulaKey(rule).slice(7)] ?? null;
+    const mode = this.isNew(row) || "values" in row ? null : row.master_data?.[formulaKey(rule).slice(7)] ?? null;
+    return !rule.expression && mode === "auto" ? null : mode;
   }
   private formulaMode(row: SheetRow, rule: FormulaRule): string {
     const draft = this.drafts()[row.id];
     const explicit = draft && formulaKey(rule) in draft ? draft[formulaKey(rule)] : this.savedMode(row, rule);
     if (explicit) return explicit;
+    if (!rule.expression) return "manual";
     if (this.isNew(row) || "values" in row || row.excel_formula_columns?.includes(rule.letter)) return "auto";
-    // A literal captured in Excel or by an earlier version takes precedence.
-    const value = this.storedValue(row, this.byLetter().get(rule.letter)!);
-    if (rule.letter === "AE" && !this.isExcelValue(row, this.byLetter().get(rule.letter)!)
+    const column = this.byLetter().get(rule.letter)!;
+    if (rule.letter === "AE" && !this.isExcelValue(row, column)
         && !Object.hasOwn(row.master_data ?? {}, "ocean_bl")) return "auto";
-    return value ? "manual" : "auto";
+    return this.storedValue(row, column) ? "manual" : "auto";
   }
   private expression(row: SheetRow, column: Column, number: number) {
-    const rule = this.rules().find(r => r.key === column?.key);
+    const rule = this.ruleByKey().get(column?.key);
     if (!rule || !row) return "";
     const mode = this.formulaMode(row, rule);
     return mode === "manual" ? "" : formulaAt(mode === "auto" ? rule.expression : mode, number);
@@ -885,61 +898,210 @@ export class MasterSheetComponent implements OnDestroy {
   });
   restoreFormula() {
     const rule = this.activeRule(), cell = this.active();
-    if (rule && this.editable(cell.row, cell.col) && this.commit()) {
-      this.stage([{...cell, value: formulaAt(rule.expression, cell.row + 1)}]);
+    if (!rule || !this.editable(cell.row, cell.col) || !this.commit()) return;
+    if (rule.expression) {
+      this.stage([{...cell, value:formulaAt(rule.expression, cell.row+1)}]);
       this.focus();
+    } else {
+      this.editBar(this.activeExpression() || "=");
+      this.changeDetector.detectChanges();
+      const bar = this.element.nativeElement.querySelector<HTMLInputElement>(".sheet-content");
+      bar?.focus();
+      bar?.setSelectionRange(this.editValue.length,this.editValue.length);
     }
   }
   private formulaRead(row: SheetRow, pending: RowPatch, letter: string): string {
     const column = this.byLetter().get(letter);
-    if (!column) throw Error("La columna " + letter + " no existe en este master.");
-    if (this.rules().some(r => r.key === column.key))
-      throw Error("Usa columnas de captura para evitar referencias circulares.");
+    if (!column || !row) throw Error("La referencia queda fuera del master.");
     const value = Object.hasOwn(pending, column.key) ? pending[column.key] ?? "" : this.value(row, column);
     return column.kind === "supplier" ? this.supplierNames().get(value) ?? value : value;
   }
   readonly formulaWarning = computed(() => {
     const row = this.rows()[this.active().row], rule = this.activeRule();
-    if (!row || !rule || !this.activeExpression() || this.editing()) return "";
-    try {
-      const result = calculate(rule, this.formulaMode(row, rule), c => this.formulaRead(row, {}, c), this.formulaCatalog());
-      return result.warning || "";
-    } catch (e) { return e instanceof Error ? e.message : ""; }
+    if (!row || !rule || this.editing() || this.formulaMode(row,rule) !== "auto") return "";
+    return calculate(rule,"auto",c=>this.formulaRead(row,{},c),this.formulaCatalog()).warning ?? "";
   });
+
+  // Only persisted or drafted expressions need a cross-row index. Empty template
+  // rows and all the implicit master formulas stay out of the index.
+  private readonly customRows = computed(() => {
+    const drafts = this.drafts(), result = new Map<number,Map<string,string>>();
+    this.rows().forEach((row,index) => {
+      const saved = this.isNew(row) || "values" in row ? undefined : row.master_data;
+      const patch = drafts[row.id];
+      if (!saved && !patch) return;
+      const modes = new Map<string,string>();
+      for (const key in saved) {
+        const mode = saved[key];
+        if (key.startsWith("fx_") && mode?.startsWith("=")) modes.set(key.slice(3).toUpperCase(),mode);
+      }
+      for (const key in patch) {
+        if (!key.startsWith("master.fx_")) continue;
+        const letter = key.slice(10).toUpperCase(), mode = patch[key];
+        if (mode?.startsWith("=")) modes.set(letter,mode);
+        else modes.delete(letter);
+      }
+      if (modes.size) result.set(index,modes);
+    });
+    return result;
+  });
+
   private applyFormulas(changes: CellChange[], touched: Map<number,RowPatch>) {
-    let warning = "";
-    for (const [index, patch] of touched) {
-      const row = this.rows()[index];
-      for (const rule of this.rules()) {
-        const column = this.byLetter().get(rule.letter)!;
-        const raw = patch[rule.key];
-        const direct = Object.hasOwn(patch,rule.key);
-        if (direct && !raw && !this.value(row, column) && !this.savedMode(row, rule) &&
-            !this.drafts()[row.id]?.[formulaKey(rule)] && !rule.inputs.some(c => {
-              const input = this.byLetter().get(c);
-              return input && patch[input.key];
-            })) continue;
-        const mode = direct ? (raw?.startsWith("=") ? parseFormula(raw, index+1, rule) : "manual")
-          : this.formulaMode(row, rule);
-        if (!direct && (mode === "manual" || !precedents(rule, mode).some(c => {
-          const field = this.byLetter().get(c);
-          return field && Object.hasOwn(patch, field.key);
-        }))) continue;
-        let changed = false;
-        if (mode !== "manual") {
-          const result = calculate(rule, mode, c => this.formulaRead(row, patch, c), this.formulaCatalog());
-          if (result.warning && !warning) warning = rule.letter + (index+1) + " · " + result.warning;
-          const original = this.storedValue(row, column) || null;
-          const value = this.normalize(result.value, column);
-          changed = original !== value;
-          changes.push({id:row.id, key:rule.key, original, value});
+    if (!this.rules().length) return "";
+    const rows = this.rows(), fields = this.byLetter(), rules = this.ruleByKey();
+    const modes = new Map<string,string>(), direct = new Set<string>();
+    const updates = new Map<number,RowPatch>();
+    const address = (i:number, letter:string) => letter + (i+1);
+    const custom = new Map(this.customRows());
+    for (const [index,patch] of touched) {
+      const row = rows[index], local = new Map(custom.get(index));
+      updates.set(index,{...patch});
+      for (const [key,raw] of Object.entries(patch)) {
+        const rule = rules.get(key);
+        if (!rule) continue;
+        const previous = this.formulaMode(row,rule);
+        if (!raw && !this.value(row,fields.get(rule.letter)!) && previous === "auto") {
+          delete updates.get(index)![key];
+          continue;
         }
-        // Store the mode with the result so a manual override survives subsequent edits.
-        if (direct || (changed && !this.savedMode(row,rule))) {
-          changes.push({id:row.id, key:formulaKey(rule), original:this.savedMode(row,rule), value:mode});
+        const mode = raw?.startsWith("=") ? parseFormula(raw,index+1,rule) : "manual";
+        const id = address(index,rule.letter);
+        direct.add(id);
+        modes.set(id,mode);
+        if (mode.startsWith("=")) local.set(rule.letter, mode);
+        else local.delete(rule.letter);
+        if (mode !== previous || (rule.expression && !this.savedMode(row,rule) && mode === "manual")) {
+          changes.push({id:row.id,key:formulaKey(rule),original:this.savedMode(row,rule),
+            value:mode === "manual" && !rule.expression ? null : mode});
+        }
+      }
+      if (local.size) custom.set(index,local);
+      else custom.delete(index);
+    }
+
+    const compiled = new Map<string,Compiled>();
+    const dependents = new Map<string,Set<string>>();
+    const nodes = new Map<string,{index:number; rule:FormulaRule; inputs:string[]}>();
+    const fullSheet = this.naturalOrder() && !this.ordering().key && !Object.keys(this.columnFilters()).length;
+    const restricted = new Set<string>();
+    // @ follows its record. Numeric rows refer to positions in the complete,
+    // unsorted sheet, even if the current visible row happens to match.
+    const positional = (mode:string) => /[A-Z]+\$?\d+/i.test(mode.replace(/"(?:[^"]|"")*"/g,""));
+    const restrict = (mode:string) => {
+      const refs = mode.replace(/"(?:[^"]|"")*"/g,"").matchAll(/([A-Z]+)\$?(?:\d+|@)(?:\s*:\s*\$?([A-Z]+)\$?(?:\d+|@))?/gi);
+      for (const [,start,end] of refs) {
+        const last = columnNumber(end ?? start);
+        for (let c=columnNumber(start);c<=last;c++) restricted.add(columnName(c));
+      }
+    };
+    if (Object.keys(this.columnFilters()).length) {
+      const visible = new Set(this.savedRows().map(row=>row.id));
+      for (const row of this.sourceRows()) {
+        if ("values" in row || visible.has(row.id)) continue;
+        for (const [key,mode] of Object.entries(row.master_data ?? {})) {
+          if (key.startsWith("fx_") && mode?.startsWith("=") && positional(mode))
+            restrict(mode);
         }
       }
     }
+    let count = 0;
+    const link = (index:number,rule:FormulaRule,inputs:string[]) => {
+      const id = address(index,rule.letter);
+      nodes.set(id,{index,rule,inputs});
+      for (const source of inputs) {
+        let targets = dependents.get(source);
+        if (!targets) dependents.set(source,targets=new Set());
+        targets.add(id);
+      }
+    };
+    for (const [index,local] of custom) {
+      for (const [letter,mode] of local) {
+        const rule = rules.get(fields.get(letter)?.key ?? "");
+        if (!rule) continue;
+        const id = address(index,letter);
+        if (!fullSheet && positional(mode)) {
+          if (direct.has(id)) throw Error("Quita el orden y los filtros para usar referencias entre filas.");
+          restrict(mode);
+          continue;
+        }
+        const formula = compile(formulaAt(mode,index+1));
+        compiled.set(id,formula);
+        const inputs: string[] = [];
+        for (const {from,to} of formula.areas) {
+          if (to.col > 16384 || to.row > 1048576) throw Error("Referencia fuera de la hoja.");
+          for (let c=from.col;c<=to.col;c++) {
+            const name = columnName(c);
+            if (!fields.has(name)) throw Error("La columna " + name + " no existe en este master.");
+            if (to.row > rows.length) throw Error("El rango excede las filas del master.");
+            for (let r=from.row;r<=to.row;r++) {
+              if (++count > 400000) throw Error("Reduce el tamaño de los rangos de cálculo.");
+              inputs.push(name+r);
+            }
+          }
+        }
+        link(index,rule,inputs);
+      }
+    }
+    const queue: string[] = [];
+    const registered = new Set<number>();
+    const register = (index:number) => {
+      if (registered.has(index)) return;
+      registered.add(index);
+      for (const rule of this.presets()) {
+        const id = address(index,rule.letter);
+        if ((modes.get(id) ?? this.formulaMode(rows[index],rule)) === "auto")
+          link(index,rule,rule.inputs.map(c=>address(index,c)));
+      }
+    };
+    for (const [index,patch] of touched) {
+      register(index);
+      for (const key in patch) {
+        const letter = this.allColumns().find(c=>c.key === key)?.source_column;
+        if (letter) queue.push(address(index,letter));
+      }
+    }
+    const affected = new Set(queue);
+    for (const id of queue) {
+      if (restricted.has(id.replace(/\d+$/,""))) throw Error("Quita el orden y los filtros para recalcular las fórmulas entre filas.");
+      for (const next of dependents.get(id) ?? []) {
+        if (affected.has(next)) continue;
+        register(nodes.get(next)!.index);
+        affected.add(next);
+        queue.push(next);
+      }
+    }
+
+    const done = new Set<string>(), visiting = new Set<string>();
+    let warning = "";
+    const read = (index:number,letter:string) => this.formulaRead(rows[index],updates.get(index) ?? {},letter);
+    const visit = (id:string) => {
+      const node = nodes.get(id);
+      if (!node || done.has(id) || !affected.has(id)) return;
+      if (visiting.has(id)) throw Error("Evita referencias circulares. Revisa " + id + ".");
+      if (visiting.size >= 256) throw Error("Hay demasiadas fórmulas encadenadas.");
+      visiting.add(id);
+      for (const source of node.inputs) visit(source);
+      const {index,rule} = node, row = rows[index], column = fields.get(rule.letter)!;
+      if (this.blocked().has(row.id) || this.savingRows().has(row.id))
+        throw Error("Espera a que se termine de guardar " + id + ".");
+      const formula = compiled.get(id);
+      const result = formula
+        ? {value:evaluate(formula,{row:index+1,col:columnNumber(rule.letter)},
+            a=>read(a.row-1,columnName(a.col)),column.kind === "date"),warning:""}
+        : calculate(rule,"auto",c=>read(index,c),this.formulaCatalog());
+      if (result.warning && !warning) warning = id + " · " + result.warning;
+      const original = this.storedValue(row,column) || null;
+      const value = this.normalize(result.value,column);
+      const patch = updates.get(index) ?? {};
+      patch[rule.key] = value;
+      updates.set(index,patch);
+      changes.push({id:row.id,key:rule.key,original,value});
+      if (!formula && !this.savedMode(row,rule) && (original !== value || direct.has(id)))
+        changes.push({id:row.id,key:formulaKey(rule),original:null,value:"auto"});
+      visiting.delete(id);
+      done.add(id);
+    };
+    for (const id of queue) visit(id);
     return warning;
   }
 
@@ -1184,7 +1346,7 @@ export class MasterSheetComponent implements OnDestroy {
   isDirty(row: SheetRow, column: Column): boolean {
     const patch = this.drafts()[row.id];
     return !!patch && (column.key in patch || CELL_FILL_PREFIX + column.key in patch ||
-      this.rules().some(r => r.key === column.key && formulaKey(r) in patch));
+      (this.ruleByKey().has(column.key) && formulaKey(this.ruleByKey().get(column.key)!) in patch));
   }
   cellFill(row: SheetRow, column: Column): string | null {
     if (this.isNew(row) || "values" in row) return null;
@@ -1594,14 +1756,58 @@ export class MasterSheetComponent implements OnDestroy {
     const step = numeric ? BigInt(source[1]) - BigInt(source[0]) : 0n;
     const cells = Array.from({length: end - last}, (_, i) => ({
       row: last + i + 1, col,
-      value: this.expression(this.rows()[first.row + i % source.length],column,last+i+2) ||
+      value: this.copyFormula({row:first.row+i%source.length,col},{row:last+i+1,col}) ||
         (numeric ? String(BigInt(source[1]) + BigInt(i + 1) * step) : source[i % source.length]),
     }));
     if (this.stage(cells)) this.notice.set(numeric ? "Serie extendida." : "Relleno aplicado.");
   }
+  private pointFormula(event: PointerEvent, row: number, col: number): boolean {
+    const editing = this.editing();
+    if (!editing || event.button !== 0 || !this.activeRule() || !this.editValue.startsWith("=") ||
+        (editing.row === row && editing.col === col) || (event.target instanceof Element && event.target.closest("input,button,select"))) return false;
+    const editor = this.element.nativeElement.querySelector<HTMLInputElement>(this.editingBar() ? ".sheet-content" : ".cell-input");
+    if (!editor) return false;
+    const start = editor.selectionStart ?? this.editValue.length, end = editor.selectionEnd ?? start;
+    const prefix = this.editValue.slice(0,start), suffix = this.editValue.slice(end);
+    if (start === end && !/[=+*/^&,;:(<>-]\s*$/.test(prefix)) return false;
+    event.preventDefault();
+    this.ignoreDragClick = true;
+    const insert = (r:number,c:number) => {
+      const first = this.letter(Math.min(col,c)) + (Math.min(row,r)+1);
+      const last = this.letter(Math.max(col,c)) + (Math.max(row,r)+1);
+      const text = first === last ? first : first + ":" + last;
+      editor.value = this.editValue = prefix+text+suffix;
+      const cursor = start+text.length;
+      editor.setSelectionRange(cursor,cursor);
+    };
+    insert(row,col);
+    const drag = new AbortController();
+    const stop = () => drag.abort();
+    window.addEventListener("pointermove", e => {
+      if (e.pointerId !== event.pointerId || this.editing() !== editing) return stop();
+      const target = document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>("td[data-col][data-row]");
+      if (target && this.element.nativeElement.contains(target))
+        insert(Number(target.dataset["row"]),Number(target.dataset["col"]));
+    }, {signal:drag.signal});
+    for (const type of ["pointerup","pointercancel","blur"]) window.addEventListener(type,stop,{signal:drag.signal});
+    return true;
+  }
+
+  private copyFormula(from:Position, to:Position) {
+    const source = this.columns()[from.col], target = this.columns()[to.col];
+    if (!this.ruleByKey().has(target.key)) return "";
+    const expr = this.expression(this.rows()[from.row],source,from.row+1);
+    if (!expr) return "";
+    if (source.key !== target.key && this.ruleByKey().get(source.key)?.expression &&
+        this.formulaMode(this.rows()[from.row],this.ruleByKey().get(source.key)!) === "auto") return "";
+    try {
+      return translate(expr,to.row-from.row,columnNumber(this.letter(to.col))-columnNumber(this.letter(from.col)));
+    } catch { return "=#REF!"; }
+  }
   startRange(event: PointerEvent, row: number, col: number): void {
     this.stopDrag();
     this.ignoreDragClick = false;
+    if (this.pointFormula(event,row,col)) return;
     if (event.pointerType !== "mouse" || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || this.editing()) return;
     if (!(event.target instanceof Element) || event.target.closest("button, input, select")) return;
     const viewport = event.target.closest<HTMLElement>(".sheet-scroll");
@@ -1786,11 +1992,13 @@ export class MasterSheetComponent implements OnDestroy {
           );
         if (column.kind === "sequence" && cell.value.trim() && cell.value.trim() !== this.value(row, column))
           throw new Error("No se permite asignar un SEC manualmente; puedes borrarlo.");
-        const formula = cell.value.trim().startsWith("=") && this.rules().some(r => r.key === column.key);
+        const formula = cell.value.trim().startsWith("=") && this.ruleByKey().has(column.key);
         const value = formula ? cell.value.trim() : this.isNew(row) && !cell.value.trim() ? null : this.normalize(cell.value, column);
         const patch = touched.get(cell.row) ?? {};
         patch[column.key] = value;
         touched.set(cell.row, patch);
+        if (!formula && cell.value.trim().startsWith("=") && this.rules().length)
+          throw Error("Esta columna requiere una referencia o un valor de catálogo.");
         if (!formula) prepared.push({
           id: row.id, key: column.key, original: this.storedValue(row, column) || null, value,
           keepBlank: this.isNew(row) && OPTIONAL_MASTER_FIELDS.has(column.key),
@@ -1860,7 +2068,12 @@ export class MasterSheetComponent implements OnDestroy {
     const cell = this.editing();
     if (!cell) return true;
     const record = this.rows()[cell.row], column = this.columns()[cell.col];
-    if ((this.editValue.startsWith("=") && this.editValue === this.expression(record,column,cell.row+1)) ||
+    if (this.editValue.startsWith("=") && this.ruleByKey().has(column.key)) {
+      if (this.editValue === this.expression(record,column,cell.row+1)) {
+        this.editing.set(null);
+        return true;
+      }
+    } else if (
         this.editValue === this.value(record, column) ||
         (column.kind === "operation" && this.editValue === masterOperationValue(this.value(record, column))) ||
         (!this.columnOptions(column).length && this.editValue === this.display(record, column))) {
@@ -1961,7 +2174,7 @@ export class MasterSheetComponent implements OnDestroy {
   copyAbove() {
     if (this.canCopyAbove()) {
       const { row, col } = this.active();
-      if (this.stage([{ row, col, value: this.expression(this.rows()[row-1], this.columns()[col], row+1) || this.value(this.rows()[row - 1], this.columns()[col]) }]))
+      if (this.stage([{ row, col, value: this.copyFormula({row:row-1,col},{row,col}) || this.value(this.rows()[row - 1], this.columns()[col]) }]))
         this.notice.set("Valor copiado de la fila anterior.");
     } else this.notice.set("Elige una celda con un dato arriba, distinta de Referencia y SEC.");
     this.focus();
@@ -2218,7 +2431,7 @@ export class MasterSheetComponent implements OnDestroy {
       if (!canFill(cell.col)) return [];
       const source = direction === "down" ? {row: minRow, col: cell.col} : {row: cell.row, col: minCol};
       if (!canFill(source.col) || (source.row === cell.row && source.col === cell.col)) return [];
-      return [{...cell, value: (direction === "down" && this.expression(this.rows()[source.row], this.columns()[source.col], cell.row+1)) || this.value(this.rows()[source.row], this.columns()[source.col])}];
+      return [{...cell, value: this.copyFormula(source,cell) || this.value(this.rows()[source.row], this.columns()[source.col])}];
     });
     if (cells.length && this.stage(cells)) {
       this.notice.set("Relleno aplicado al rango. Guarda los cambios para confirmarlo.");
@@ -2281,21 +2494,33 @@ export class MasterSheetComponent implements OnDestroy {
         cells.push({ row, col });
     return cells;
   }
+  private formulaClipboard?: {stamp:string; entries:Map<string,{expr:string;row:number;col:number}>};
   copy(event: ClipboardEvent): void {
     if (this.editing() || !this.rows().length || (event.target instanceof Element && event.target.closest("input, select, textarea"))) return;
     const a = this.anchor(),
       b = this.active(),
       lines: string[] = [];
+    const entries = new Map<string,{expr:string;row:number;col:number}>();
     for (let r = Math.min(a.row, b.row); r <= Math.max(a.row, b.row); r++) {
       const values: string[] = [];
-      for (let c = Math.min(a.col, b.col); c <= Math.max(a.col, b.col); c++)
+      for (let c = Math.min(a.col, b.col); c <= Math.max(a.col, b.col); c++) {
+        const expr = this.expression(this.rows()[r],this.columns()[c],r+1);
+        if (expr && this.value(this.rows()[r],this.columns()[c]))
+          entries.set(lines.length+","+values.length,{expr,row:r,col:columnNumber(this.letter(c))});
         values.push(
           this.quote(this.display(this.rows()[r], this.columns()[c]), "\t"),
         );
+      }
       lines.push(values.join("\t"));
     }
     event.preventDefault();
     event.clipboardData?.setData("text/plain", lines.join("\r\n"));
+    this.formulaClipboard = undefined;
+    if (entries.size) {
+      const stamp = String(Date.now())+"-"+Math.random();
+      this.formulaClipboard = {stamp,entries};
+      event.clipboardData?.setData("application/x-master-formula",stamp);
+    }
   }
   paste(event: ClipboardEvent): void {
     if (this.readOnly() || this.editing() || !this.rows().length || (event.target instanceof Element && event.target.closest("input, select, textarea"))) return;
@@ -2317,7 +2542,13 @@ export class MasterSheetComponent implements OnDestroy {
       }
       const cells = [];
       for (let r = 0; r < height; r++) for (let c = 0; c < width; c++) {
-        cells.push({ row: start.row + r, col: start.col + c, value: matrix[r % matrix.length][c % matrix[0].length] });
+        const row = start.row+r, col = start.col+c, i = r%matrix.length, j = c%matrix[0].length;
+        const clip = this.formulaClipboard;
+        const source = clip && event.clipboardData?.getData("application/x-master-formula") === clip.stamp
+          ? clip.entries.get(i+","+j) : undefined;
+        const value = source && this.ruleByKey().has(this.columns()[col].key)
+          ? translate(source.expr,row-source.row,columnNumber(this.letter(col))-source.col) : matrix[i][j];
+        cells.push({row,col,value});
       }
       if (this.stage(cells)) {
         this.anchor.set(start);

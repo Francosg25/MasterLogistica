@@ -193,8 +193,8 @@
   <span class="formula-label">{{ activeColumn().label }}</span>
   @if (activeRule(); as rule) {
     <button type="button" class="master-fx" [class.enabled]="!!activeExpression()"
-      [disabled]="!editable(active().row, active().col)" aria-label="Restaurar fórmula del master"
-      [title]="rule.help + ' · Restaurar fórmula del master'" (click)="restoreFormula()">ƒx</button>
+      [disabled]="!editable(active().row, active().col)" [attr.aria-label]="rule.expression ? 'Restaurar fórmula del master' : 'Editar fórmula'"
+      [title]="rule.expression ? rule.help + ' · Restaurar fórmula del master' : 'Escribir o editar una fórmula'" (click)="restoreFormula()">ƒx</button>
   }
   <input class="sheet-content" aria-label="Contenido de celda"
     [readOnly]="!editable(active().row, active().col) || (!!editing() && !editingBar())"
