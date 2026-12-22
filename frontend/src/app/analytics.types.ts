@@ -52,7 +52,7 @@ export function analyticsParams(query: AnalyticsQuery): URLSearchParams {
 export interface InvoiceSelection {
   query: AnalyticsQuery;
   category?: { dimension: Breakdown; key: string };
-  returnTo?: "suppliers";
+  returnTo?: "suppliers" | "home";
 }
 export interface AnalyticsOverview {
   from_month: string;

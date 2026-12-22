@@ -66,9 +66,9 @@ En **Referencias → Vista de operaciones**, abre **Columnas** junto a **Colores
 
 En una celda de una operación guardada, haz clic derecho o pulsa **Mayús+F10** y elige **Historial de celda**. El panel muestra primero el cambio más reciente, con autor, fecha, valor anterior, valor nuevo y cambios de relleno cuando existen. Usa **Esc** para volver a la celda. El historial usa los registros disponibles en el servidor. Las preferencias visuales del navegador, los borradores y la práctica local quedan fuera del historial.
 
-### Revisar fechas y facturas
+### Revisar referencias y facturas
 
-Abre los avisos de tu master en **Inicio**. La pestaña **Fechas** aparece si hay una entrega o llegada estimada anterior al embarque, o si la llegada a puerto precede a la salida correspondiente. Se comparan fechas reales con reales y estimadas con estimadas en los puertos. Usa **Ir a la celda** para revisar la referencia. Las fechas en blanco o que no se pueden interpretar se omiten.
+Los avisos de cada master en **Inicio** muestran referencias duplicadas y problemas de formato. Las fechas siguen disponibles para consulta y captura en sus columnas, sin una categoría de alertas de fechas.
 
 En **Facturas → Aplicar pendientes en lote**, selecciona el periodo y pulsa **Ver vista previa**. Revisa los saldos por moneda y las líneas cubiertas, parciales y sin aplicar. Puedes filtrar por motivo o buscar un folio, proveedor o referencia. Los totales corresponden al lote completo. **Ver lote completo** quita los filtros de revisión antes de confirmar. Si quieres aplicar solo una referencia, escribe la referencia exacta en el formulario superior y genera una nueva vista previa.
 
@@ -87,3 +87,18 @@ El administrador configura estas variables en el entorno del proceso de la API a
 | `FOUNDRY_API_KEY` | Clave del recurso proporcionada al proceso desde el gestor de secretos. Mantén la clave fuera del repositorio, el navegador y los archivos compartidos. |
 
 Sin las tres variables la conciliación sigue disponible con sus reglas y filtros locales. El envío a Foundry se inicia únicamente al pulsar el botón y puede consumir cuota del recurso. Si la consulta falla, se conserva la vista previa para continuar la revisión.
+
+
+## Centro de control financiero
+
+**Inicio** presenta las prioridades financieras del mes contable. Cambia el mes en el encabezado y selecciona USD o MXN. Las monedas nunca se suman entre sí. El atajo **Ir a masters** lleva directamente a las hojas de las analistas.
+
+- **Provisionado en el mes** muestra las altas del periodo; **Saldo de provisiones** incorpora arrastres, aplicaciones y ajustes al cierre del mes.
+- **Facturado en el mes** usa los importes de las líneas en su periodo contable y base de conciliación registrada. **Conciliación del mes** es el porcentaje monetario de esas mismas líneas aplicado hasta el periodo seleccionado; no suma provisiones de otra moneda.
+- **Saldo de facturas pendientes** incluye meses anteriores. La bandeja distingue líneas sin aplicar, parciales, sin referencia vinculada y sin provisión para la misma referencia, proveedor y concepto. El acceso directo **Facturas por aplicar** abre las facturas pendientes del mes seleccionado.
+- **Provisiones de más de 60 días** usa la fecha de provisión, o el primer día del mes de origen cuando falta la fecha exacta. Se calcula al final del mes histórico o al día de consulta si el mes está en curso o es futuro.
+- **Posibles cargos repetidos** compara líneas del mismo folio, registro vinculado, concepto e importe original en el mes. Una división equitativa entre referencias distintas no dispara este aviso. No cancela ni elimina registros.
+- **Gastos del periodo** permite alternar cuenta contable y BU y consultar las facturas que forman cada importe. Usa las cuentas almacenadas desde la columna AE del consolidado. Los BU compartidos se distribuyen con la misma precisión de cuatro decimales de Métricas.
+- **Pendientes por responsable** abre una consulta filtrada por analista, con búsqueda y paginación. Los conteos de facturas pendientes por responsable son líneas. Un cargo puede aparecer en más de una categoría, por lo que no deben sumarse los conteos entre avisos.
+
+La pantalla es de consulta y respeta los roles actuales. Operación ve las provisiones de su propio master; Finanzas, Gerencia y Administración pueden consultar también los importes y pendientes de facturas. Los botones de búsqueda llevan al módulo correspondiente con la moneda y el periodo de origen; las acciones financieras conservan sus permisos actuales. El estado del periodo es informativo. No se modifica el esquema ni se requiere reiniciar la base de datos.

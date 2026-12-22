@@ -25,6 +25,7 @@ import { WorkbookSheetChoice } from "./master-workbook";
 import { ApiError, ApiService } from "./api.service";
 import { FinanceWorkspaceComponent } from "./finance-workspace.component";
 import { HomeQueue, Section } from "./finance.types";
+import { ControlCurrency, FinanceSearch } from "./financial-control.types";
 import { WorkspaceHomeComponent } from "./workspace-home.component";
 import { CommandSearchComponent, WorkspaceCommand } from "./command-search.component";
 import { ReferenceActivityComponent } from "./reference-activity.component";
@@ -83,7 +84,9 @@ export class AppComponent implements OnInit {
   readonly invoiceSelection = signal<InvoiceSelection | null>(null);
   section = signal<Section>("home");
   readonly homeQueue = signal<HomeQueue | null>(null);
-  readonly financeSearch = signal<{section: "invoices" | "provisions"; query: string} | null>(null);
+  readonly homeMonth = signal("");
+  readonly homeCurrency = signal<ControlCurrency>("USD");
+  readonly financeSearch = signal<FinanceSearch | null>(null);
   readonly commandSections = computed(() => this.sections.filter(section => section.id !== "consolidate" || this.canConsolidate()));
   async runCommand(command: WorkspaceCommand) {
     this.commandOpen.set(false);
@@ -96,6 +99,10 @@ export class AppComponent implements OnInit {
       this.invoiceSelection.set(null);
       this.financeSearch.set({section:command.section,query:command.query});
     }
+  }
+  async openFinancialSearch(search: FinanceSearch) {
+    await this.changeSection(search.section);
+    if (this.section() === search.section) this.financeSearch.set(search);
   }
   async openHomeQueue(queue: HomeQueue) {
     await this.changeSection(queue.section);

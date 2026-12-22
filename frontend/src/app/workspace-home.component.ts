@@ -12,6 +12,10 @@ import {
 import { ApiService } from "./api.service";
 import { IconComponent } from "./icon.component";
 import { CurrencyTotal, HomeQueue, Section } from "./finance.types";
+import { FinancialControlComponent } from "./financial-control.component";
+import { ControlCurrency, ControlItem, ControlSummary, QueueKey, FinanceSearch, demoControl } from "./financial-control.types";
+import { InvoiceSelection } from "./analytics.types";
+import { money } from "./finance-format";
 import { Catalogs, Owner, STATUS } from "./types";
 import { masterValue, ownerLayout } from "./master-layout";
 import { MasterPracticeService } from "./master-practice.service";
@@ -19,6 +23,7 @@ import { MasterReferenceAlertsComponent } from "./master-reference-alerts.compon
 import { groupReferenceAlerts, MasterReferenceAlerts, ReferenceEntry } from "./reference-audit";
 
 interface Overview {
+  financial_control?: ControlSummary;
   month: string;
   active_references: number;
   live_provisions: number;
@@ -38,8 +43,9 @@ interface Overview {
 @Component({
   selector: "workspace-home",
   standalone: true,
-  imports: [IconComponent, MasterReferenceAlertsComponent],
+  imports: [IconComponent, MasterReferenceAlertsComponent, FinancialControlComponent],
   templateUrl: "./workspace-home.component.html",
+  styleUrl: "./workspace-home.component.css",
 })
 export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   @Input() demo = false;
@@ -48,11 +54,18 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   @Input() catalogs: Catalogs | null = null;
   @Input() selectedOwner = "";
   @Input() canRefreshMasters = false;
+  @Input() canConsolidate = false;
+  @Input() initialMonth = "";
+  @Input() initialCurrency: ControlCurrency = "USD";
   @Output() masterOpened = new EventEmitter<string>();
   @Output() refreshMasters = new EventEmitter<void>();
   @Output() reportOpened = new EventEmitter<string>();
   @Output() navigate = new EventEmitter<Section>();
   @Output() queueOpened = new EventEmitter<HomeQueue>();
+  @Output() monthChanged = new EventEmitter<string>();
+  @Output() currencyChanged = new EventEmitter<ControlCurrency>();
+  @Output() searchOpened = new EventEmitter<FinanceSearch>();
+  @Output() invoiceSelectionOpened = new EventEmitter<InvoiceSelection>();
   @Output() alertOpened = new EventEmitter<ReferenceEntry>();
   @Output() referenceOpened = new EventEmitter<{
     id: string;
@@ -67,7 +80,7 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   readonly referenceError = signal("");
   readonly selectedAlertOwner = signal<Owner | null>(null);
   readonly masterAlerts = computed(() => groupReferenceAlerts(this.referenceEntries() ?? []));
-  readonly emptyAlerts: MasterReferenceAlerts = { rows: [], duplicates: 0, formats: 0, dates: 0 };
+  readonly emptyAlerts: MasterReferenceAlerts = { rows: [], duplicates: 0, formats: 0 };
   readonly number = new Intl.NumberFormat("es-MX");
   data = signal<Overview | null>(null);
   error = signal("");
@@ -77,7 +90,12 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
   status = STATUS;
   today = new Date();
   month = `${this.today.getFullYear()}-${String(this.today.getMonth() + 1).padStart(2, "0")}-01`;
+  readonly currency = signal<ControlCurrency>("USD");
+  readonly demoQueues = signal<Partial<Record<QueueKey, ControlItem[]>> | null>(null);
   ngOnInit() {
+    if (this.demo) this.month = "2026-10-01";
+    else if (this.initialMonth) this.month = this.initialMonth;
+    this.currency.set(this.initialCurrency);
     void this.load();
   }
   ngOnDestroy() {
@@ -134,8 +152,18 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
     if (entry) this.alertOpened.emit(entry);
     else this.masterOpened.emit(owner.id);
   }
-  async load() {
-    void this.loadReferences();
+  changeMonth(value: string, field: HTMLInputElement) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value) || value > "9998-12" || value < "1900-01") { field.value = this.month.slice(0,7); return; }
+    if (value+"-01" !== this.month) {
+      this.month = value+"-01";
+      this.monthChanged.emit(this.month);
+      this.data.set(null);
+      void this.load(false);
+    }
+  }
+  setCurrency(value: ControlCurrency) { this.currency.set(value); this.currencyChanged.emit(value); }
+  async load(refreshReferences = true) {
+    if (refreshReferences) void this.loadReferences();
     this.controller?.abort();
     const controller = new AbortController();
     this.controller = controller;
@@ -149,7 +177,10 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
           import("./finance-demo"),
         ]);
         if (signal.aborted) return;
+        const demo = demoControl(f.demoReport, f.demoInvoices);
+        this.demoQueues.set(demo.queues);
         this.data.set({
+          financial_control: demo.summary,
           month: "2026-10-01",
           active_references: d.masterDemoShipments.length,
           live_provisions: f.demoReport.balances.filter((b) =>
@@ -193,10 +224,5 @@ export class WorkspaceHomeComponent implements OnInit, OnDestroy {
       timeZone: "America/Mexico_City",
     }).format(new Date(value + "T12:00:00Z"));
   }
-  money(value: string) {
-    return Number(value).toLocaleString("es-MX", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 4,
-    });
-  }
+  readonly money = money;
 }

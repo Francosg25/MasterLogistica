@@ -92,9 +92,9 @@
       }
       @if (section() === "home") {
         <workspace-home [demo]="demo()" [practice]="practice()" [owners]="logisticsOwners()" [catalogs]="catalog()" [selectedOwner]="masterOwner()"
-          [canRefreshMasters]="canRefreshMasters()" (refreshMasters)="openBatchMasterUpdate()"
+          [canRefreshMasters]="canRefreshMasters()" [canConsolidate]="canConsolidate()" [initialMonth]="homeMonth()" [initialCurrency]="homeCurrency()" (monthChanged)="homeMonth.set($event)" (currencyChanged)="homeCurrency.set($event)" (refreshMasters)="openBatchMasterUpdate()"
           (masterOpened)="openMasterFromHome($event)" (navigate)="changeSection($event)" (alertOpened)="jumpToReference($event)" (queueOpened)="openHomeQueue($event)" (referenceOpened)="openReference($event)"
-          (reportOpened)="openMonthlyReport($event)" />
+          (reportOpened)="openMonthlyReport($event)" (searchOpened)="openFinancialSearch($event)" (invoiceSelectionOpened)="openAnalyticsInvoices($event)" />
         @if (auth.local && !demo()) {
           <div class="local-banner home-local">Guardado local · Los cambios se guardan en esta computadora.</div>
         }

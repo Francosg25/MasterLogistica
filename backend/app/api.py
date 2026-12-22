@@ -21,7 +21,7 @@ from app.auth import (
 from app.catalogs import COMPANY_CODES
 from app.db import get_session
 from app.locking import lock_rows, lock_transaction
-from app.master_audit import cell_history, date_warnings
+from app.master_audit import cell_history
 from app.master_layouts import LAYOUTS, layout_code, merge_cell_fills, merge_master_data
 from app.master_sequences import positive_sequence
 from app.models import (
@@ -558,13 +558,6 @@ def master_reference_entries(session, user):
             User.display_name.label("master"),
             Shipment.reference_raw,
             Shipment.master_data,
-            Shipment.ship_date,
-            Shipment.delivery_date,
-            Shipment.eta,
-            Shipment.actual_arrival_port,
-            Shipment.actual_departure_port,
-            Shipment.etd_origin_port,
-            Shipment.eta_arrival_port,
             Shipment.reference_sequence,
             MASTER_EXCEL["excel_values"].label("excel_values"),
             MASTER_EXCEL["filename"].as_string().label("filename"),
@@ -589,7 +582,6 @@ def master_reference_entries(session, user):
                 "id": item["id"],
                 "owner_id": item["owner_id"],
                 "master": item["master"],
-                "date_issues": date_warnings(item, excel),
                 "reference": str(raw),
                 "sec": str(sec) if sec is not None else None,
                 "filename": item["filename"],

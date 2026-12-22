@@ -1,4 +1,5 @@
 import { calendarDate, dateTime, money } from "./finance-format";
+import { FinanceSearch } from "./financial-control.types";
 import { MonthlyReportComponent } from "./monthly-report.component";
 import { NgTemplateOutlet } from "@angular/common";
 import {
@@ -113,7 +114,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   @Input() startMonth = "";
   @Input() invoiceSelection: InvoiceSelection | null = null;
   @Input() homeQueue: HomeQueue | null = null;
-  @Input() startSearch: {section: "invoices" | "provisions"; query: string} | null = null;
+  @Input() startSearch: FinanceSearch | null = null;
   @Output() homeQueueCleared = new EventEmitter<void>();
   @Output() invoiceSelectionCleared = new EventEmitter<void>();
   @Output() suppliersChanged = new EventEmitter<Supplier[]>();
@@ -381,16 +382,16 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       const month = this.homeQueue.month.slice(0, 7);
       if (validMonth(month)) {
         this.filters.patchValue({ month, from_month: month, to_month: month, q: "", status: "",
-          reference: "", owner_id: "", operation_code: "", currency: "", supplier_id: "", company_code: "", charge_code: "" });
+          reference: "", owner_id: "", operation_code: "", currency: this.homeQueue.currency ?? "", supplier_id: "", company_code: "", charge_code: "" });
         if (this.section === "invoices") this.filters.controls.status.setValue("UNDER_REVIEW");
         else this.columnFilters.set({ status: ["OPEN", "PARTIALLY_MATCHED"] });
       }
     }
     if (changes["startSearch"] && this.startSearch?.section === this.section) {
-      const month = this.demo ? DEMO_MONTH : this.currentMonth;
-      this.filters.patchValue({ q: this.startSearch.query, status: "", reference: "", currency: "",
+      const month = this.startSearch.month?.slice(0,7) || (this.demo ? DEMO_MONTH : this.currentMonth);
+      this.filters.patchValue({ q: this.startSearch.query, status: "", reference: "", currency: this.startSearch.currency ?? "",
         owner_id: "", operation_code: "", supplier_id: "", company_code: "", charge_code: "",
-        month, from_month: month.slice(0,4) + "-01", to_month: month });
+        month, from_month: this.startSearch.month ? month : month.slice(0,4) + "-01", to_month: month });
       this.columnFilters.set({});
     }
     const requestedSection = this.section, requestedView = this.startView;

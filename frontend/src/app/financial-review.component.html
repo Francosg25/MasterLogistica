@@ -1,0 +1,59 @@
+<dialog #window class="control-review-dialog" aria-labelledby="control-review-title" (cancel)="close($event)">
+  <header class="control-review-header">
+    <div><h2 id="control-review-title">{{ definition(queue()).label }}</h2>
+      <p>{{ definition(queue()).description }}</p>
+      <small>{{ group().currency }} · Corte {{ month().slice(0,7) }}</small>
+    </div>
+    <button type="button" class="button secondary" (click)="close()">Cerrar</button>
+  </header>
+  <div class="control-review-filters">
+    <label>Responsable
+      <select #ownerSelect [value]="owner()" (change)="changeOwner(ownerSelect.value)">
+        <option value="">Todos los responsables</option>
+        @for (person of group().owners; track person.owner_id) {
+          <option [value]="person.owner_id ?? 'unassigned'">{{ person.owner_name }}</option>
+        }
+      </select>
+    </label>
+    <label>Buscar en pendientes
+      <input #term type="search" [value]="query()" maxlength="160" placeholder="Referencia, folio, proveedor o cuenta" (input)="search(term.value)" />
+    </label>
+  </div>
+  <div class="control-review-table">
+    <table>
+      <thead><tr><th>Referencia / Folio</th><th>Responsable / Proveedor</th><th>Origen</th><th>Concepto / Cuenta</th><th class="amount">Importe {{ group().currency }}</th><th></th></tr></thead>
+      <tbody>
+        @for (row of rows(); track row.id) {
+          <tr>
+            <td><strong>{{ row.invoice_number || row.reference || 'Sin referencia' }}</strong>
+              @if (row.kind === 'invoice') { <small>{{ row.reference || 'Sin referencia' }} · Línea {{ row.line_no }}</small> }
+            </td>
+            <td>{{ row.owner_name }}<small>{{ row.supplier_name }}</small></td>
+            <td>{{ calendarDate(row.date) }}
+              @if (row.kind === 'provision') {<small>{{ row.age_days }} días @if(row.approximate_date){ · Mes de origen }</small>}
+              @else {<small>Contable {{ row.month.slice(0,7) }}</small>}
+            </td>
+            <td>{{ conceptLabel(row.concept) }} @if (row.kind === 'invoice') {<small>{{ row.account_code || 'Sin cuenta' }}</small>}</td>
+            <td class="amount"><strong>{{ money(row.amount) }}</strong>
+              @if (row.kind === 'invoice' && row.applied && row.applied !== '0') {<small>Aplicado {{ money(row.applied) }}</small>}
+            </td>
+            <td class="control-row-actions">
+              <button type="button" class="button subtle" (click)="openRecord(row)">{{ row.kind === 'invoice' ? 'Buscar factura' : 'Ver provisiones' }} <app-icon name="arrow" /></button>
+              @if(row.shipment_id){<button type="button" class="button subtle" (click)="openReference(row)">Ver referencia</button>}
+            </td>
+          </tr>
+        } @empty {
+          <tr><td colspan="6" class="control-empty">{{ loading() ? 'Consultando pendientes…' : error() ? 'Consulta no disponible.' : 'No hay registros que coincidan.' }}</td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  @if(error()){<p role="alert" class="control-review-error">{{ error() }} <button type="button" class="button secondary" (click)="load(offset())">Reintentar</button></p>}
+  <footer class="control-review-footer">
+    <span aria-live="polite">{{ total() ? (offset()+1) + '–' + (offset()+rows().length) : '0' }} de {{ total() }} {{ total()===1?(definition(queue()).unit==="líneas"?"línea":"provisión"):definition(queue()).unit }}</span>
+    <div>
+      <button class="button secondary" type="button" [disabled]="loading() || offset() === 0" (click)="load(offset()-size)">Anterior</button>
+      <button class="button secondary" type="button" [disabled]="loading() || offset()+size >= total()" (click)="load(offset()+size)">Siguiente</button>
+    </div>
+  </footer>
+</dialog>

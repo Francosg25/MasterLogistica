@@ -41,13 +41,13 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Masters", exact: true })).toBeVisible();
 });
 
-test("TSM date alerts open the exact shipment even with a valid reference", async ({ page }) => {
-  await page.getByRole("button", { name: `Ver avisos de ${owner.display_name}: 1`, exact: true }).click();
+test("TSM date-only alerts are excluded from reference review", async ({ page }) => {
+  const button = page.getByRole("button", { name: `Ver avisos de ${owner.display_name}: 0`, exact: true });
+  await button.click();
   const dialog = page.getByRole("dialog", { name: `Avisos de ${owner.display_name}` });
-  await dialog.getByRole("button", { name: /Fechas/ }).click();
-  await expect(dialog.getByRole("table")).toContainText(dateIssue);
-  await dialog.getByRole("button", { name: /Ir a la celda/ }).click();
-  await expect(page.locator(".active-cell")).toContainText(shipment.reference_raw!);
+  await expect(dialog.getByRole("heading", {name:"Sin avisos"})).toBeVisible();
+  await expect(dialog.getByRole("button", {name:/Fechas/})).toHaveCount(0);
+  await expect(dialog).not.toContainText(dateIssue);
 });
 
 test("TSM batch review separates currencies, filters safely and sends only counts on demand", async ({ page }) => {

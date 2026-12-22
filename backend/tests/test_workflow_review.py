@@ -6,7 +6,6 @@ from pydantic import SecretStr, ValidationError
 
 from app import foundry_review
 from app.config import Settings
-from app.master_audit import date_warnings
 from tests.test_finance import api, invoice
 from tests.test_integration import create_shipment
 from tests.test_local import local_financial_environment as local_financial_environment
@@ -68,28 +67,16 @@ def test_cell_history_filters_values_colors_and_enforces_ownership(review_enviro
     assert [x["after"] for x in history("master.week")["items"]][:2] == ["15", "11"]
 
 
-def test_date_alerts_use_visible_dates_and_ignore_missing_dates(review_environment):
+def test_reference_index_ignores_date_alerts_and_preserves_date_cells(review_environment):
     e = review_environment
     row = create_shipment(e, ship_date="2026-10-20", delivery_date="2026-10-12")
     path = "/api/v1/masters/reference-entries"
     entry = e["client"].get(path, headers=e["headers"]("one")).json()[0]
     assert entry["id"] == row["id"]
-    assert entry["date_issues"] == ["La entrega figura antes del embarque."]
+    assert not entry["date_issues"]
     assert not e["client"].get(path, headers=e["headers"]("two")).json()
-    metadata = dict(
-        ship_date="2026-09-23",
-        delivery_date="2026-09-18",
-        eta=None,
-        actual_departure_port=None,
-        actual_arrival_port=None,
-        etd_origin_port=None,
-        eta_arrival_port=None,
-        master_data={"actual_arrival_port": "2026-09-20"},
-    )
-    assert date_warnings(metadata, {"delivery_date": "Pendiente"}) == []
-    assert date_warnings(metadata, {"delivery_date": "22/09/2026"}) == entry["date_issues"]
-    assert not date_warnings(metadata, {"delivery_date": "23/09/2026"})
-    assert len(date_warnings(metadata, {"master.actual_departure_port": "2026-09-22"})) == 2
+    record = e["client"].get("/api/v1/shipments/" + row["id"], headers=e["headers"]("one")).json()
+    assert record["ship_date"] == "2026-10-20" and record["delivery_date"] == "2026-10-12"
 
 
 def test_equal_splits_across_references_do_not_count_as_repeated(review_environment):

@@ -1,12 +1,15 @@
 """Reference families are navigation groups; each movement keeps its own financial ledger."""
 
+from datetime import date
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, or_, select
 
-from app.api import DB, Actor, owned, shipment_for
-from app.finance import balance_rows, finance_scope, financial_json, totals
+from app.api import DB, Actor, Limit, Offset, owned, shipment_for
+from app.finance import Currency, balance_rows, finance_scope, financial_json, month_check, totals
+from app.financial_control import Queue, build_control, review_items
 from app.locking import lock_rows
 from app.models import Invoice, InvoiceLine, Shipment, ShipmentIdentifier, User
 from app.references import normalize_reference, parse_reference
@@ -234,7 +237,6 @@ def family(shipment_id: UUID, session: DB, user: Actor):
 
 @router.get("/workspace/overview")
 def overview(session: DB, user: Actor, month: str):
-    from datetime import date
 
     try:
         period = date.fromisoformat(month)
@@ -243,6 +245,7 @@ def overview(session: DB, user: Actor, month: str):
     except ValueError:
         raise HTTPException(422, "Selecciona un mes válido") from None
     balances = balance_rows(session, user, period)
+    control, _ = build_control(session, user, period, balances)
     active = session.scalar(
         owned(
             select(func.count()).select_from(Shipment).where(Shipment.status != "CANCELLED"), user
@@ -251,7 +254,7 @@ def overview(session: DB, user: Actor, month: str):
     invoices = finance_scope(
         select(Invoice.id, Invoice.status)
         .join(InvoiceLine, InvoiceLine.invoice_id == Invoice.id)
-        .join(Shipment, Shipment.id == InvoiceLine.shipment_id)
+        .outerjoin(Shipment, Shipment.id == InvoiceLine.shipment_id)
         .where(Invoice.accounting_period == period),
         user,
     ).distinct()
@@ -269,6 +272,7 @@ def overview(session: DB, user: Actor, month: str):
     return financial_json(
         {
             "month": period,
+            "financial_control": control,
             "active_references": active,
             "live_provisions": sum(b["status"] in {"OPEN", "PARTIALLY_MATCHED"} for b in balances),
             "settled_provisions": sum(b["status"] == "CLOSED" for b in balances),
@@ -287,4 +291,21 @@ def overview(session: DB, user: Actor, month: str):
                 for s, name in recent
             ],
         }
+    )
+
+
+@router.get("/workspace/financial-review")
+def financial_review(
+    session: DB,
+    user: Actor,
+    month: date,
+    queue: Queue,
+    currency: Currency,
+    owner: Annotated[str, Query(max_length=40)] = "",
+    q: Annotated[str, Query(max_length=160)] = "",
+    limit: Limit = 50,
+    offset: Offset = 0,
+):
+    return financial_json(
+        review_items(session, user, month_check(month), queue, currency, owner, q, limit, offset)
     )

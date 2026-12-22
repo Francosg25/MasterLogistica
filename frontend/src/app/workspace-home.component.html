@@ -1,17 +1,39 @@
-<section class="master-archive" aria-label="Archivo de masters">
-  <header class="archive-heading">
-    <div>
-      <p class="section-kicker"><app-icon name="grid" /> Logística México</p>
-      <h1>Masters</h1>
+@if (loading() || error() || data()?.financial_control) {
+  <section class="control-heading" aria-label="Periodo del centro de control">
+    <div><p class="control-kicker">Logística México</p><h1>Centro de control financiero</h1></div>
+    <div class="control-heading-actions">
+      <label>Mes contable
+        <input #selectedMonth type="month" aria-label="Mes contable del centro de control" [value]="month.slice(0,7)" min="1900-01" max="9998-12" lang="es-MX" [disabled]="demo" (change)="changeMonth(selectedMonth.value,selectedMonth)" />
+      </label>
+      <button class="button secondary" type="button" aria-label="Actualizar centro de control" [disabled]="loading()" (click)="load()"><app-icon name="refresh" /></button>
+      @if(canConsolidate || demo) {<button class="button primary" type="button" (click)="navigate.emit('consolidate')"><app-icon name="upload" /> Consolidar facturas</button>}
+      <button class="button secondary" type="button" (click)="navigate.emit('analytics')"><app-icon name="analytics" /> Ver métricas</button>
+      <button class="button secondary" type="button" (click)="masterArchive.scrollIntoView({block:'start'}); masterHeading.focus()">Ir a masters <app-icon name="grid" /></button>
+    </div>
+  </section>
+}
+@if(data()?.financial_control;as control){
+  <financial-control [summary]="control" [currency]="currency()" [demoQueues]="demoQueues()" [loading]="loading()"
+    (currencyChanged)="setCurrency($event)" (reportOpened)="reportOpened.emit($event)" (queueOpened)="queueOpened.emit($event)"
+    (searchOpened)="searchOpened.emit($event)" (referenceOpened)="referenceOpened.emit($event)" (invoiceSelectionOpened)="invoiceSelectionOpened.emit($event)" />
+}
+@if (loading()) {<p class="archive-feedback" role="status">Actualizando saldos y pendientes…</p>}
+@if (error()) {<div class="error archive-feedback" role="alert">{{ error() }} <button class="button subtle" (click)="load()">Reintentar</button></div>}
+<section #masterArchive class="master-archive" aria-label="Archivo de masters">
+  <header class="archive-heading" [class.compact-masters]="!!data()?.financial_control">
+    <div #masterHeading tabindex="-1">
+      @if (!data()?.financial_control) {
+        <p class="section-kicker"><app-icon name="grid" /> Logística México</p><h1>Masters</h1>
+      } @else {<h2>Masters</h2>}
       <p class="archive-description">Consulta y edita las referencias por responsable.</p>
     </div>
-    <div class="archive-actions">
+    @if (!data()?.financial_control && !loading() && !error()) {<div class="archive-actions">
       <button class="button primary" (click)="navigate.emit('consolidate')"><app-icon name="upload" /> Consolidar facturas</button>
       <button class="button secondary" (click)="navigate.emit('analytics')"><app-icon name="analytics" /> Ver métricas</button>
-    </div>
+    </div>}
   </header>
 
-  <div class="archive-layout" [class.has-overview]="!!data()">
+  <div class="archive-layout" [class.has-overview]="!!data() && !data()?.financial_control">
     <div class="archive-file-panel">
       <div class="archive-tools">
         <div class="archive-views" role="group" aria-label="Vistas del archivo">
@@ -42,7 +64,7 @@
                 [class.is-clear]="referenceEntries() !== null && !alerts.rows.length"
                 [disabled]="referenceEntries() === null"
                 [attr.aria-label]="referenceEntries() === null ? 'Avisos de ' + owner.display_name + ' no disponibles' : 'Ver avisos de ' + owner.display_name + ': ' + number.format(alerts.rows.length)"
-                [title]="referenceEntries() === null ? (referenceLoading() ? 'Consultando avisos' : 'No se pudieron consultar los avisos') : number.format(alerts.duplicates) + ' filas duplicadas · ' + number.format(alerts.formats) + ' con formato por revisar · ' + number.format(alerts.dates) + ' con fechas por revisar'"
+                [title]="referenceEntries() === null ? (referenceLoading() ? 'Consultando avisos' : 'No se pudieron consultar los avisos') : number.format(alerts.duplicates) + ' filas duplicadas · ' + number.format(alerts.formats) + ' con formato por revisar'"
                 (click)="openAlerts(owner)">
                 @if (referenceEntries() === null) { <span>{{ referenceLoading() ? '…' : '—' }}</span> }
                 @else { <app-icon [name]="alerts.rows.length ? 'warning' : 'check'" /><strong>{{ number.format(alerts.rows.length) }}</strong><span>{{ alerts.rows.length === 1 ? 'aviso' : 'avisos' }}</span> }
@@ -60,12 +82,12 @@
         <section class="archive-activity" aria-label="Referencias recientes">
           <div class="finance-table-scroll">
             <table class="finance-table">
-              <thead><tr><th>Referencia</th><th>Responsable</th><th>BU</th><th>Estado</th></tr></thead>
+              <thead><tr><th>Referencia</th><th>Responsable</th><th>BU</th></tr></thead>
               <tbody>
                 @for (row of recent(); track row.id) {
-                  <tr><td><button class="reference-link" (click)="referenceOpened.emit({id: row.id, reference: row.reference})">{{ row.reference }}</button></td><td>{{ row.owner_name }}</td><td>{{ row.business_unit }}</td><td><span class="operational-status">{{ status[row.status] || row.status }}</span></td></tr>
+                  <tr><td><button class="reference-link" (click)="referenceOpened.emit({id: row.id, reference: row.reference})">{{ row.reference }}</button></td><td>{{ row.owner_name }}</td><td>{{ row.business_unit }}</td></tr>
                 } @empty {
-                  <tr><td colspan="4">{{ loading() ? 'Cargando referencias…' : 'No hay referencias recientes para mostrar.' }}</td></tr>
+                  <tr><td colspan="3">{{ loading() ? 'Cargando referencias…' : 'No hay referencias recientes para mostrar.' }}</td></tr>
                 }
               </tbody>
             </table>
@@ -75,7 +97,8 @@
 
     </div>
 
-    @if (data(); as d) {
+    @if (data() && !data()?.financial_control) {
+      @let d = data()!;
       <aside class="archive-overview" aria-label="Resumen de operación">
         <section class="archive-ledger" aria-labelledby="archive-balance-title">
           <header>
@@ -109,8 +132,6 @@
     }
   </div>
 
-  @if (loading()) {<p class="archive-feedback" role="status">Actualizando saldos y actividad…</p>}
-  @if (error()) {<div class="error archive-feedback" role="alert">{{ error() }} <button class="button subtle" (click)="load()">Reintentar</button></div>}
 </section>
 
 @if (selectedAlertOwner(); as owner) {

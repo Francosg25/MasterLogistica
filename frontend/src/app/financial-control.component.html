@@ -1,0 +1,110 @@
+<section class="finance-control" aria-label="Centro de control financiero" [attr.aria-busy]="loading()">
+  <header class="control-toolbar">
+    <div class="control-period" [class.closed-period]="summary().period_status === 'CLOSED'">
+      <span class="period-dot"></span><span>Periodo {{ periodLabel().toLowerCase() }}</span>
+    </div>
+    <div class="control-toolbar-actions">
+      <div class="control-currency" role="group" aria-label="Moneda del centro de control">
+        @for(c of summary().currencies;track c.currency){
+          <button type="button" [attr.aria-pressed]="currency()===c.currency" [disabled]="loading()" (click)="currencyChanged.emit(c.currency)">{{ c.currency }}</button>
+        }
+      </div>
+      <button class="button secondary" type="button" [disabled]="loading()" (click)="reportOpened.emit(summary().month)">Ver reporte mensual <app-icon name="arrow" /></button>
+    </div>
+  </header>
+  @let g = group();
+  <div class="control-metrics" [class.two-metrics]="!summary().can_read_invoices">
+    <article class="control-metric">
+      <span class="metric-label"><app-icon name="wallet" /> Provisionado en el mes</span>
+      <strong>{{ money(g.provisioned) }}</strong><small>{{ currency() }} · Altas del periodo</small>
+    </article>
+    <article class="control-metric balance-metric">
+      <span class="metric-label"><app-icon name="wallet" /> Saldo de provisiones</span>
+      <strong>{{ money(g.balance) }}</strong>
+      <button class="metric-link" type="button" [disabled]="loading()" (click)="queueOpened.emit({section:'provisions',month:summary().month,currency:currency()})">Provisiones vivas <b>{{ g.queues.live?.count ?? 0 }}</b><app-icon name="arrow" /></button>
+    </article>
+    @if(summary().can_read_invoices){
+      <article class="control-metric">
+        <span class="metric-label"><app-icon name="document" /> Facturado en el mes</span>
+        <strong>{{ money(g.invoiced) }}</strong><small>{{ currency() }} · {{g.invoice_count}} {{g.invoice_count===1?"factura":"facturas"}}</small>
+      </article>
+      <article class="control-metric progress-metric">
+        <span class="metric-label"><app-icon name="check" /> Conciliación del mes</span>
+        <strong>{{progress()===null?'—':progress()+'%'}}</strong>
+        <div class="control-progress" role="progressbar" [attr.aria-valuenow]="progress()" aria-label="Porcentaje monetario aplicado" aria-valuemin="0" aria-valuemax="100"><i [style.width.%]="progress()??0"></i></div>
+        <small>Aplicado {{ money(g.applied) }} {{currency()}} al corte</small>
+      </article>
+    }
+  </div>
+  <div class="control-body">
+    <section class="control-panel" aria-labelledby="control-pending">
+      <header><div><h2 id="control-pending">Pendientes por atender</h2>
+        <p>Saldos al corte y revisión de cargos del mes.</p></div>
+        @if(summary().can_read_invoices){
+          <button type="button" class="button subtle" [disabled]="loading()" (click)="queueOpened.emit({section:'invoices',month:summary().month,currency:currency()})">Facturas por aplicar <app-icon name="arrow" /></button>
+        }
+      </header>
+      @if(summary().can_read_invoices){
+        <button class="control-all-pending" type="button" [disabled]="loading()" (click)="openQueue('pending')">
+          <div><span>Saldo de facturas pendientes</span><strong>{{money(g.queues.pending?.amount)}} {{currency()}}</strong><small>{{g.pending_invoices}} {{g.pending_invoices===1?"factura":"facturas"}} · Incluye meses anteriores</small></div><app-icon name="arrow" />
+        </button>
+      }
+      <div class="control-queue-head" aria-hidden="true"><span>Tipo de revisión</span><span>Registros</span><span>Importe {{currency()}}</span></div>
+      <div class="control-queues">
+        @for(q of visibleQueues();track q.key){
+          @let item = g.queues[q.key]!;
+          <button type="button" class="control-queue" [class.clear-queue]="item.count===0" [disabled]="loading()" (click)="openQueue(q.key)">
+            <span class="queue-icon"><app-icon [name]="item.count===0?'check':q.key==='aged'?'calendar':'warning'" /></span>
+            <span>{{q.label}}</span>
+            <strong class="queue-count">{{item.count}}</strong><span class="queue-value">{{money(item.amount)}}</span>
+            <app-icon name="arrow" />
+          </button>
+        }
+      </div>
+      <p class="control-footnote">Un cargo puede aparecer en varios avisos. Antigüedad al {{calendarDate(summary().age_cutoff)}}.</p>
+    </section>
+    <div class="control-side">
+    @if(summary().can_read_invoices){
+      <section class="control-panel rank-panel" aria-labelledby="control-spend">
+        <header><div><h2 id="control-spend">Gastos del periodo</h2><p>Importe facturado · {{currency()}}</p></div></header>
+        <div class="rank-tabs" role="group" aria-label="Desglose de gastos">
+          <button type="button" [attr.aria-pressed]="ranking()==='accounts'" (click)="ranking.set('accounts');expandedRank.set(false)">Por cuenta</button>
+          <button type="button" [attr.aria-pressed]="ranking()==='business_units'" (click)="ranking.set('business_units');expandedRank.set(false)">Por BU</button>
+        </div>
+        <div class="rank-list">
+          @for(row of rankingRows();track row.key){
+            <button type="button" class="rank-row" [disabled]="loading()" [attr.aria-label]="'Ver facturas de '+rankLabel(row.key)" (click)="openRank(row)">
+              <span><strong>{{rankLabel(row.key)}}</strong><span>{{money(row.amount)}}</span></span>
+              <span class="rank-track"><i [style.width.%]="rankPercent(row)"></i></span>
+            </button>
+          } @empty {<p class="control-empty">Sin importes facturados en esta moneda y mes.</p>}
+        </div>
+        @if(g[ranking()].length>5){<button type="button" class="button subtle rank-more" (click)="expandedRank.set(!expandedRank())">{{expandedRank()?'Mostrar menos':'Ver todas ('+g[ranking()].length+')'}}</button>}
+        <p class="control-footnote">Selecciona una cuenta o BU para consultar las facturas.</p>
+      </section>
+    }
+  <section class="control-panel control-owners" aria-labelledby="control-owners-title">
+    <header><div><h2 id="control-owners-title">Pendientes por responsable</h2><p>Selecciona un conteo para revisar sus registros.</p></div><span>{{currency()}}</span></header>
+    <div class="control-review-table">
+      <table><thead><tr><th>Responsable</th><th title="Provisiones con saldo">Vivas</th><th>Más de 60 días</th>@if(summary().can_read_invoices){<th title="Líneas de factura pendientes">Líneas pend.</th>}<th class="amount">Saldo prov.</th></tr></thead>
+        <tbody>
+          @for(person of g.owners;track person.owner_id){
+            <tr><td><strong>{{person.owner_name}}</strong></td>
+              <td><button class="count-link" type="button" [disabled]="loading()" (click)="openQueue('live',person.owner_id??'unassigned')">{{person.live}}</button></td>
+              <td><button class="count-link" type="button" [class.count-attention]="person.aged>0" [disabled]="loading()" (click)="openQueue('aged',person.owner_id??'unassigned')">{{person.aged}}</button></td>
+              @if(summary().can_read_invoices){<td><button class="count-link" type="button" [class.count-attention]="person.pending>0" [disabled]="loading()" (click)="openQueue('pending',person.owner_id??'unassigned')">{{person.pending}}</button></td>}
+              <td class="amount">{{money(person.balance)}}</td>
+            </tr>
+          } @empty {<tr><td [attr.colspan]="summary().can_read_invoices?5:4" class="control-empty">No hay saldos pendientes en este periodo y moneda.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  </div>
+  </div>
+</section>
+@if(review();as selected){
+  <financial-review [queue]="selected.key" [month]="summary().month" [group]="group()" [initialOwner]="selected.owner"
+    [demoItems]="demoQueues()===null?null:(demoQueues()?.[selected.key]??[])"
+    (closed)="review.set(null)" (searchOpened)="searchOpened.emit($event)" (referenceOpened)="referenceOpened.emit($event)" />
+}

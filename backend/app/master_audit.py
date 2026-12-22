@@ -5,54 +5,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from app.invoice_excel import invoice_date
 from app.models import ReconciliationLog, Supplier
-
-
-def date_warnings(item, excel):
-    """Prefer displayed cells. Ignore blank, ambiguous or unparseable Excel dates."""
-
-    def read(key):
-        if key in excel:
-            raw = excel[key]
-        elif key.startswith("master."):
-            name = key[7:]
-            raw = (item["master_data"] or {}).get(name, item[name])
-        else:
-            raw = item[key]
-        if isinstance(raw, date):
-            return raw
-        if isinstance(raw, str):
-            raw = raw.strip()
-            if raw and ("/" in raw or "-" in raw):
-                try:
-                    return date.fromisoformat(raw)
-                except ValueError:
-                    try:
-                        return date.fromisoformat(invoice_date(raw))
-                    except (ValueError, OverflowError):
-                        pass
-        return None
-
-    checks = (
-        ("ship_date", "delivery_date", "La entrega figura antes del embarque."),
-        ("ship_date", "eta", "La llegada estimada figura antes del embarque."),
-        (
-            "master.actual_departure_port",
-            "master.actual_arrival_port",
-            "La llegada real a puerto figura antes de la salida real.",
-        ),
-        (
-            "master.etd_origin_port",
-            "master.eta_arrival_port",
-            "La llegada estimada a puerto figura antes de la salida estimada.",
-        ),
-    )
-    return [
-        message
-        for start, end, message in checks
-        if (first := read(start)) and (last := read(end)) and last < first
-    ]
 
 
 def cell_value(snapshot, key, owner_name):

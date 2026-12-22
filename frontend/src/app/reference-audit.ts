@@ -14,7 +14,6 @@ export interface ReferenceEntry {
 
 export interface ReferenceIssue {
   format: string[];
-  dates: string[];
   duplicate: boolean;
   duplicateMessage: string | null;
   message: string;
@@ -86,15 +85,13 @@ export function auditReferences(entries: Iterable<ReferenceEntry>): Map<string, 
     const places = duplicate ? group.slice(0, 4).map(location).join("; ") + (group.length > 4 ? "; …" : "") : "";
     for (const entry of group) {
       const format = referenceFormatIssues(entry.reference);
-      const dates = entry.date_issues ?? [];
-      if (!duplicate && !format.length && !dates.length) continue;
+      if (!duplicate && !format.length) continue;
       const duplicateMessage = duplicate ? "Referencia repetida (" + group.length + " registros): " + places + "." : null;
       const message = [
         duplicateMessage,
-        ...dates,
         format.length ? "Formato por revisar: " + format.join(" ") : "",
       ].filter(Boolean).join(" ");
-      result.set(entry.id, { format, dates, duplicate, duplicateMessage, message });
+      result.set(entry.id, { format, duplicate, duplicateMessage, message });
     }
   }
   return result;
@@ -109,7 +106,6 @@ export interface MasterReferenceAlerts {
   rows: ReferenceAlert[];
   duplicates: number;
   formats: number;
-  dates: number;
 }
 
 // Use the full accessible index once, so duplicates in different masters
@@ -122,17 +118,15 @@ export function groupReferenceAlerts(entries: ReferenceEntry[]): Map<string, Mas
     if (!issue) continue;
     let group = groups.get(entry.owner_id);
     if (!group) {
-      group = { rows: [], duplicates: 0, formats: 0, dates: 0 };
+      group = { rows: [], duplicates: 0, formats: 0 };
       groups.set(entry.owner_id, group);
     }
     group.rows.push({ entry, issue });
     if (issue.duplicate) group.duplicates++;
     if (issue.format.length) group.formats++;
-    if (issue.dates.length) group.dates++;
   }
   for (const group of groups.values()) {
     group.rows.sort((a, b) => Number(b.issue.duplicate) - Number(a.issue.duplicate)
-      || b.issue.dates.length - a.issue.dates.length
       || a.entry.reference.localeCompare(b.entry.reference, "es-MX", { numeric: true })
       || (a.entry.row ?? 0) - (b.entry.row ?? 0)
       || a.entry.id.localeCompare(b.entry.id));
