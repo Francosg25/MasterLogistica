@@ -24,6 +24,7 @@ import { ApiError, ApiService } from "./api.service";
 import { ColumnSelections, ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { InvoiceImportComponent } from "./invoice-import.component";
 import { InvoiceReconcileBatchComponent } from "./invoice-reconcile-batch.component";
+import { ProvisionSimulatorComponent } from "./provision-simulator.component";
 import { ProvisionImportComponent, ProvisionImportResult } from "./provision-import.component";
 import { ReferenceActivityComponent } from "./reference-activity.component";
 import { IconComponent } from "./icon.component";
@@ -94,12 +95,13 @@ const unassignedLabels: Record<string, string> = {
 @Component({
   selector: "finance-workspace",
   standalone: true,
-  imports: [AutoDismissDirective, MonthlyReportComponent, ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, InvoiceReconcileBatchComponent, ProvisionImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
+  imports: [ProvisionSimulatorComponent, AutoDismissDirective, MonthlyReportComponent, ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, InvoiceReconcileBatchComponent, ProvisionImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
   templateUrl: "./finance-workspace.component.html",
 })
 export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   @ViewChild(InvoiceImportComponent) importer?: InvoiceImportComponent;
   importOpen = signal(false);
+  simulatorOpen = signal(false);
   provisionImportOpen = signal(false);
   batchOpen = signal(false);
   activity = signal<{ id: string; reference: string } | null>(null);
@@ -355,6 +357,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     }
     this.expandedInvoice.set("");
     this.importOpen.set(false);
+    this.simulatorOpen.set(false);
     this.provisionImportOpen.set(false);
     this.batchOpen.set(false);
     this.formOpen.set(false);

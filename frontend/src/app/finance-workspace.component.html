@@ -14,6 +14,9 @@
         <button type="button" class="button subtle" (click)="invoiceSelectionCleared.emit()">Ver listado de facturas</button>
         <button type="button" class="button secondary" (click)="navigated.emit(invoiceSelection.returnTo === 'home' ? 'home' : 'analytics')">{{ invoiceSelection.returnTo === 'home' ? 'Volver a Inicio' : 'Volver a métricas' }}</button>
       }
+      @if (section === 'provisions' && !reportOpen() && canReadInvoices && !demo) {
+        <button type="button" class="button secondary" (click)="simulatorOpen.set(true)" [disabled]="busy() || formOpen()"><app-icon name="target" />Simular provisiones</button>
+      }
       @if (canWrite && section === 'provisions' && !reportOpen()) {
         <button class="button primary" (click)="openForm()" [disabled]="busy() || formOpen()"><app-icon name="plus" />Nueva provisión</button>
         <button class="button secondary" (click)="provisionImportOpen.set(true)" [disabled]="busy() || formOpen()"><app-icon name="upload" />Importar provisiones</button>
@@ -38,6 +41,9 @@
   }
   @if (section === 'invoices' && importOpen()) {
     <invoice-import [suppliers]="suppliers" [companies]="catalogs.company_codes" [month]="invoiceEndMonth" (working)="busy.set($event)" (closed)="importOpen.set(false)" (imported)="invoiceImported($event)" />
+  }
+  @if (simulatorOpen()) {
+    <provision-simulator [initialMonth]="month.slice(0,7)" [suppliers]="suppliers" (closed)="simulatorOpen.set(false)" />
   }
   @if (provisionImportOpen()) {
     <provision-import [initialMonth]="month.slice(0, 7)" (working)="busy.set($event)"

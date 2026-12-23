@@ -1,0 +1,116 @@
+<dialog #panel aria-labelledby="sim-title" (cancel)="$event.preventDefault(); close()">
+  <header>
+    <div><h2 id="sim-title">Simulador de provisiones</h2>
+      <p>Escenario temporal · Exporta antes de salir. Los saldos reales no cambian.</p></div>
+    <form (ngSubmit)="run()">
+      <label>Mes de embarque <input type="month" name="month" [(ngModel)]="month" required min="1901-01" max="9998-12" [disabled]="loading" /></label>
+      <button class="button primary" [disabled]="loading">Simular</button>
+    </form>
+    <button class="button subtle" aria-label="Cerrar simulador" (click)="close()"><app-icon name="close"/></button>
+  </header>
+  @if (loading) {<p class="empty" role="status">Consultando masters y facturas…</p>}
+  @if (error) {<p class="alert" role="alert">{{error}}</p>}
+  @if (preview; as data) {
+    <div class="summary">
+      <div><small>Referencias · {{data.month.slice(0,7)}}</small><strong>{{data.items.length}}</strong></div>
+      <div><small>Cargos sugeridos</small><strong>{{suggested}}</strong></div>
+      <div><small>Cargos en USD · {{usdCount}}</small><strong>{{format(usd)}} USD</strong></div>
+      <div><small>Cargos en MXN · {{mxnCount}}</small><strong>{{format(mxn)}} MXN</strong></div>
+      <button class="button secondary" (click)="showRates=!showRates" [attr.aria-expanded]="showRates">{{showRates?'Volver al detalle':'Tarifas'}}</button>
+      <button class="button secondary" (click)="export()" [disabled]="!selectedCount"><app-icon name="download"/>Exportar selección</button>
+    </div>
+    @if (showRates) {
+      <section class="rates">
+        <h3>Tarifas del escenario</h3>
+        <p>Pega filas desde Excel con estas columnas. El precio debe corresponder al servicio completo o a un kilogramo. Usa punto decimal, sin separador de miles.</p>
+        <p>La tarifa debe coincidir con empresa, proveedor, concepto, operación y ruta. En enero de 2027, si falta tarifa vigente, se usa provisionalmente la de diciembre de 2026.</p>
+        <button class="button secondary" (click)="template()">Preparar plantilla del mes</button>
+        <p>Completa solo las filas que quieras aplicar y elimina las demás. Desde y Hasta usan AAAA-MM. Moneda USD o MXN. Unidad SERVICIO o KG.</p>
+        <textarea [(ngModel)]="ratesText" aria-label="Tarifas desde Excel" wrap="off" spellcheck="false" placeholder="Empresa    Proveedor    Concepto    Operacion    Origen    Destino    Desde    Hasta    Moneda    Unidad    Tarifa"></textarea>
+        @if (rateError) {<p class="alert" role="alert">{{rateError}}</p>}
+        <div class="actions"><button class="button primary" (click)="applyRates()">Aplicar tarifas</button>
+        <span>Solo en este navegador hasta cerrar el simulador. Se conservan los importes manuales.</span></div>
+      </section>
+    } @else {
+      <div class="tools">
+        <input type="search" placeholder="Referencia, ruta o proveedor" aria-label="Buscar en simulación" [(ngModel)]="query" (ngModelChange)="filter()"/>
+        <select aria-label="Master del escenario" [(ngModel)]="owner" (ngModelChange)="filter()"><option value="">Todos los masters</option>@for (o of owners; track o) {<option [value]="o">{{o}}</option>}</select>
+        <select aria-label="Empresa del escenario" [(ngModel)]="company" (ngModelChange)="filter()"><option value="">Todas las empresas</option>@for (v of companies;track v){<option [value]="v">{{v}}</option>}</select>
+        <select aria-label="Estado de la simulación" [(ngModel)]="tab" (ngModelChange)="filter()">
+          <option value="all">Todos los estados</option><option value="pending">Por simular</option><option value="review">Por revisar</option>
+          <option value="existing">Con registros</option><option value="selected">Incluidos</option><option value="missed">Cargos posteriores no previstos</option>
+        </select>
+        <button class="button subtle" (click)="compare=!compare" [attr.aria-expanded]="compare"><app-icon name="history"/>{{compare?'Ocultar comparación':'Comparar con el cierre'}}</button>
+      </div>
+      @if (rateNote) {<p class="note" role="status">{{rateNote}}</p>}
+      @if (compare) {
+        <div class="comparison"><strong>Facturas posteriores en {{checked}} de {{suggested}} sugerencias</strong> · Cargos posteriores no previstos · {{missing}}. Coincidencias con provisiones registradas al corte · {{compared}}.
+        <p>Mes completo, sin filtros. Se compara proveedor y concepto en la misma referencia. Una factura posterior no acredita el importe ni la liquidación total.</p></div>
+      }
+      @if (list.length){
+      <div class="split" [class.expanded]="compare">
+        <section class="records">
+          <div class="rows">
+          @for (r of list.slice(page*pageSize,(page+1)*pageSize); track r.id) {
+            <button class="record" [class.active]="r===selected" [attr.aria-pressed]="r===selected" (click)="choose(r)">
+              <span><strong>{{r.reference || 'Sin referencia'}}</strong><small>{{r.owner}} · {{r.company || 'Sin empresa'}} · {{r.carrier || 'Sin transportista'}}</small></span>
+              <span class="counter" [class.warn]="r.issue||!r.charges.length">{{state(r)}}</span>
+            </button>
+          }
+          </div>
+          <footer><span>{{list.length}} referencias · {{page+1}} / {{last+1}}</span>
+            <button class="button subtle" [disabled]="!page" (click)="turn(page-1)">Anterior</button>
+            <button class="button subtle" [disabled]="page===last" (click)="turn(page+1)">Siguiente</button>
+          </footer>
+        </section>
+        @if (selected; as r) {
+        <section class="detail" aria-label="Detalle de la simulación">
+          <h3>{{r.reference || 'Sin referencia'}}</h3>
+          <p>{{date(r.date)}} · {{operations[r.operation] || r.operation || 'Sin tipo'}} · {{r.origin || '?'}} → {{r.destination || '?'}}</p>
+          @if (r.issue) {<p class="alert">{{r.issue}}. Revisa el origen antes de incluir cargos.</p>}
+          @else if (!r.charges.length) {<p class="alert">Sin evidencia suficiente. Puedes añadir un concepto si conoces el servicio.</p>}
+          @for (c of r.charges; track c) {
+          <div class="charge" [class.chosen]="c.included">
+            <div class="line"><strong>{{labels[c.concept]||c.concept}}</strong>
+              @if (editable(c)) {
+                <label><input type="checkbox" [disabled]="!available(c)||!!r.issue" [(ngModel)]="c.included" (ngModelChange)="changed()"/> Incluir</label>
+              }
+            </div>
+            <p>{{c.supplier}}</p>
+            @if (c.matches){<p class="evidence">{{c.matches}} de {{r.sample}} referencias anteriores con este proveedor y concepto · {{r.route_match?'Misma ruta':'Rutas combinadas'}}</p>}
+            @if (c.invoices.length) {<p class="evidence">Con factura al corte · {{c.invoices.join(', ')}}</p>}
+            @for (p of c.registered; track $index) {<p class="evidence">{{p.draft?'Borrador existente':'Provisión registrada'}} · {{p.amount?money(p.amount):'Sin importe'}} {{p.currency}}</p>}
+            @if (editable(c)) {
+              <div class="amount">
+                <input type="text" inputmode="decimal" placeholder="Importe" [attr.aria-label]="'Importe de '+c.concept" [(ngModel)]="c.amount" (ngModelChange)="manual(c)" maxlength="19"/>
+                <select [attr.aria-label]="'Moneda de '+c.concept" [(ngModel)]="c.currency" (ngModelChange)="manual(c)">
+                  <option [ngValue]="undefined">Moneda</option><option>USD</option><option>MXN</option>
+                </select>
+                <small>{{c.source}}</small>
+              </div>
+              @if (c.amount && !available(c)){<p class="warning">Elige moneda y un importe positivo con hasta cuatro decimales.</p>}
+            }
+            @if (compare && c.later.length){<p class="evidence">Factura posterior · {{c.later.join(', ')}}</p>}
+          </div>
+          }
+          @if (compare) {
+            @for (c of r.missed;track $index){<p class="alert">No previsto · {{labels[c.concept]}} · {{c.supplier}} · {{c.invoices.join(', ')}}</p>}
+          }
+          @if (!r.issue){
+            <details><summary>Añadir concepto al escenario</summary>
+              <div class="actions">
+                <select aria-label="Proveedor adicional" [(ngModel)]="addSupplier"><option value="">Proveedor</option>@for(s of suppliers;track s.id){@if(s.is_active){<option [value]="s.id">{{s.legal_name}}</option>}}</select>
+                <select aria-label="Concepto adicional" [(ngModel)]="addConcept">@for(code of concepts;track code){<option [value]="code">{{labels[code]}}</option>}</select>
+                <button class="button secondary" [disabled]="!addSupplier" (click)="add(r)">Añadir</button>
+              </div>
+              @if(addError){<p class="warning" role="alert">{{addError}}</p>}
+            </details>
+          }
+        </section>
+        }
+      </div>
+      } @else {<p class="empty" role="status">{{data.items.length?'No hay referencias para estos filtros.':'No hay referencias activas con SHIP DATE en este mes.'}}</p>}
+      <p class="foot">Totales de toda la selección. Se revisan 12 meses desde {{date(data.history_from)}}. Verifica el proveedor y el concepto antes de incluir cada cargo.</p>
+    }
+  }
+</dialog>
