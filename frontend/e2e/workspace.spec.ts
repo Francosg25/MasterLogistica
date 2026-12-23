@@ -41,7 +41,13 @@ test("file workspace opens a master directly and connects references to finance"
  page.on("request", request => { if (request.url().includes("/workspace/overview?")) overviewRequests.push(request.url()); });
  await setup(page);
  await expect(page.getByRole("list", {name:"Masters disponibles"}).getByRole("button", {name:/^Abrir master de /})).toHaveCount(demoOwners.length);
- await expect(page.getByRole("button",{name:"Ver avisos de DENI: 0",exact:true})).toHaveText("Avisos");
+ await expect(page.getByRole("button",{name:"Ver avisos de DENI: 0",exact:true}).locator("strong")).toHaveText("0");
+ const brand = page.getByRole("button", {name:"Inicio de MasterLogistica",exact:true});
+ await expect(brand.locator("small")).toHaveCount(0);
+ await expect(brand.locator("img.brand-mark")).toHaveAttribute("src","favicon.svg?v=2");
+ await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href","favicon.svg?v=2");
+ await expect.poll(() => brand.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+ await expect(page.locator(".home-heading p")).toHaveText("Elige un master para comenzar.");
  await expect(page.locator(".archive-ledger, financial-control, .file-structure")).toHaveCount(0);
  expect(overviewRequests).toHaveLength(0);
  await page.screenshot({path:"test-results/workspace-home.png",fullPage:true,animations:"disabled"});
@@ -199,8 +205,10 @@ test("mobile navigation opens and returns focus to a usable page without overflo
  await page.setViewportSize({width:390,height:844});
  await page.emulateMedia({reducedMotion:"no-preference"});
  await setup(page);
- const heading = page.locator(".archive-heading");
- await expect(heading).toHaveCSS("animation-name","panel-enter");
+ const heading = page.locator(".home-heading");
+ await expect(heading).toHaveCSS("animation-name","home-heading-enter");
+ await expect(heading).toHaveCSS("transform","none");
+ await expect(heading.locator("p")).toHaveText("Elige un master para comenzar.");
  await page.emulateMedia({reducedMotion:"reduce"});
  await expect(heading).toHaveCSS("animation-name","none");
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
@@ -558,6 +566,8 @@ test("home shows per-master alert counters and a color-coded reference review di
   ];
   await setup(page, { referenceEntries: records });
   const deniButton = page.getByRole("button", { name: "Ver avisos de DENI: 3", exact: true });
+  await expect(deniButton.locator("strong")).toHaveText("3");
+  await expect(deniButton.locator("span")).toHaveText("avisos");
   await expect(deniButton).toHaveClass(/has-duplicates/);
   await expect(page.getByRole("button", { name: "Ver avisos de MAG: 2", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Ver avisos de ANDREA: 0", exact: true })).toHaveClass(/is-clear/);
@@ -637,6 +647,8 @@ test("home counters refresh after a linked Excel update", async ({ page }) => {
   await batch.getByRole("button",{name:"Cerrar",exact:true}).click();
   const counter = page.getByRole("button",{name:"Ver avisos de DENI: 1",exact:true});
   await expect(counter).toHaveClass(/has-format/);
+  await expect(counter.locator("strong")).toHaveText("1");
+  await expect(counter.locator("span")).toHaveText("aviso");
   await counter.click();
   await expect(page.getByRole("dialog",{name:"Avisos de DENI"})).toContainText("REFERENCIA EXTRAÑA");
 });

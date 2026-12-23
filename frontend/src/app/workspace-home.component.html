@@ -52,8 +52,9 @@
       </aside>
     }
 } @else {
-  <header class="archive-heading home-heading">
-    <div><h1 id="home-title" tabindex="-1">Inicio</h1><p>Elige un master para comenzar.</p></div>
+  <header class="home-heading">
+    <h1 id="home-title" tabindex="-1">Inicio</h1>
+    <p>Elige un master para comenzar.</p>
   </header>
   <div class="home-layout">
     <section class="home-masters" aria-labelledby="home-master-title">
@@ -89,7 +90,7 @@
                 [title]="referenceEntries() === null ? (referenceLoading() ? 'Consultando avisos' : 'No se pudieron consultar los avisos') : number.format(alerts.duplicates) + ' filas duplicadas · ' + number.format(alerts.formats) + ' con formato por revisar'"
                 (click)="openAlerts(owner)">
                 @if (referenceEntries() === null) { <span>{{ referenceLoading() ? '…' : '—' }}</span> }
-                @else { <app-icon [name]="alerts.rows.length ? 'warning' : 'check'" /><span>Avisos</span> }
+                @else { <app-icon [name]="alerts.rows.length ? 'warning' : 'check'" /><strong>{{ number.format(alerts.rows.length) }}</strong><span>{{ alerts.rows.length === 1 ? 'aviso' : 'avisos' }}</span> }
               </button>
             </li>
           } @empty {

@@ -8,12 +8,19 @@
 .home-back app-icon {width:16px;height:16px;transform:rotate(180deg);}
 .archive-feedback {margin:10px 0;}
 /* Keep the everyday tasks above the fold, independent of the financial summary. */
-.home-heading.archive-heading {
-  margin:0 0 24px;padding:8px 0 0;min-height:0;border:0;box-shadow:none;background:none;
+.home-heading {
+  margin:0 0 24px;padding:8px 0 0;
 }
-.home-heading.archive-heading::after {display:none;}
 .home-heading h1 {font-size:32px;font-weight:700;letter-spacing:-.035em;line-height:1.2;color:var(--text);margin:0;}
-.home-heading p {margin:7px 0 0;color:var(--muted);font-size:14px;}
+.home-heading p {
+  margin:7px 0 0;color:var(--muted);font-size:14px;font-weight:400;
+  line-height:1.6;letter-spacing:normal;overflow-wrap:break-word;
+}
+/* Fade without translating the text onto a composited layer. */
+@media (prefers-reduced-motion:no-preference) {
+  .home-heading {animation:home-heading-enter 180ms ease-out;}
+  @keyframes home-heading-enter {from {opacity:0;} to {opacity:1;}}
+}
 .home-layout {display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:24px;align-items:start;}
 .home-layout h2 {font-size:17px;font-weight:680;letter-spacing:-.015em;color:var(--text);margin:0 0 12px;}
 .home-masters,.home-actions {min-width:0;}
@@ -31,7 +38,10 @@
 .home-masters .master-file-row .file-identity .file-icon {margin:0;color:#24634d;background:#eaf5ef;border-color:#d6e9de;}
 .home-masters .file-identity > strong {font-size:16px;font-weight:650;}
 .home-masters .master-file-row .file-identity > small {margin:0;font-weight:500;}
-.home-masters .master-alert-button {border:0;background:transparent;color:var(--muted);padding:7px 10px;min-width:76px;}
+.home-masters .master-alert-button {
+  border:0;background:transparent;color:var(--muted);padding:7px 8px;min-width:110px;justify-content:flex-end;
+}
+.home-masters .master-alert-button strong {color:var(--text);font-variant-numeric:tabular-nums;}
 .home-masters .master-alert-button:is(.has-duplicates,.has-format) app-icon {color:#a27119;}
 .home-masters .master-alert-button.is-clear app-icon {color:#428466;}
 .home-masters .master-alert-button:hover {background:#f1f5fa;color:var(--text);filter:none;}
@@ -51,7 +61,7 @@
 }
 @media (max-width:760px) {
   .home-layout {grid-template-columns:minmax(0,1fr);gap:22px;}
-  .home-heading.archive-heading {margin-bottom:18px;}
+  .home-heading {margin-bottom:18px;}
   .home-heading h1 {font-size:28px;}
   .home-masters .archive-file-panel {padding-inline:10px;}
   .home-masters .master-file-row .file-identity > small {margin-left:43px;}
@@ -61,4 +71,5 @@
   .home-masters .archive-views {gap:12px;}
   .home-masters .archive-views button {font-size:12px;}
   .home-masters .archive-search {width:100%;}
+  .home-masters .master-alert-button {min-width:98px;padding-inline:4px;}
 }

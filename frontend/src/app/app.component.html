@@ -1,13 +1,13 @@
 @if (phase() === "loading") {
   <main class="loading-screen">
-    <span class="brand-mark">M</span>
+    <img class="brand-mark" src="favicon.svg?v=2" width="30" height="30" alt="" aria-hidden="true" />
     <p role="status">Cargando MasterLogistica…</p>
   </main>
 } @else if (phase() === "unavailable") {
   <main class="startup-screen">
     <section class="startup-panel" aria-labelledby="startup-title">
       <div class="wordmark">
-        <span class="brand-mark">M</span><strong>MasterLogistica</strong>
+        <img class="brand-mark" src="favicon.svg?v=2" width="30" height="30" alt="" aria-hidden="true" /><strong>MasterLogistica</strong>
       </div>
       <h1 id="startup-title">No se pudo abrir la aplicación</h1>
       <p role="alert">{{ error() }}</p>
@@ -28,7 +28,7 @@
   <a class="skip-link" href="#main">Ir al contenido</a>
   <div class="workspace workbench-shell" [class.archive-workspace]="section() === 'home'" [class.master-workspace]="section() === 'masters'" [class.compact-workspace]="section() !== 'home'" [class.analytics-page]="section() === 'analytics'" [class.finance-page]="section() !== 'home' && section() !== 'masters' && section() !== 'analytics'" [class.sheet-focus]="focusedSheet() && section() === 'masters'">
     <header class="topbar">
-      <button class="wordmark brand-button" (click)="changeSection('home')" aria-label="Inicio de MasterLogistica"><span class="brand-mark" aria-hidden="true">M</span><span>Master<span class="brand-light">Logistica</span></span><small>MX</small></button>
+      <button class="wordmark brand-button" (click)="changeSection('home')" aria-label="Inicio de MasterLogistica"><img class="brand-mark" src="favicon.svg?v=2" width="30" height="30" alt="" aria-hidden="true" /><span>Master<span class="brand-light">Logistica</span></span></button>
       <button #navigationToggle class="icon-button mobile-menu" aria-label="Abrir navegación" aria-controls="workspace-navigation" [attr.aria-expanded]="mobileNav()" (click)="mobileNav.set(!mobileNav())"><app-icon name="menu" /></button>
       <nav id="workspace-navigation" class="workspace-nav" [class.mobile-open]="mobileNav()" aria-label="Secciones">
         @for (item of sections; track item.id) {

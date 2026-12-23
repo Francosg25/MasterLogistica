@@ -24,6 +24,8 @@ test("an unavailable service offers retry and optional preview without a login s
   await expect(
     page.getByRole("heading", { name: "No se pudo abrir la aplicación" }),
   ).toBeVisible();
+  await expect(page.locator("img.brand-mark")).toHaveAttribute("src","favicon.svg?v=2");
+  await expect.poll(() => page.locator("img.brand-mark").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   await expect(
     page.getByText("Comprueba que el piloto esté iniciado", {
       exact: false,

@@ -122,7 +122,7 @@ Sin las tres variables la conciliación sigue disponible con sus reglas y filtro
 
 ## Centro de control financiero
 
-**Inicio** permite abrir directamente los masters autorizados y acceder a las tareas frecuentes. Los avisos se consultan con el botón de cada responsable; el detalle y sus conteos se muestran al abrirlo. Selecciona **Resumen financiero** para consultar las prioridades del mes contable. Cambia el mes y selecciona USD o MXN. Las monedas nunca se suman entre sí. Usa **Volver a Inicio** para regresar a los masters. Los indicadores se cargan cuando abres el resumen o consultas las referencias recientes.
+**Inicio** permite abrir directamente los masters autorizados y acceder a las tareas frecuentes. Cada master muestra su número de filas con avisos; selecciona el contador para consultar el detalle de duplicados y formatos por revisar. Selecciona **Resumen financiero** para consultar las prioridades del mes contable. Cambia el mes y selecciona USD o MXN. Las monedas nunca se suman entre sí. Usa **Volver a Inicio** para regresar a los masters. Los indicadores se cargan cuando abres el resumen o consultas las referencias recientes.
 
 - **Provisionado en el mes** muestra las altas del periodo; **Saldo de provisiones** incorpora arrastres, aplicaciones y ajustes al cierre del mes.
 - **Facturado en el mes** usa los importes de las líneas en su periodo contable y base de conciliación registrada. **Conciliación del mes** es el porcentaje monetario de esas mismas líneas aplicado hasta el periodo seleccionado; no suma provisiones de otra moneda.
