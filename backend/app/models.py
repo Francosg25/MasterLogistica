@@ -619,3 +619,13 @@ class ReconciliationLog(IdentityMixin, Base):
         Index("ix_logs_invoice_time", "invoice_id", "occurred_at"),
         {"implicit_returning": False},
     )
+
+
+class SimulationCatalog(Base):
+    """Immutable snapshots. Concurrent editors cannot save the same next revision."""
+
+    __tablename__ = "simulation_catalogs"
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    saved_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB)

@@ -22,8 +22,11 @@ from app.models import (
 )
 from app.references import canonical_operation, normalize_reference
 from app.sheet_rows import active_sheet
+from app.tariff_catalog import catalog
+from app.tariff_catalog import router as tariff_router
 
 router = APIRouter(prefix="/api/v1/finance", tags=["Finance"])
+router.include_router(tariff_router)
 CONCEPTS = ("FREIGHT", "BROKER", "STORAGE")
 
 
@@ -248,6 +251,7 @@ def preview(month: date, session: DB, user: Actor, response: Response):
     return dict(
         month=month,
         history_from=start,
+        catalog=catalog(session),
         items=simulate(
             month,
             shipments,

@@ -1,0 +1,143 @@
+<section class="rate-panel" [attr.inert]="busy?'':null">
+  <div class="bar">
+    <div class="tabs" aria-label="Tarifas">
+      @if (scan || view==='import') {
+        <button class="button subtle" (click)="discardScan()" [disabled]="busy">Cancelar importación</button>
+        @if(scan && view==='offers'){<button class="button secondary" (click)="go('import')">Volver al resumen</button>}
+      } @else {
+        <button class="button subtle" [class.on]="view==='routes'" (click)="go('routes')">Rutas del mes · {{rows.length}}</button>
+        <button class="button subtle" [class.on]="view==='catalog'" (click)="go('catalog')">Guardadas · {{catalog.rates.length}}</button>
+        @if(catalog.offers.length){<button class="button subtle" [class.on]="view==='offers'" (click)="go('offers')">Ofertas · {{catalog.offers.length}}</button>}
+        <button class="button subtle" [class.on]="view==='paste'" (click)="go('paste')">Pegar desde Excel</button>
+      }
+    </div>
+    @if(canSave) {
+      <input #file hidden type="file" accept=".xlsx,.zip" aria-label="Archivo de tarifas" (change)="upload(file)"/>
+      <button class="button secondary" [disabled]="busy" (click)="file.click()"><app-icon name="upload"/>Importar Excel o ZIP</button>
+    }
+  </div>
+  @if(error){<p role="alert" class="error">{{error}}</p>}
+  @if(view==='import'){
+    @if(scan; as s){
+      <div class="review">
+        <h3>Revisa antes de guardar</h3>
+        <p>Libros con datos · {{s.books}} &nbsp; Libros sin precios reconocidos · {{s.skipped.length}} &nbsp; Otros archivos omitidos · {{s.ignored}}</p>
+        @if(s.invalid){<p class="error">Filas inválidas omitidas · {{s.invalid}}. {{s.examples.join(' / ')}}</p>}
+        @if(s.skipped.length){<details><summary>Ver libros omitidos</summary>@for(f of s.skipped;track $index){<p>{{f}}</p>}</details>}
+        @if(s.offers.length){
+          <h4>Ofertas por revisar · {{s.offers.length}}</h4>
+          <p>Las cotizaciones de licitaciones se guardan para consulta. En Rutas del mes podrás elegir las que correspondan y confirmar precio, moneda y vigencia.</p>
+          <button class="button secondary" (click)="go('offers')">Revisar ofertas</button>
+        }
+        @if(s.rates.length){
+          <h4>Tarifas de la plantilla · {{s.rates.length}}</h4>
+          <p>Se aplicarán automáticamente a las rutas y periodos indicados.</p>
+          <div class="preview">@for(r of s.rates;track $index){
+            <p>{{r.company}} · {{r.supplier}} · {{r.concept}} · {{r.operation}} · {{r.origin}} → {{r.destination}} · {{r.start}} a {{r.end}} · <strong>{{r.price}} {{r.currency}} / {{r.unit}}</strong></p>
+          }</div>
+        }
+        @if(!s.rates.length&&!s.offers.length){
+          <p class="error">Sin tarifas reconocidas. Usa la plantilla de 11 columnas o captura el precio por ruta.</p>
+        }
+      </div>
+    }
+  } @else if(view==='paste'){
+    <div class="review">
+      <h3>Copiar y pegar desde Excel</h3>
+      <p>Completa moneda y tarifa solo en las filas que necesites. Las filas sin ambos datos se omiten.</p>
+      <button class="button secondary" (click)="template()">Preparar plantilla del mes</button>
+      <p>Desde y Hasta en AAAA-MM · USD o MXN · SERVICIO o KG · Precio con punto decimal y sin separador de miles.</p>
+      <textarea [(ngModel)]="paste" aria-label="Tarifas desde Excel" wrap="off" spellcheck="false" placeholder="Empresa    Proveedor    Concepto    Operacion    Origen    Destino    Desde    Hasta    Moneda    Unidad    Tarifa"></textarea>
+    </div>
+  } @else {
+    <div class="filters">
+      <input type="search" aria-label="Buscar tarifa" placeholder="Buscar proveedor o ruta" [(ngModel)]="query" (ngModelChange)="filter()">
+      @if(view==='routes'){
+        <label><input type="checkbox" [(ngModel)]="onlyMissing" (ngModelChange)="filter()">Sin precio</label>
+        <label>Desde <input type="month" [(ngModel)]="start"></label>
+        <label>Hasta <input type="month" [(ngModel)]="end"></label>
+        <button class="button subtle" (click)="year()">Todo {{month.slice(0,4)}}</button>
+      }
+      @if(limit>1){
+        <button class="button subtle" aria-label="Página anterior de tarifas" [disabled]="!page" (click)="page=page-1">‹</button>
+        <span>{{page+1}} / {{limit}}</span>
+        <button class="button subtle" aria-label="Página siguiente de tarifas" [disabled]="page+1>=limit" (click)="page=page+1">›</button>
+      }
+    </div>
+    @if(view==='routes'){
+      <p class="info">Escribe el precio una vez por ruta. Se aplicará a todos los cargos del grupo durante la vigencia elegida. Los importes manuales se conservan.</p>
+    } @else if(view==='offers'){
+      @if(selected;as row){
+        <p class="info">Elige el servicio de {{row.supplier}} · {{row.company}} · {{row.origin}} → {{row.destination}} · {{row.operation}}. Confirma que aplica a todo el grupo.</p>
+      } @else {
+        <p class="info">Una oferta puede corresponder a otra ronda, equipo o vigencia. Para usarla, elige el grupo en Rutas del mes.</p>
+      }
+    } @else {
+      <p class="info">Estas tarifas se reutilizan cada mes. En enero de 2027 se usa diciembre de 2026 si falta la tarifa vigente.</p>
+    }
+    <div class="scroll">
+      <table>
+        @if(view==='routes'){
+          <thead><tr><th>Proveedor y concepto</th><th>Ruta</th><th>Cargos</th><th>Moneda</th><th>Precio</th><th>Por</th><th></th></tr></thead>
+          <tbody>
+            @for(r of visible.slice(offset,offset+size);track r){
+              <tr [class.editing]="!!r.price">
+                <td><strong>{{r.supplier}}</strong><small>{{r.company}} · {{labels[r.concept]}}</small>
+                  @if(r.current){<small>Actual · {{r.current}}</small>}
+                  @if(r.offer){<small>{{r.offer.detail}} · {{r.offer.source}} · Vigencia original {{r.offer.validity || 'sin definir'}}</small>}
+                </td>
+                <td>{{r.origin}} → {{r.destination}}<small>{{r.operation}}</small></td>
+                <td><strong>{{r.count}}</strong><small>{{r.priced===r.count?'Con precio':(r.count-r.priced)+' sin precio'}}</small></td>
+                <td><select [(ngModel)]="r.currency" [attr.aria-label]="'Moneda para '+r.supplier"><option value="">Elegir</option><option>USD</option><option>MXN</option></select></td>
+                <td><input class="price" placeholder="0.00" [(ngModel)]="r.price" (ngModelChange)="r.offer=undefined" [attr.aria-label]="'Precio para '+r.supplier" inputmode="decimal" maxlength="19"></td>
+                <td><select [(ngModel)]="r.unit" [attr.aria-label]="'Unidad para '+r.supplier" (ngModelChange)="r.offer=undefined"><option value="SERVICIO">Servicio</option><option value="KG">Kg</option></select></td>
+                <td>
+                  @if(r.price||r.currency){
+                    @if(copies(r).length){<button class="button subtle" (click)="repeat(r)">Repetir en {{copies(r).length}}</button>}
+                    <button class="button subtle" (click)="clear(r)">Limpiar</button>}
+                  @else if(catalog.offers.length&&r.concept==='FREIGHT'){<button class="button subtle" (click)="go('offers',r)">{{r.options.length?'Ofertas · '+r.options.length:'Buscar oferta'}}</button>}
+                </td>
+              </tr>
+            } @empty {<tr><td colspan="7">No hay rutas para estos filtros. Los cargos sin ruta completa se revisan en el detalle.</td></tr>}
+          </tbody>
+        } @else if(view==='offers'){
+          <thead><tr><th>Proveedor</th><th>Ruta</th><th>Modalidad</th><th>Precio</th><th>Vigencia en origen</th><th></th></tr></thead>
+          <tbody>
+            @for(o of offers.slice(offset,offset+size);track $index){
+              <tr><td>{{o.supplier}}<small>{{o.source}}</small></td><td>{{o.origin}} → {{o.destination}}<small>{{o.operation}}</small></td>
+              <td>{{o.detail}}</td><td>{{o.price}} {{o.currency||'· Sin moneda'}}<small>{{o.unit}}</small></td>
+              <td>{{o.validity||'Sin definir'}}</td>
+              <td>@if(selected;as row){<button class="button secondary" (click)="pick(row,o)">Elegir</button>}</td></tr>
+            } @empty {<tr><td colspan="6">Sin ofertas para esta operación y búsqueda.</td></tr>}
+          </tbody>
+        } @else {
+          <thead><tr><th>Proveedor</th><th>Ruta</th><th>Vigencia</th><th>Precio</th><th></th></tr></thead>
+          <tbody>
+            @for(r of saved.slice(offset,offset+size);track $index){
+              <tr><td>{{r.supplier}}<small>{{r.company}} · {{labels[r.concept]}} · {{r.source}}</small></td>
+                <td>{{r.origin}} → {{r.destination}} · {{r.operation}}</td>
+                <td>{{r.start}} a {{r.end}}</td><td>{{r.price}} {{r.currency}} / {{r.unit}}</td>
+                <td>@if(canSave){<button class="button subtle" [disabled]="dirty||busy" (click)="remove(r)">Retirar</button>}</td>
+              </tr>
+            } @empty {<tr><td colspan="5">Sin tarifas guardadas para esta búsqueda.</td></tr>}
+          </tbody>
+        }
+      </table>
+    </div>
+  }
+
+  @if(view==='routes'||view==='paste'||(view==='import'&&scan&&(scan.rates.length||scan.offers.length))){
+    <div class="bottom">
+      @if(view==='routes'){<strong>{{edited.length}} grupos · {{coverage}} cargos</strong>}
+      @if(canSave&&catalog.rates.length&&(view!=='import'||scan?.rates?.length)){
+        <label><input type="checkbox" [(ngModel)]="replace">Sustituir precios coincidentes</label>
+      }
+      @if(view!=='import'){<button class="button secondary" [disabled]="busy" (click)="apply(false)">Aplicar tarifas</button>}
+      @if(canSave){
+        <button class="button primary" [disabled]="busy" (click)="apply(true)">{{view==='import'&&scan&&!scan.rates.length?'Guardar ofertas':'Guardar y aplicar'}}</button>
+      }
+    </div>
+    @if(view!=='import'){<p class="help">Aplicar tarifas afecta solo este escenario. @if(canSave){Guardar y aplicar conserva los precios en la base para los próximos meses.}</p>}
+  }
+</section>
+@if(busy){<p role="status" class="info">Procesando tarifas…</p>}

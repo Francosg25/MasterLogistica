@@ -5,12 +5,14 @@ import { amountUnits, calendarDate, formatUnits, money } from "./finance-format"
 import { IconComponent } from "./icon.component";
 import { OPERATIONS, Supplier } from "./types";
 
-type Currency = "USD" | "MXN";
+import { SimulationRatesComponent } from "./simulation-rates.component";
+import { Applied, Catalog, Currency, Group, Rate, Route, fields, key, labels, monthPattern, positive, textKey, tsv } from "./tariff-pricing";
+
 interface Charge {
   supplier: string; supplier_id: string; concept: string; matches: number;
   invoices: string[]; later: string[];
   registered: {amount:string|null; currency:string|null; draft:boolean}[];
-  amount?: string; currency?: Currency; included?: boolean; source?: string; manual?: boolean;
+  amount?: string; currency?: Currency; included?: boolean; source?: string; manual?: boolean; priced?: boolean; current?:string;
 }
 interface Entry {
   id:string; reference:string; owner:string; company:string; operation:string;
@@ -18,31 +20,36 @@ interface Entry {
   issue:string; sample:number; route_match:boolean; charges:Charge[];
   missed:{supplier:string; concept:string; invoices:string[]}[];
 }
-interface Preview {month:string; history_from:string; items:Entry[]}
-interface Rate {start:string; end:string; currency:Currency; price:string; unit:string}
-const textKey = (s:string) => s.trim().replace(/\s+/g," ").toUpperCase();
-const key = (fields:string[]) => JSON.stringify(fields.map(textKey));
-const monthPattern = /^(?:19\d\d|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/;
-const positive = (s?:string):s is string => !!s && /^\d{1,14}(?:\.\d{1,4})?$/.test(s) && amountUnits(s)>0n;
-const rateFields=(r:Entry,c:Charge)=>[r.company,c.supplier,c.concept,r.operation,r.origin,r.destination];
+interface Preview {month:string; history_from:string; items:Entry[]; catalog?:Catalog}
 const open = (c:Charge) => !c.invoices.length && !c.registered.length;
-const safe = (v:string) => (/^[\s]*[=+@-]/.test(v) ? "'" : "") + v.replace(/[\t\r\n]/g," ");
-const tsv = (rows:string[][]) => rows.map(row=>row.map(safe).join("\t")).join("\n");
+function route(r:Entry,c:Charge):Route {
+  return {company:r.company,supplier:c.supplier,concept:c.concept,
+    operation:r.operation,origin:r.origin,destination:r.destination};
+}
 
 @Component({
-  selector:"provision-simulator",standalone:true,imports:[FormsModule,IconComponent],
+  selector:"provision-simulator",standalone:true,imports:[FormsModule,IconComponent,SimulationRatesComponent],
   templateUrl:"./provision-simulator.component.html",styleUrl:"./provision-simulator.component.css",
 })
 export class ProvisionSimulatorComponent {
   @Input({required:true}) initialMonth="";
+  @Input() canSaveRates=false;
+  @ViewChild(SimulationRatesComponent) editor?:SimulationRatesComponent;
   @Input() suppliers:Supplier[]=[];
   @Output() closed=new EventEmitter<void>();
   @ViewChild("panel",{static:true}) panel!:ElementRef<HTMLDialogElement>;
   private api=inject(ApiService);
   private cd=inject(ChangeDetectorRef);
   private controller=new AbortController();
+  catalog:Catalog={revision:0,rates:[],offers:[]};
+  groups:Group[]=[];
+  busyRates=false;
+  focusKey="";
+  private temporary:Rate[]=[];
   private rates=new Map<string,Rate[]>();
-  readonly labels:Record<string,string>={FREIGHT:"Flete",BROKER:"Agencia aduanal",STORAGE:"Almacenaje"};
+  ready:Charge[]=[];
+  unpriced=0;
+  readonly labels=labels;
   readonly concepts=Object.keys(this.labels);
   readonly operations=OPERATIONS;
   readonly money=money;
@@ -58,26 +65,29 @@ export class ProvisionSimulatorComponent {
   usdCount=0; mxnCount=0;
   get selectedCount(){return this.usdCount+this.mxnCount;}
   usd=0n; mxn=0n; suggested=0; checked=0; missing=0; compared=0;
-  showRates=false; ratesText=""; rateError=""; rateNote=""; compare=false;
+  showRates=false; rateNote=""; compare=false;
   addSupplier=""; addConcept="FREIGHT"; addError="";
   ngOnInit(){this.month=this.initialMonth; void this.run();}
   ngAfterViewInit(){this.panel.nativeElement.showModal();}
   ngOnDestroy(){this.controller.abort();}
   close(){
-    if((this.selectedCount || this.ratesText.trim() || this.hasManualEntries()) && !confirm("¿Salir y descartar el escenario y las tarifas? Puedes exportar tu selección antes."))return;
+    if(this.busyRates)return;
+    if((this.selectedCount || this.temporary.length || this.editor?.dirty || this.hasManualEntries()) && !confirm("¿Salir y descartar el escenario y las tarifas sin guardar? Puedes exportar tu selección antes."))return;
     this.panel.nativeElement.close();this.closed.emit();
   }
   private hasManualEntries(){return this.preview?.items.some(r=>r.charges.some(c=>c.manual||c.source==="Importe manual"));}
   async run(){
-    if(this.loading)return;
+    if(this.loading||this.busyRates)return;
     if(!monthPattern.test(this.month)){this.error="Elige un mes válido.";return;}
-    if((this.selectedCount || this.hasManualEntries()) && !confirm("Una nueva simulación reemplazará el escenario actual. ¿Continuar?"))return;
+    if((this.selectedCount || this.hasManualEntries() || this.editor?.dirty) && !confirm("Una nueva simulación reemplazará el escenario actual. ¿Continuar?"))return;
     this.loading=true;this.error="";this.preview=undefined;this.selected=undefined;this.list=[];
     this.query=this.owner=this.company=this.addError=this.rateNote="";this.tab="all";
     this.compare=this.showRates=false;this.resetTotals();
     try{
       const data=await this.api.request<Preview>("/finance/provisions/simulation?month="+this.month+"-01","GET",undefined,this.controller.signal);
       this.preview=data;
+      this.catalog=data.catalog??{revision:0,rates:[],offers:[]};
+      this.indexPrices();
       this.owners=[...new Set(data.items.map(x=>x.owner))].sort();
       this.companies=[...new Set(data.items.map(x=>x.company).filter(Boolean))].sort();
       for(const row of data.items){
@@ -98,6 +108,9 @@ export class ProvisionSimulatorComponent {
   state(r:Entry){
     if(r.issue)return "Revisar";
     const pending=this.pending(r);
+    if(pending.some(c=>!c.included&&this.conflict(r,c)))return "Revisar proveedor";
+    if(pending.length&&pending.every(c=>!this.available(c)))return pending.length===1?pending[0].source||"Sin precio":"Sin precio";
+    if(pending.length&&pending.every(c=>c.included))return "Incluido";
     if(pending.length)return pending.filter(c=>c.included).length+" / "+pending.length+" incluidos";
     return r.charges.length?"Con registro":"Sin evidencia";
   }
@@ -108,11 +121,11 @@ export class ProvisionSimulatorComponent {
       (!this.owner||this.owner===r.owner)&&(!this.company||this.company===r.company)&&
       (!q||textKey([r.reference,r.carrier,r.origin,r.destination,...r.charges.map(c=>c.supplier)].join(" ")).includes(q))&&
       (this.tab==="all"||this.tab==="pending"&&this.pending(r).length>0||
-       this.tab==="review"&&(r.issue||!r.charges.length||this.pending(r).some(c=>!this.available(c)))||
+       this.tab==="review"&&(r.issue||!r.charges.length||this.pending(r).some(c=>!c.included&&(!this.available(c)||this.conflict(r,c))))||
        this.tab==="existing"&&r.charges.some(c=>!open(c))||
        this.tab==="selected"&&r.charges.some(c=>c.included)||
        this.tab==="missed"&&r.missed.length>0));
-    this.turn(0);
+    this.turn(0);this.countPending();
   }
   turn(p:number){this.page=p;this.choose(this.list[p*this.pageSize]);}
   changed(refresh=true){
@@ -123,12 +136,13 @@ export class ProvisionSimulatorComponent {
         else {this.mxn+=amountUnits(item.amount);this.mxnCount++;}
       }
     }
+    this.countPending();
     if(refresh&&(this.tab==="selected"||this.tab==="review")){
       const old=this.selected;this.filter();
       if(old&&this.list.includes(old)){this.page=Math.floor(this.list.indexOf(old)/this.pageSize);this.selected=old;}
     }
   }
-  manual(c:Charge){c.source="Importe manual";c.included=false;this.changed(false);}
+  manual(c:Charge){c.priced=false;c.current=undefined;c.source="Importe manual";c.included=false;this.changed(false);}
   available(c:Charge){return positive(c.amount)&&!!c.currency;}
   add(r:Entry){
     const supplier=this.suppliers.find(x=>x.id===this.addSupplier&&x.is_active);
@@ -138,62 +152,117 @@ export class ProvisionSimulatorComponent {
     }
     const c:Charge={supplier:supplier.legal_name,supplier_id:supplier.id,concept:this.addConcept,
       matches:0,invoices:[],later:[],registered:[],manual:true};
-    this.price(r,c);r.charges.push(c);this.addError=this.addSupplier="";
+    this.price(r,c);r.charges.push(c);this.addError=this.addSupplier="";this.countPending();
   }
-  template(){
-    const rows=new Map<string,string[]>();
-    for(const r of this.preview?.items??[])for(const c of this.pending(r)){
-      const fields=rateFields(r,c);
-      if(fields.every(Boolean))rows.set(key(fields),fields);
-    }
-    const m=this.preview!.month.slice(0,7);
-    this.ratesText=tsv([["Empresa","Proveedor","Concepto","Operacion","Origen","Destino","Desde","Hasta","Moneda","Unidad","Tarifa"],
-      ...Array.from(rows.values(),f=>[...f,m,m,"","SERVICIO",""])]);
-    this.rateError="";
+  resetManual(r:Entry,c:Charge){
+    this.price(r,c);
+    this.changed(false);
   }
-  applyRates(){
-    const next=new Map<string,Rate[]>();
-    const lines=this.ratesText.split(/\r?\n/);
-    let count=0;
-    for(let n=0;n<lines.length;n++){
-      if(!lines[n].trim())continue;
-      const fields=lines[n].split("\t").map(s=>s.trim());
-      if(!n&&textKey(fields[0])==="EMPRESA")continue;
-      const [company,supplier,concept,op,origin,dest,start,end,currency,unit,price]=fields;
-      if(fields.length!==11||!company||!supplier||!op||!origin||!dest||!this.concepts.includes(concept)||
-        !monthPattern.test(start)||!monthPattern.test(end)||start>end||!positive(price)||
-        !["SERVICIO","KG"].includes(unit)||(currency!=="USD"&&currency!=="MXN")){
-        this.rateError="Revisa la fila "+(n+1)+". Usa las 11 columnas de la plantilla, sin filas incompletas.";return;
+  private countPending(){
+    this.ready=[];this.unpriced=0;
+    for(const r of this.list){
+      if(r.issue)continue;
+      for(const c of this.pending(r)){
+        if(!this.available(c)){this.unpriced++;continue;}
+        if(!c.included&&c.priced&&!c.manual&&!this.conflict(r,c))this.ready.push(c);
       }
-      const k=key(fields.slice(0,6));const arr=next.get(k)??[];
-      arr.push({start,end,currency,price,unit});next.set(k,arr);count++;
     }
-    if(!count){this.rateError="Pega al menos una tarifa.";return;}
-    if(this.selectedCount&&!confirm("Al aplicar tarifas se quitarán las selecciones de los importes recalculados. ¿Continuar?"))return;
-    this.rates=next;let assigned=0;
-    for(const r of this.preview?.items??[])for(const c of this.pending(r)){
+  }
+  conflict(r:Entry,c:Charge){
+    return r.charges.some(x=>x!==c&&x.concept===c.concept);
+  }
+  includeReady(){
+    this.ready.forEach(c=>c.included=true);
+    this.changed();
+  }
+  clearFiltered(){
+    for(const r of this.list)for(const c of r.charges)c.included=false;
+    this.changed();
+  }
+  openRates(row?:Entry,charge?:Charge){
+    if(this.busyRates)return;
+    if(this.showRates){
+      if(this.editor?.dirty&&!confirm("¿Volver sin guardar las tarifas pendientes?"))return;
+      this.showRates=false;return;
+    }
+    const groups=new Map<string,Group>();
+    for(const r of this.preview?.items??[]){
+      if(r.issue)continue;
+      for(const c of this.pending(r)){
+        if(c.source==="Importe manual")continue;
+        const spec=route(r,c);
+        if(!fields(spec).every(v=>v?.trim())||!["MXG","MXT"].includes(spec.company))continue;
+        const id=key(spec);
+        const g=groups.get(id)??{...spec,count:0,priced:0};
+        g.count++;if(c.priced)g.priced++;
+        if(c.current)g.current=c.current;
+        groups.set(id,g);
+      }
+    }
+    this.groups=[...groups.values()];
+    this.focusKey=row&&charge?key(route(row,charge)):"";
+    this.showRates=true;
+  }
+  private indexPrices(){
+    this.rates.clear();
+    for(const t of [...this.catalog.rates,...this.temporary]){
+      const id=key(t);
+      const list=this.rates.get(id)??[];
+      list.push(t);
+      this.rates.set(id,list);
+    }
+  }
+  applied(change:Applied){
+    if(change.catalog){
+      const before=new Set(this.catalog.rates.map(t=>JSON.stringify(t)));
+      this.catalog=change.catalog;
+      const added=this.catalog.rates.filter(t=>!before.has(JSON.stringify(t)));
+      this.temporary=this.temporary.filter(t=>!added.some(r=>key(r)===key(t)&&t.start<=r.end&&t.end>=r.start));
+    }
+    if(change.temporary){
+      const batch=change.temporary;
+      this.temporary=this.temporary.filter(t=>!batch.some(r=>key(t)===key(r)&&t.start<=r.end&&t.end>=r.start)).concat(batch);
+    }
+    this.indexPrices();
+    let priced=0,cleared=0;
+    for(const row of this.preview?.items??[])for(const c of this.pending(row)){
       if(c.source==="Importe manual")continue;
-      this.price(r,c);if(this.available(c))assigned++;
+      const {amount,currency,included}=c;
+      this.price(row,c);
+      if(c.priced)priced++;
+      if(included){
+        c.included=c.priced&&amount===c.amount&&currency===c.currency;
+        if(!c.included)cleared++;
+      }
     }
-    this.rateNote="Tarifas cargadas · "+count+"  /  Cargos con tarifa · "+assigned;this.rateError="";this.showRates=false;
+    this.rateNote=change.message+" · Cargos con precio en el mes · "+priced+
+      (cleared?" · Selecciones por revisar tras el cambio · "+cleared:"");
+    this.showRates=false;
     this.changed(false);this.filter();
   }
   private price(r:Entry,c:Charge){
-    c.amount="";c.currency=undefined;c.included=false;c.source="Sin tarifa";
+    c.priced=false;c.current=undefined;c.amount="";c.currency=undefined;c.included=false;c.source="Sin tarifa";
     const m=r.date.slice(0,7);
-    const arr=this.rates.get(key(rateFields(r,c)))??[];
-    let eligible=arr.filter(t=>t.start<=m&&t.end>=m);
+    const arr=this.rates.get(key(route(r,c)))??[];
+    const forMonth=(period:string)=>{
+      const all=arr.filter(t=>t.start<=period&&t.end>=period);
+      const temporary=all.filter(t=>this.temporary.includes(t));
+      return temporary.length?temporary:all;
+    };
+    let eligible=forMonth(m);
     let prior=false;
     if(!eligible.length&&m==="2027-01"){
-      eligible=arr.filter(t=>t.start<="2026-12"&&t.end>="2026-12");prior=true;
+      eligible=forMonth("2026-12");prior=true;
     }
     if(eligible.length>1){c.source="Varias tarifas · revisar";return;}
     const t=eligible[0];if(!t)return;
+    c.current=t.price+" "+t.currency+" / "+(t.unit==="KG"?"kg":"servicio");
     if(t.unit==="KG"&&!positive(r.weight??"")){c.source="Falta peso en kg";return;}
     const units=t.unit==="KG"?(amountUnits(t.price)*amountUnits(r.weight!)+5000n)/10000n:amountUnits(t.price);
     if(units<=0n||units>=10n**18n){c.source="Importe fuera de rango";return;}
-    c.currency=t.currency;c.amount=formatUnits(units).replaceAll(",","");
-    c.source=(prior?"Provisional dic. 2026":"Tarifa vigente")+(t.unit==="KG"?" · "+r.weight+" kg × "+t.price:"");
+    c.priced=true;c.currency=t.currency;c.amount=formatUnits(units).replaceAll(",","");
+    c.source=(prior?"Provisional dic. 2026":"Tarifa vigente")+(t.unit==="KG"?" · "+r.weight+" kg × "+t.price:"")+
+      (this.temporary.includes(t)?" · Solo escenario":" · Catálogo")+(t.source?" · "+t.source:"");
   }
   export(){
     const rows=[["Escenario","Empresa","Responsable","Referencia","Proveedor","Concepto","Moneda","Importe","Fuente","Fecha"]];

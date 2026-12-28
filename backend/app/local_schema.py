@@ -22,7 +22,7 @@ from app.models import (
 )
 from app.storage_types import ExactNumeric
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 LOCAL_TENANT = UUID("f0000000-0000-0000-0000-000000000001")
 LOCAL_USER = UUID("f0000000-0000-0000-0000-000000000002")
 LOCAL_SUPPLIER = UUID("f0000000-0000-0000-0000-000000000003")
@@ -279,6 +279,12 @@ def initialize_local(engine, session_factory):
                 tables.add(account_table)
                 connection.exec_driver_sql("UPDATE local_schema_version SET version = 9")
                 version = [9]
+            if version == [9]:
+                name = "simulation_catalogs"
+                local_metadata().tables[name].create(connection, checkfirst=True)
+                tables.add(name)
+                connection.exec_driver_sql("UPDATE local_schema_version SET version = 10")
+                version = [10]
             if version != [SCHEMA_VERSION]:
                 raise ValueError(
                     "La versión de la base local requiere una actualización explícita; conserva el archivo."

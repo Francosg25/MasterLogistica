@@ -796,11 +796,13 @@ test("provision simulator keeps tariffs private, separates concepts and checks l
   await expect(panel).toContainText("F-1, F-2");
   await expect(panel).toContainText("8.75 MXN");
   await panel.getByRole("button",{name:"Tarifas",exact:true}).click();
+  await panel.getByRole("button",{name:"Pegar desde Excel"}).click();
   const paste=panel.getByLabel("Tarifas desde Excel");
   await paste.fill("incorrecta");
   await panel.getByRole("button",{name:"Aplicar tarifas"}).click();
   await expect(panel.getByRole("alert")).toContainText("fila 1");
-  await paste.fill("MXG\tAgencia\tBROKER\tLI\tAAA\tBBB\t2026-01\t2026-12\tUSD\tKG\t30");
+  const previous="MXG\tAgencia\tBROKER\tLI\tAAA\tBBB\t2026-01\t2026-12\tUSD\tKG\t30";
+  await paste.fill(previous+"\nMXG\tOther\tBROKER\tLI\tAAA\tBBB\t2026-01\t2026-12\t\tSERVICIO\t");
   await panel.getByRole("button",{name:"Aplicar tarifas"}).click();
   await expect(panel).toContainText("Provisional dic. 2026");
   await expect(panel.getByRole("checkbox")).not.toBeChecked();
@@ -818,8 +820,9 @@ test("provision simulator keeps tariffs private, separates concepts and checks l
   await panel.getByRole("button",{name:/TEST-002/}).click();
   await expect(panel).toContainText("Referencia repetida");
   await panel.getByRole("button",{name:"Tarifas",exact:true}).click();
+  await panel.getByRole("button",{name:"Pegar desde Excel"}).click();
   const january="MXG\tAgencia\tBROKER\tLI\tAAA\tBBB\t2027-01\t2027-12\tMXN\tSERVICIO\t42.55";
-  await paste.fill((await paste.inputValue())+"\n"+january);
+  await paste.fill(previous+"\n"+january);
   await panel.getByRole("button",{name:"Aplicar tarifas"}).click();
   await expect(panel).toContainText("Tarifa vigente");
   await panel.getByRole("checkbox").check();
@@ -827,6 +830,7 @@ test("provision simulator keeps tariffs private, separates concepts and checks l
   await expect(panel).toContainText("0.00 USD");
   await panel.getByRole("checkbox").uncheck();
   await panel.getByRole("button",{name:"Tarifas",exact:true}).click();
+  await panel.getByRole("button",{name:"Pegar desde Excel"}).click();
   await paste.fill(january+"\n"+january);
   await panel.getByRole("button",{name:"Aplicar tarifas"}).click();
   await expect(panel).toContainText("Varias tarifas");
@@ -834,7 +838,8 @@ test("provision simulator keeps tariffs private, separates concepts and checks l
   await panel.getByLabel("Estado de la simulación").selectOption("review");
   await panel.getByLabel("Importe de BROKER").pressSequentially("12.34");
   await panel.getByLabel("Moneda de BROKER").selectOption({label:"USD"});
-  await panel.getByRole("checkbox").check();
+  // Resolving this item removes it from the review filter immediately.
+  await panel.getByRole("checkbox").click();
   await expect(panel).toContainText("12.34 USD");
   await panel.getByLabel("Estado de la simulación").selectOption("all");
   await panel.getByLabel("Importe de BROKER").fill("80.75");
@@ -843,6 +848,7 @@ test("provision simulator keeps tariffs private, separates concepts and checks l
   await expect(panel).toContainText("80.75 USD");
   await panel.getByRole("checkbox").uncheck();
   await panel.getByRole("button",{name:"Tarifas",exact:true}).click();
+  await panel.getByRole("button",{name:"Pegar desde Excel"}).click();
   await paste.fill(january);
   await panel.getByRole("button",{name:"Aplicar tarifas"}).click();
   await expect(panel.getByLabel("Importe de BROKER")).toHaveValue("80.75");
@@ -851,4 +857,100 @@ test("provision simulator keeps tariffs private, separates concepts and checks l
   await expect(panel).toHaveCount(0);
   expect(visits).toHaveLength(2);
   expect(visits[1]).toBe("GET 2027-01-01");
+});
+
+test("rate catalog previews raw files, groups routes and reuses confirmed prices",async({page})=>{
+  await setup(page);
+  await navigate(page,"Provisiones");
+  let catalog={revision:0,rates:[] as unknown[],offers:[] as unknown[]};
+  const offer={supplier:"Test",operation:"LI",origin:"AAA",destination:"BBB",unit:"SERVICIO",
+    detail:"Normal",validity:"",currency:"",price:"36.75",source:"bid.xlsx · Data · 3"};
+  await page.route("**/api/v1/finance/provisions/simulation?*",route=>{
+    const month=new URL(route.request().url()).searchParams.get("month")!;
+    const charge={supplier_id:"s",supplier:"Test Transport",concept:"FREIGHT",matches:9,
+      invoices:[],registered:[],later:[]};
+    const entry={company:"MXG",owner:"Test",date:month,carrier:"Test",origin:"AAA",destination:"BBB",
+      operation:"LI",sample:12,route_match:true,issue:"",weight:null,missed:[],charges:[charge]};
+    const data=Array.from({length:35},(_,i)=>({...entry,id:String(i),reference:"TEST-"+(100+i),
+      owner:i===0?"Second":"Test"}));
+    const extra=[
+      {...entry,id:"other",reference:"TEST-500",company:"MXT"},
+      {...entry,id:"check",reference:"TEST-600",charges:[charge,{...charge,supplier_id:"a",supplier:"Two"}]},
+      {...entry,id:"billed",reference:"TEST-700",charges:[{...charge,invoices:["F1"]}]},
+    ];
+    return route.fulfill({json:{month,catalog,history_from:"2025-10-01",items:[...data,...extra]}});
+  });
+  await page.route("**/api/v1/finance/provisions/tariffs/preview",route=>{
+    expect(route.request().postData()).toBe("test blob");
+    return route.fulfill({json:{offers:[offer],rates:[],books:1,ignored:2,skipped:["empty.xlsx"],invalid:0,examples:[]}});
+  });
+  await page.route("**/api/v1/finance/provisions/tariffs",route=>{
+    const changes=route.request().postDataJSON();
+    expect(changes.revision).toBe(catalog.revision);
+    catalog={revision:catalog.revision+1,rates:catalog.rates.concat(changes.rates),offers:catalog.offers.concat(changes.offers)};
+    return route.fulfill({json:catalog});
+  });
+  await page.getByRole("button",{name:"Simular provisiones"}).click();
+  const panel=page.getByRole("dialog",{name:"Simulador de provisiones"});
+  await panel.getByRole("button",{name:"Completar por ruta"}).click();
+  await expect(panel.locator("tbody tr")).toHaveCount(3);
+  await panel.getByLabel("Archivo de tarifas").setInputFiles({name:"sample.zip",mimeType:"application/zip",buffer:Buffer.from("test blob")});
+  await expect(panel).toContainText("Ofertas por revisar · 1");
+  page.once("dialog",d=>d.accept());
+  await panel.getByRole("button",{name:"Guardar ofertas"}).click();
+  await expect(panel).toContainText("38 sin precio");
+  await panel.getByRole("button",{name:"Completar por ruta"}).click();
+  await page.screenshot({path:"test-results/rate-groups.png",animations:"disabled"});
+  const row=panel.locator("tbody tr").filter({hasText:"MXG"}).filter({hasText:"Test Transport"});
+  await row.getByRole("button",{name:"Ofertas · 1"}).click();
+  page.once("dialog",d=>d.accept());
+  await panel.getByRole("button",{name:"Elegir"}).click();
+  await expect(row.getByLabel("Precio para Test Transport")).toHaveValue("36.75");
+  await panel.getByRole("button",{name:"Guardar y aplicar"}).click();
+  await expect(panel.getByRole("alert")).toContainText("moneda");
+  await row.getByLabel("Moneda para Test Transport").selectOption("USD");
+  page.once("dialog",d=>d.accept());
+  await panel.getByRole("button",{name:"Guardar y aplicar"}).click();
+  await expect(panel).toContainText("35 listos para incluir");
+  await panel.getByLabel("Master del escenario").selectOption({label:"Test"});
+  await panel.getByRole("button",{name:"Incluir 34 con tarifa"}).click();
+  await expect(panel).toContainText("1,249.50 USD");
+  await panel.getByRole("button",{name:"Desmarcar filtrados"}).click();
+  await panel.getByRole("button",{name:"Cerrar simulador"}).click();
+  await page.getByRole("button",{name:"Simular provisiones"}).click();
+  await panel.getByRole("button",{name:"Incluir 35 con tarifa"}).click();
+  await expect(panel).toContainText("1,286.25 USD");
+  expect(catalog.rates).toHaveLength(1);
+  await page.screenshot({path:"test-results/rate-month.png",animations:"disabled"});
+});
+
+test("rate catalog reuses a common price only within a supplier, company, operation and concept",async({page})=>{
+  await setup(page);
+  await navigate(page,"Provisiones");
+  await page.route("**/api/v1/finance/provisions/simulation?*",route=>{
+    const month=new URL(route.request().url()).searchParams.get("month")!;
+    const entry={owner:"Example",date:month,carrier:"Example",origin:"AAA",
+      sample:10,route_match:true,issue:"",weight:null,missed:[]};
+    const items=[
+      ["BBB","MXG","SI","BROKER","Test"],["CCC","MXG","SI","BROKER","Test"],
+      ["DDD","MXT","SI","BROKER","Test"],["EEE","MXG","LI","BROKER","Test"],
+      ["FFF","MXG","SI","STORAGE","Test"],["GGG","MXG","SI","BROKER","Other"],
+    ].map(([destination,company,operation,concept,supplier],i)=>({...entry,destination,company,operation,
+      id:String(i),reference:"TEST-"+i,charges:[{supplier_id:supplier,supplier,concept,matches:8,
+        invoices:[],registered:[],later:[]}]}));
+    return route.fulfill({json:{month,history_from:"2025-12-01",items}});
+  });
+  await page.getByRole("button",{name:"Simular provisiones"}).click();
+  const panel=page.getByRole("dialog",{name:"Simulador de provisiones"});
+  await panel.getByRole("button",{name:"Completar por ruta"}).click();
+  const row=panel.locator("tbody tr").filter({hasText:"BBB"});
+  await row.getByLabel("Precio para Test").fill("15");
+  await row.getByLabel("Moneda para Test").selectOption("MXN");
+  page.once("dialog",d=>d.accept());
+  await row.getByRole("button",{name:"Repetir en 1"}).click();
+  await expect(panel).toContainText("2 grupos · 2 cargos");
+  await panel.getByRole("button",{name:"Aplicar tarifas"}).click();
+  await panel.getByRole("button",{name:"Incluir 2 con tarifa"}).click();
+  await expect(panel).toContainText("30.00 MXN");
+  await expect(panel).toContainText("4 sin precio");
 });

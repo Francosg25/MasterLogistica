@@ -43,7 +43,7 @@
     <invoice-import [suppliers]="suppliers" [companies]="catalogs.company_codes" [month]="invoiceEndMonth" (working)="busy.set($event)" (closed)="importOpen.set(false)" (imported)="invoiceImported($event)" />
   }
   @if (simulatorOpen()) {
-    <provision-simulator [initialMonth]="month.slice(0,7)" [suppliers]="suppliers" (closed)="simulatorOpen.set(false)" />
+    <provision-simulator [canSaveRates]="canWrite" [initialMonth]="month.slice(0,7)" [suppliers]="suppliers" (closed)="simulatorOpen.set(false)" />
   }
   @if (provisionImportOpen()) {
     <provision-import [initialMonth]="month.slice(0, 7)" (working)="busy.set($event)"

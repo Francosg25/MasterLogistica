@@ -3,10 +3,10 @@
     <div><h2 id="sim-title">Simulador de provisiones</h2>
       <p>Escenario temporal · Exporta antes de salir. Los saldos reales no cambian.</p></div>
     <form (ngSubmit)="run()">
-      <label>Mes de embarque <input type="month" name="month" [(ngModel)]="month" required min="1901-01" max="9998-12" [disabled]="loading" /></label>
-      <button class="button primary" [disabled]="loading">Simular</button>
+      <label>Mes de embarque <input type="month" name="month" [(ngModel)]="month" required min="1901-01" max="9998-12" [disabled]="loading||busyRates" /></label>
+      <button class="button primary" [disabled]="loading||busyRates">Simular</button>
     </form>
-    <button class="button subtle" aria-label="Cerrar simulador" (click)="close()"><app-icon name="close"/></button>
+    <button class="button subtle" aria-label="Cerrar simulador" [disabled]="busyRates" (click)="close()"><app-icon name="close"/></button>
   </header>
   @if (loading) {<p class="empty" role="status">Consultando masters y facturas…</p>}
   @if (error) {<p class="alert" role="alert">{{error}}</p>}
@@ -16,21 +16,12 @@
       <div><small>Cargos sugeridos</small><strong>{{suggested}}</strong></div>
       <div><small>Cargos en USD · {{usdCount}}</small><strong>{{format(usd)}} USD</strong></div>
       <div><small>Cargos en MXN · {{mxnCount}}</small><strong>{{format(mxn)}} MXN</strong></div>
-      <button class="button secondary" (click)="showRates=!showRates" [attr.aria-expanded]="showRates">{{showRates?'Volver al detalle':'Tarifas'}}</button>
+      <button class="button secondary" (click)="openRates()" [disabled]="busyRates" [attr.aria-expanded]="showRates">{{showRates?'Volver al detalle':'Tarifas'}}</button>
       <button class="button secondary" (click)="export()" [disabled]="!selectedCount"><app-icon name="download"/>Exportar selección</button>
     </div>
     @if (showRates) {
-      <section class="rates">
-        <h3>Tarifas del escenario</h3>
-        <p>Pega filas desde Excel con estas columnas. El precio debe corresponder al servicio completo o a un kilogramo. Usa punto decimal, sin separador de miles.</p>
-        <p>La tarifa debe coincidir con empresa, proveedor, concepto, operación y ruta. En enero de 2027, si falta tarifa vigente, se usa provisionalmente la de diciembre de 2026.</p>
-        <button class="button secondary" (click)="template()">Preparar plantilla del mes</button>
-        <p>Completa solo las filas que quieras aplicar y elimina las demás. Desde y Hasta usan AAAA-MM. Moneda USD o MXN. Unidad SERVICIO o KG.</p>
-        <textarea [(ngModel)]="ratesText" aria-label="Tarifas desde Excel" wrap="off" spellcheck="false" placeholder="Empresa    Proveedor    Concepto    Operacion    Origen    Destino    Desde    Hasta    Moneda    Unidad    Tarifa"></textarea>
-        @if (rateError) {<p class="alert" role="alert">{{rateError}}</p>}
-        <div class="actions"><button class="button primary" (click)="applyRates()">Aplicar tarifas</button>
-        <span>Solo en este navegador hasta cerrar el simulador. Se conservan los importes manuales.</span></div>
-      </section>
+      <simulation-rates [catalog]="catalog" [canSave]="canSaveRates" [groups]="groups" [month]="data.month.slice(0,7)"
+        [focusKey]="focusKey" (busyChange)="busyRates=$event" (applied)="applied($event)" />
     } @else {
       <div class="tools">
         <input type="search" placeholder="Referencia, ruta o proveedor" aria-label="Buscar en simulación" [(ngModel)]="query" (ngModelChange)="filter()"/>
@@ -42,6 +33,14 @@
         </select>
         <button class="button subtle" (click)="compare=!compare" [attr.aria-expanded]="compare"><app-icon name="history"/>{{compare?'Ocultar comparación':'Comparar con el cierre'}}</button>
       </div>
+      @if (suggested||selectedCount||unpriced){
+        <div class="batch">
+          <span>En los filtros actuales · <strong>{{unpriced}} sin precio</strong> · {{ready.length}} listos para incluir</span>
+          @if(unpriced){<button class="button secondary" (click)="openRates()">Completar por ruta</button>}
+          @if(ready.length){<button class="button primary" (click)="includeReady()">Incluir {{ready.length}} con tarifa</button>}
+          @if(selectedCount){<button class="button subtle" (click)="clearFiltered()">Desmarcar filtrados</button>}
+        </div>
+      }
       @if (rateNote) {<p class="note" role="status">{{rateNote}}</p>}
       @if (compare) {
         <div class="comparison"><strong>Facturas posteriores en {{checked}} de {{suggested}} sugerencias</strong> · Cargos posteriores no previstos · {{missing}}. Coincidencias con provisiones registradas al corte · {{compared}}.
@@ -88,6 +87,12 @@
                 </select>
                 <small>{{c.source}}</small>
               </div>
+              @if(conflict(r,c)){<p class="warning">Hay más de un proveedor para este concepto. Revisa el cargo por separado.</p>}
+              @if(c.source==="Importe manual"){
+                <button class="button subtle" (click)="resetManual(r,c)">Restablecer importe</button>
+              } @else if(!c.priced && !c.amount && r.origin && r.destination && r.operation){
+                <button class="button subtle" (click)="openRates(r,c)">Ver tarifas de esta ruta</button>
+              }
               @if (c.amount && !available(c)){<p class="warning">Elige moneda y un importe positivo con hasta cuatro decimales.</p>}
             }
             @if (compare && c.later.length){<p class="evidence">Factura posterior · {{c.later.join(', ')}}</p>}
@@ -110,7 +115,7 @@
         }
       </div>
       } @else {<p class="empty" role="status">{{data.items.length?'No hay referencias para estos filtros.':'No hay referencias activas con SHIP DATE en este mes.'}}</p>}
-      <p class="foot">Totales de toda la selección. Se revisan 12 meses desde {{date(data.history_from)}}. Verifica el proveedor y el concepto antes de incluir cada cargo.</p>
+      <p class="foot">Los totales incluyen toda la selección. La acción en grupo abarca todas las páginas filtradas y excluye importes manuales y conceptos con varios proveedores.</p>
     }
   }
 </dialog>
