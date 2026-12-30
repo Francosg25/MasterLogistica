@@ -12,13 +12,20 @@
   @if (error) {<p class="alert" role="alert">{{error}}</p>}
   @if (preview; as data) {
     <div class="summary">
-      <div><small>Referencias · {{data.month.slice(0,7)}}</small><strong>{{data.items.length}}</strong></div>
-      <div><small>Cargos sugeridos</small><strong>{{suggested}}</strong></div>
-      <div><small>Cargos en USD · {{usdCount}}</small><strong>{{format(usd)}} USD</strong></div>
-      <div><small>Cargos en MXN · {{mxnCount}}</small><strong>{{format(mxn)}} MXN</strong></div>
+      <div><small>Referencias · {{data.month.slice(0,7)}}</small><strong>{{data.items.length}}</strong><small>{{withInvoice}} con factura identificada</small></div>
+      <div><small>Cargos sugeridos</small><strong>{{suggested}}</strong><small>{{withSuggestions}} {{withSuggestions === 1 ? "referencia" : "referencias"}}</small></div>
+      <div><small>Seleccionados USD · {{usdCount}}</small><strong>{{format(usd)}} USD</strong></div>
+      <div><small>Seleccionados MXN · {{mxnCount}}</small><strong>{{format(mxn)}} MXN</strong></div>
       <button class="button secondary" (click)="openRates()" [disabled]="busyRates" [attr.aria-expanded]="showRates">{{showRates?'Volver al detalle':'Tarifas'}}</button>
       <button class="button secondary" (click)="export()" [disabled]="!selectedCount"><app-icon name="download"/>Exportar selección</button>
     </div>
+    @if (!showRates) {
+      <div class="simulation-guide" role="status">
+        <strong>Simulación de cierre</strong>
+        <span>Revisa los cargos sin factura, confirma sus tarifas e incluye los que correspondan. Exportar guarda un escenario de prueba.</span>
+        @if (needsReview) {<small>{{needsReview}} referencias con incidencias o sin evidencia suficiente.</small>}
+      </div>
+    }
     @if (showRates) {
       <simulation-rates [catalog]="catalog" [canSave]="canSaveRates" [groups]="groups" [month]="data.month.slice(0,7)"
         [focusKey]="focusKey" (busyChange)="busyRates=$event" (applied)="applied($event)" />
@@ -35,7 +42,7 @@
       </div>
       @if (suggested||selectedCount||unpriced){
         <div class="batch">
-          <span>En los filtros actuales · <strong>{{unpriced}} sin precio</strong> · {{ready.length}} listos para incluir</span>
+          <span>En los filtros actuales · <strong>{{unpriced}} requieren tarifa</strong> · {{ready.length}} listos para incluir</span>
           @if(unpriced){<button class="button secondary" (click)="openRates()">Completar por ruta</button>}
           @if(ready.length){<button class="button primary" (click)="includeReady()">Incluir {{ready.length}} con tarifa</button>}
           @if(selectedCount){<button class="button subtle" (click)="clearFiltered()">Desmarcar filtrados</button>}

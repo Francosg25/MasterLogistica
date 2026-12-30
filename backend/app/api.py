@@ -730,15 +730,25 @@ def master_row_action(
     for uid in sorted({owner_id, *([destination.id] if destination else [])}):
         lock_sheet(session, uid)
     slots = sheet_slots(sheet_records(session, owner_id, lock=True))
-    if [row.id if row else None for row in slots] != data.snapshot:
-        raise HTTPException(
-            409, "La estructura del master cambió. Actualízalo y vuelve a intentar."
-        )
-    if data.row > len(slots):
-        if data.action == "insert":
-            return [row for row in slots if row]
-        raise HTTPException(422, "Selecciona una fila existente")
-    selected = slots[data.row : data.row + data.count]
+    if data.selected_ids is not None:
+        if data.action != "delete" or len(set(data.selected_ids)) != len(data.selected_ids):
+            raise HTTPException(422, "Selecciona filas distintas para eliminar")
+        ids = set(data.selected_ids)
+        selected = [row for row in slots if row and row.id in ids]
+        if len(selected) != len(ids):
+            raise HTTPException(
+                409, "Alguna fila cambió de master o ya fue eliminada. Actualiza la hoja."
+            )
+    else:
+        if [row.id if row else None for row in slots] != data.snapshot:
+            raise HTTPException(
+                409, "La estructura del master cambió. Actualízalo y vuelve a intentar."
+            )
+        if data.row > len(slots):
+            if data.action == "insert":
+                return [row for row in slots if row]
+            raise HTTPException(422, "Selecciona una fila existente")
+        selected = slots[data.row : data.row + data.count]
     actual = [row for row in selected if row]
     for row in actual:
         version_matches(row, data.versions.get(row.id))
@@ -832,7 +842,10 @@ def master_row_action(
             for row in actual:
                 row.status = "CANCELLED"
                 row.source_metadata = {**(row.source_metadata or {}), REMOVED: True}
-        del slots[data.row : data.row + len(selected)]
+        if data.selected_ids is not None:
+            slots = [row for row in slots if row is None or row.id not in ids]
+        else:
+            del slots[data.row : data.row + len(selected)]
     elif action == "restore":
         if not actual:
             raise HTTPException(422, "Selecciona una fila guardada")

@@ -241,6 +241,7 @@ export class MasterSheetComponent implements OnDestroy {
   switchMaster = output<string>();
   readonly structureAllowed = computed(() => this.canAppend() && this.naturalOrder() && !this.ordering().key &&
     !Object.keys(this.columnFilters()).length && !!this.layout());
+  readonly canDeleteRows = computed(() => this.canAppend() && !!this.layout());
   readonly cutRows = signal<{ ids: string[]; start: number; count: number } | null>(null);
   readonly rowMenuOpen = signal(false);
   readonly dragDestination = signal<Position | null>(null);
@@ -1686,16 +1687,32 @@ export class MasterSheetComponent implements OnDestroy {
     this.focus();
   }
   deleteSelectedRows() {
-    const {row,count}=this.rowRange();
-    if (window.confirm("¿Eliminar las filas seleccionadas del master? Las operaciones con movimientos financieros o referencias vinculadas están protegidas."))
+    this.toolsOpen.set(false);
+    if (!this.canDeleteRows() || this.saving() || !this.commit()) return;
+    const {row,count} = this.rowRange();
+    if (count > 1000) { this.warn("Selecciona hasta 1,000 filas por acción."); return; }
+    const records = this.rows().slice(row,row+count);
+    const saved = records.filter(r=>!this.isNew(r));
+    if (!saved.length && !records.some(r=>this.pendingDrafts()[r.id]) &&
+        (row >= this.orderedSlots().length || !this.structureAllowed())) {
+      this.notice.set("La fila está disponible para capturar. No hay una operación guardada que eliminar.");
+      this.focus();
+      return;
+    }
+    const label = count === 1 ? "la fila " + this.rowNumber(records[0], row) : count + " filas seleccionadas";
+    const reference = count === 1 && records[0] && !this.isNew(records[0]) && !("values" in records[0])
+      ? records[0].reference_raw : "";
+    if (window.confirm(`¿Eliminar ${label}${reference ? " · " + reference : ""}? Se eliminará toda la fila, incluidas las columnas ocultas. Las operaciones vinculadas a facturas, provisiones u otras referencias están protegidas. Si utilizas fórmulas personalizadas que apuntan a otras filas, revisa sus referencias después de eliminar.`))
       void this.rowAction("delete",row,count);
+    else this.focus();
   }
   restoreSelectedRows() {
     const {row,count}=this.rowRange();
     void this.rowAction("restore",row,count);
   }
   private async rowAction(action: RowAction, row: number, count: number, target?: number, targetOwner?: string) {
-    if (!this.structureAllowed() || this.saving() || !this.commit()) {
+    const byId = action === "delete" && !this.structureAllowed() && this.canDeleteRows();
+    if ((!this.structureAllowed() && !byId) || this.saving() || !this.commit()) {
       this.warn("Quita los filtros y el orden de columnas para modificar la estructura del master."); return;
     }
     if (this.dirtyCount()) {
@@ -1723,14 +1740,20 @@ export class MasterSheetComponent implements OnDestroy {
     try {
       const rows=await this.api.request<Shipment[]>(`/masters/${this.createOwner()}/row-actions`,"POST", {
         action, row, count, target, target_owner_id:targetOwner,
-        snapshot: all.map(r=>r?.id ?? null), versions,
+        snapshot: byId ? [] : all.map(r=>r?.id ?? null), versions,
+        ...(byId ? {selected_ids: Object.keys(versions)} : {}),
       });
       this.cutRows.set(null);
       this.history=[]; this.forward=[];
       this.drafts.set({});
-      this.rowsReplaced.emit(rows);
+      if (byId) {
+        // Keep the current search and sorting. The API returns the whole master,
+        // but only records already in the current view belong in the rendered list.
+        const updated = new Map(rows.map(r=>[r.id,r]));
+        this.rowsReplaced.emit(this.sourceRows().flatMap(r=>updated.has(r.id) ? [updated.get(r.id)!] : []));
+      } else this.rowsReplaced.emit(rows);
       transfer=action==="transfer" && !!targetOwner;
-      this.notice.set(action==="restore"?"SEC y Owner recuperados si estaban vacíos.":action==="delete"?"Filas eliminadas de la hoja.":action==="insert"?"Fila disponible para capturar.":"Filas movidas.");
+      this.notice.set(action==="restore"?"SEC y Owner recuperados si estaban vacíos.":action==="delete"?"Fila(s) eliminada(s) del master. El historial se conserva.":action==="insert"?"Fila disponible para capturar.":"Filas movidas.");
       afterNextRender(()=>{
         const position=action==="move" && target!==undefined? (target>row ? Math.min(target,all.length)-count:target):row;
         if (!transfer && this.rows().length) this.pick(Math.min(Math.max(0,position),this.rows().length-1),0);
@@ -2105,8 +2128,11 @@ export class MasterSheetComponent implements OnDestroy {
           throw new Error(
             this.saving() ? "Esta fila se está guardando. Espera la confirmación para editarla." : `${column.label}: celda de solo lectura.`,
           );
-        if (column.kind === "sequence" && cell.value.trim() && cell.value.trim() !== this.value(row, column))
-          throw new Error("No se permite asignar un SEC manualmente; puedes borrarlo.");
+        if (column.kind === "sequence" && cell.value.trim()) {
+          // A paste may include the already assigned SEC; it requires no update.
+          if (cell.value.trim() === this.value(row, column).trim()) continue;
+          throw new Error("No se permite asignar un SEC manualmente. Pulsa Esc para salir de la edición. Para eliminar la fila, selecciona su número a la izquierda y usa Ctrl+-.");
+        }
         const formula = cell.value.trim().startsWith("=") && this.ruleByKey().has(column.key);
         const value = formula ? cell.value.trim() : this.isNew(row) && !cell.value.trim() ? null : this.normalize(cell.value, column);
         const patch = touched.get(cell.row) ?? {};
@@ -2317,7 +2343,8 @@ export class MasterSheetComponent implements OnDestroy {
     if (event.target instanceof Element && event.target.closest("input,select,button")) return;
     event.preventDefault();
     if (this.saving() || !this.commit()) return;
-    const rowSelection = event instanceof KeyboardEvent && this.fullRows();
+    const bounds = this.selectionBounds();
+    const rowSelection = this.fullRows() && row >= bounds.top && row <= bounds.bottom;
     this.rowMenuOpen.set(rowSelection);
     if (!rowSelection) this.pick(row,col);
     this.showMenuAt(event);
@@ -2380,6 +2407,11 @@ export class MasterSheetComponent implements OnDestroy {
       return;
     }
     const key = event.key.toLowerCase();
+    if (command && key === "-" && this.canDeleteRows()) {
+      event.preventDefault();
+      this.deleteSelectedRows();
+      return;
+    }
     if (command && key === "x" && !this.readOnly()) {
       event.preventDefault();
       if (this.fullRows()) this.cutSelectedRows();

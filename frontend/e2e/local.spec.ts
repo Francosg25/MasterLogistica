@@ -1021,3 +1021,68 @@ test("enterprise Inicio queues match real SQLite balances and pending invoices",
   expect((await page.locator(".finance-status").allTextContents()).every(s=>s.trim().startsWith("Viva"))).toBe(true);
   expect(overview.live_provisions).toBeGreaterThanOrEqual(1);
 });
+
+test("delete row from a filtered master and cancel a provision without losing its history", async ({page}) => {
+  await page.goto("/");
+  const owners = await (await page.request.get("/api/v1/masters/owners")).json();
+  const owner = owners.find((o: any) => o.display_name === "MAG");
+  const refs = ["DELETE-UI-KEEP", "DELETE-UI-ROW", "DELETE-UI-PROVISION"];
+  const created: any[] = [];
+  for (const reference_raw of refs) {
+    const response = await page.request.post("/api/v1/shipments", {data: {
+      owner_id: owner.id, process_code: "RM", reference_year: 2026,
+      company_code: "MXG", operation_code: "SI", business_unit: "M01", reference_raw,
+    }});
+    expect(response.status()).toBe(201);
+    created.push(await response.json());
+  }
+  const nav = page.getByRole("navigation",{name:"Secciones"});
+  await nav.getByRole("button",{name:"Referencias",exact:true}).click();
+  await chooseOwner(page, owner.id);
+  const grid = page.getByRole("grid",{name:"Embarques del master"});
+  await page.getByLabel("Buscar referencia en el master").fill(refs[1]);
+  await page.getByRole("button",{name:"Buscar",exact:true}).click();
+  const cell = grid.locator('td[data-field="reference_raw"]').filter({hasText:refs[1]});
+  await expect(cell).toBeVisible();
+  await cell.click({button:"right"});
+  page.once("dialog", d=>d.accept());
+  const deleted = page.waitForResponse(r=>r.url().includes("/row-actions") && r.request().method()==="POST");
+  await page.getByRole("menuitem",{name:/Eliminar fila/}).click();
+  expect((await deleted).status()).toBe(200);
+  await expect(cell).toHaveCount(0);
+  expect((await page.request.get("/api/v1/shipments/"+created[1].id)).status()).toBe(404);
+  expect((await page.request.get("/api/v1/shipments/"+created[0].id)).status()).toBe(200);
+
+  const suppliers = await (await page.request.get("/api/v1/suppliers")).json();
+  const res = await page.request.post("/api/v1/finance/provisions", {data: {
+    shipment_id: created[2].id, supplier_id: suppliers.items[0].id, charge_code:"FREIGHT",
+    provision_date:"2026-10-25", amount:"300", extra_charges:"0", currency:"USD",
+  }});
+  expect(res.status()).toBe(201);
+  await nav.getByRole("button",{name:"Provisiones",exact:true}).click();
+  await page.getByLabel("Mes",{exact:true}).fill("2026-10");
+  await page.getByLabel("Buscar provisiones").fill(refs[2]);
+  await page.getByRole("button",{name:"Consultar",exact:true}).click();
+  const financeRow = page.locator(".finance-table tbody tr").filter({hasText:refs[2]});
+  await expect(financeRow).toContainText("Viva");
+  await financeRow.getByRole("button",{name:/Eliminar provisión/}).click();
+  const form = page.getByRole("region",{name:"Eliminar provisión"});
+  await expect(form).toContainText("300.00 USD");
+  await form.getByRole("button",{name:"Volver",exact:true}).click();
+  await expect(financeRow).toContainText("Viva");
+  await financeRow.getByRole("button",{name:/Eliminar provisión/}).click();
+  await page.getByLabel("Motivo de cancelación").fill("Duplicada en prueba");
+  await page.screenshot({path:"test-results/local/provision-cancel.png"});
+  await page.getByRole("button",{name:"Confirmar eliminación",exact:true}).click();
+  await expect(financeRow).toHaveCount(0);
+  const saved = await (await page.request.get("/api/v1/finance/balances?month=2026-10-01&q="+refs[2])).json();
+  expect(saved.total).toBe(0);
+  await page.locator('select[formcontrolname="status"]').selectOption("CANCELLED");
+  await page.getByRole("button",{name:"Consultar",exact:true}).click();
+  await expect(financeRow).toContainText("Cancelada");
+  await expect(financeRow).toContainText("Duplicada en prueba");
+  await expect(financeRow.getByRole("button",{name:/Eliminar provisión/})).toHaveCount(0);
+  const archived = await (await page.request.get("/api/v1/finance/balances?month=2026-10-01&status=CANCELLED&q="+refs[2])).json();
+  expect(Number(archived.items[0].closing_amount)).toBe(0);
+  expect(Number(archived.items[0].adjustment_amount)).toBe(-300);
+});

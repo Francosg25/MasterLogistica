@@ -1,4 +1,4 @@
-<section class="finance-workspace" [class.finance-reporting]="reportOpen()" [class.invoice-workspace]="section === 'invoices'" [class.finance-capture]="formOpen() || importOpen() || cancelTarget()">
+<section class="finance-workspace" [class.finance-reporting]="reportOpen()" [class.invoice-workspace]="section === 'invoices'" [class.finance-capture]="formOpen() || importOpen() || cancelTarget() || provisionCancelTarget()">
   @if (!importOpen()) {
   <div class="workspace-heading finance-heading">
     <div>
@@ -9,16 +9,18 @@
         <p class="hint">El saldo pendiente pasa al siguiente mes.</p>
       }
     </div>
+    @if (!provisionCancelTarget()) {
     <div class="finance-buttons">
       @if (invoiceSelection) {
         <button type="button" class="button subtle" (click)="invoiceSelectionCleared.emit()">Ver listado de facturas</button>
         <button type="button" class="button secondary" (click)="navigated.emit(invoiceSelection.returnTo === 'home' ? 'home' : 'analytics')">{{ invoiceSelection.returnTo === 'home' ? 'Volver a Inicio' : 'Volver a métricas' }}</button>
       }
       @if (section === 'provisions' && !reportOpen() && canReadInvoices && !demo) {
-        <button type="button" class="button secondary" (click)="simulatorOpen.set(true)" [disabled]="busy() || formOpen()"><app-icon name="target" />Simular provisiones</button>
+        <button type="button" class="button primary" (click)="monthlyOpen.set(true)" [disabled]="busy() || formOpen()"><app-icon name="calendar" />Preparar cierre</button>
+        <button type="button" class="button subtle" (click)="simulatorOpen.set(true)" [disabled]="busy() || formOpen()"><app-icon name="target" />Simular provisiones</button>
       }
       @if (canWrite && section === 'provisions' && !reportOpen()) {
-        <button class="button primary" (click)="openForm()" [disabled]="busy() || formOpen()"><app-icon name="plus" />Nueva provisión</button>
+        <button class="button secondary" (click)="openForm()" [disabled]="busy() || formOpen()"><app-icon name="plus" />Nueva provisión</button>
         <button class="button secondary" (click)="provisionImportOpen.set(true)" [disabled]="busy() || formOpen()"><app-icon name="upload" />Importar provisiones</button>
       }
       @if (canWrite && section === 'invoices' && !reportOpen()) {
@@ -37,10 +39,15 @@
         }
       }
     </div>
+    }
   </div>
   }
   @if (section === 'invoices' && importOpen()) {
     <invoice-import [suppliers]="suppliers" [companies]="catalogs.company_codes" [month]="invoiceEndMonth" (working)="busy.set($event)" (closed)="importOpen.set(false)" (imported)="invoiceImported($event)" />
+  }
+  @if (monthlyOpen()) {
+    <monthly-close [initialMonth]="month.slice(0,7)" [suppliers]="suppliers" [canWrite]="canWrite"
+      (closed)="monthlyOpen.set(false)" (saved)="provisionsImported($event)" />
   }
   @if (simulatorOpen()) {
     <provision-simulator [canSaveRates]="canWrite" [initialMonth]="month.slice(0,7)" [suppliers]="suppliers" (closed)="simulatorOpen.set(false)" />
@@ -137,7 +144,7 @@
       </select></label>
       <label
         >Estado<select formControlName="status">
-          <option value="">Todos</option>
+          <option value="">{{ section === "provisions" ? "Sin canceladas" : "Todos" }}</option>
           @for (
             code of section === "provisions"
               ? ["OPEN", "PARTIALLY_MATCHED", "CLOSED", "DRAFT", "CANCELLED"]
@@ -194,7 +201,7 @@
       }
     }
   </form>
-  @if (!reportOpen() && section === "provisions" && totals().length) {
+  @if (!reportOpen() && section === "provisions" && totals().length && !provisionCancelTarget()) {
     <div class="finance-summary balance-strip">
       <span class="balance-caption">Saldo pendiente</span>
       @for (total of totals(); track total.currency) {
@@ -431,6 +438,31 @@
       }
     </section>
   }
+  @if (provisionCancelTarget(); as provision) {
+    <section class="finance-entry provision-cancel-entry" aria-label="Eliminar provisión">
+      <h2>Eliminar provisión</h2>
+      <p><strong>{{ provision.reference }}</strong> · {{ provision.supplier_name }} · {{ conceptLabel(provision.charge_code) }}</p>
+      <div class="provision-cancel-amount">
+        <span>Importe original</span><strong>{{ money(provision.total_amount) }} {{ provision.currency }}</strong>
+        <span>Saldo después de cancelar</span><strong>0.00 {{ provision.currency }}</strong>
+      </div>
+      <p class="hint">Se cancelará la provisión en el mes elegido. No se borrarán facturas ni el historial de movimientos.</p>
+      <form [formGroup]="cancelForm" (ngSubmit)="cancelProvision()">
+        <fieldset [disabled]="busy()">
+          <div class="finance-form-grid">
+            <label>Mes de cancelación<input type="month" formControlName="period_month" [min]="provision.month_accrued.slice(0,7)" required /></label>
+            <label class="wide">Motivo de cancelación<input formControlName="reason" minlength="3" maxlength="1000" placeholder="Ej. Provisión duplicada" required /></label>
+          </div>
+          <div class="finance-buttons">
+            <button type="button" class="button secondary" (click)="provisionCancelTarget.set(null)">Volver</button>
+            <button type="submit" class="button provision-delete-confirm" [disabled]="cancelForm.invalid || cancelForm.controls.reason.value.trim().length < 3 || cancelForm.controls.period_month.value < provision.month_accrued.slice(0,7)">
+              <app-icon name="trash" />Confirmar eliminación
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    </section>
+  }
   @if (cancelTarget(); as invoice) {
     <section class="finance-entry" aria-label="Cancelar factura">
       <h2>Cancelar {{ invoice.invoice_number }}</h2>
@@ -486,7 +518,7 @@
       <h2>No hay movimientos para esta consulta</h2>
       <p>{{ invoiceSelection ? 'Cambia los filtros para ajustar la consulta.' : 'Cambia los filtros o registra el primer movimiento.' }}</p>
     </div>
-  } @else if ((total() || hasColumnFilters()) && !formOpen() && !cancelTarget()) {
+  } @else if ((total() || hasColumnFilters()) && !formOpen() && !cancelTarget() && !provisionCancelTarget()) {
     @let sortDisabled = busy() || reportOpen();
     @if (hasColumnFilters() && !reportOpen() && !invoiceSelection) {
       <div class="finance-column-actions">
@@ -557,6 +589,16 @@
                     [class.settled]="row.status === 'CLOSED'"
                     >{{ labels[row.status] }}</span
                   >
+                  @if (row.cancellation_reason) {
+                    <small class="provision-cancel-reason" [title]="row.cancellation_reason">{{ row.cancellation_reason }} · {{ row.cancellation_month?.slice(0,7) }}</small>
+                  }
+                  @if (canWrite && row.can_cancel) {
+                    <button type="button" class="button subtle provision-delete-action" [disabled]="busy() || loading()"
+                      [attr.aria-label]="'Eliminar provisión ' + row.reference + ' · Línea ' + row.line_no"
+                      title="Cancelar esta provisión sin borrar el historial" (click)="startCancelProvision(row)">
+                      <app-icon name="trash" />Eliminar
+                    </button>
+                  }
                 </td>
               </tr>
             }

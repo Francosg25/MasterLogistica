@@ -65,6 +65,7 @@ export class ProvisionSimulatorComponent {
   usdCount=0; mxnCount=0;
   get selectedCount(){return this.usdCount+this.mxnCount;}
   usd=0n; mxn=0n; suggested=0; checked=0; missing=0; compared=0;
+  withInvoice=0; withSuggestions=0; needsReview=0;
   showRates=false; rateNote=""; compare=false;
   addSupplier=""; addConcept="FREIGHT"; addError="";
   ngOnInit(){this.month=this.initialMonth; void this.run();}
@@ -91,6 +92,9 @@ export class ProvisionSimulatorComponent {
       this.owners=[...new Set(data.items.map(x=>x.owner))].sort();
       this.companies=[...new Set(data.items.map(x=>x.company).filter(Boolean))].sort();
       for(const row of data.items){
+        if(row.charges.some(c=>c.invoices.length))this.withInvoice++;
+        if(row.charges.some(open))this.withSuggestions++;
+        if(row.issue||!row.charges.length)this.needsReview++;
         this.missing+=row.missed.length;
         for(const c of row.charges){
           if(c.matches && c.registered.some(x=>!x.draft))this.compared++;
@@ -102,7 +106,7 @@ export class ProvisionSimulatorComponent {
     }catch(e){if(!this.controller.signal.aborted)this.error=e instanceof Error?e.message:"No se pudo simular el mes.";}
     finally{this.loading=false;this.cd.markForCheck();}
   }
-  private resetTotals(){this.usdCount=this.mxnCount=this.suggested=this.checked=this.missing=this.compared=0;this.usd=this.mxn=0n;}
+  private resetTotals(){this.usdCount=this.mxnCount=this.suggested=this.checked=this.missing=this.compared=this.withInvoice=this.withSuggestions=this.needsReview=0;this.usd=this.mxn=0n;}
   pending(r:Entry){return r.charges.filter(open);}
   private order(r:Entry){return this.pending(r).length?0:r.issue||!r.charges.length?1:2;}
   state(r:Entry){

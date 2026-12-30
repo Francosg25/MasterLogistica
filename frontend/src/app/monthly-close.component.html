@@ -1,0 +1,167 @@
+<dialog #modal aria-labelledby="close-title" (cancel)="$event.preventDefault();exit()">
+  <div class="surface" [attr.aria-busy]="busy">
+    <header [attr.inert]="current?'':null">
+      <span class="symbol"><app-icon name="calendar"/></span>
+      <div class="fill"><h2 id="close-title">Cierre de provisiones</h2>
+        <small>{{data?.locked ? 'Periodo cerrado · Solo consulta' : 'Vista previa · Los cambios se guardan al registrar'}}</small>
+      </div>
+      <input type="month" aria-label="Mes del cierre" [disabled]="busy || confirming" [value]="month" (change)="changeMonth(period.value);period.value=month" #period>
+      <button class="plain" [disabled]="busy || confirming" (click)="calculate()" title="Volver a calcular" aria-label="Volver a calcular"><app-icon name="refresh"/></button>
+      <button class="plain" [disabled]="busy" (click)="exit()" aria-label="Cerrar"><app-icon name="close"/></button>
+    </header>
+    @if (busy){<div role="status" class="loading">Procesando el cierre…</div>}
+    @if(error){<p role="alert" class="alert">{{error}} <button (click)="error=''" aria-label="Ocultar error">×</button></p>}
+    @if(notice){<p role="status" class="success">{{notice}}</p>}
+    @if(discarding){
+      <div class="ask"><h3>¿Salir del cierre?</h3><p>Los archivos y ajustes de esta vista son temporales. Las provisiones ya registradas se conservan.</p>
+      <button (click)="discarding=false">Volver</button> <button class="accent" (click)="exit()">Salir</button></div>
+    } @else if(data; as p){
+      @if(confirming){
+        <div class="ask"><span class="symbol"><app-icon name="check"/></span>
+          <h3>Registrar {{p.ready}} provisiones</h3>
+          <p>Se aprobarán las altas listas de {{month}} y se aplicarán las facturas vinculadas. El saldo nuevo será de <b>{{format(p.added)}} USD</b>.</p>
+          <p>Se incluyen todas las filas listas, incluso las ocultas por filtros. Las excluidas y las que necesitan revisión quedan fuera. El mes seguirá abierto.</p>
+          <button [disabled]="busy" (click)="confirming=false">Volver</button> <button class="accent" [disabled]="busy" (click)="book()">Confirmar registro</button>
+        </div>
+      } @else {
+      <div class="summary" [attr.inert]="current?'':null">
+        <div class="lead"><small>{{p.missing?'Saldo parcial':'Saldo previsto'}} · USD</small><strong>{{format(p.total)}}</strong></div>
+        <button (click)="select('booked')"><small>Saldo registrado</small><strong>{{format(p.carried)}}</strong></button>
+        <button (click)="select('ready')"><small>Altas pendientes · {{p.ready}}</small><strong>+ {{format(p.added)}}</strong></button>
+        <button class="attention" [class.clear]="!p.review" (click)="select('review')"><small>Por revisar</small><strong>{{p.review}} <app-icon name="arrow"/></strong></button>
+      </div>
+      <div class="config" [attr.inert]="current?'':null">
+        <label class="rate">MXN por USD <input inputmode="decimal" [disabled]="busy" placeholder="Tipo de cambio" [ngModel]="fx" (ngModelChange)="fx=$event;dirty=true" (keydown.enter)="calculate()"></label>
+        @if(dirty){<button class="accent" (click)="calculate()" [disabled]="busy">Recalcular</button>}
+        <input type="file" accept=".xlsx" hidden #alloc (change)="upload('weights',alloc)">
+        <button [class.em]="hasUnassigned" [disabled]="busy" (click)="alloc.click()"><app-icon [name]="weights['I']?'check':'upload'"/>{{weights['I']?'Porcentajes cargados':'Cargar porcentajes'}}</button>
+        <input type="file" accept=".xlsx" hidden #work (change)="upload('working',work)">
+        <button [disabled]="busy" (click)="work.click()"><app-icon [name]="working.length?'check':'upload'"/>HT MASTER {{working.length || '· opcional'}}</button>
+        @if(batchCount && !p.locked){
+          <button class="em" (click)="select(tab==='services'?'review':'services')" [disabled]="busy || dirty"><app-icon name="changes"/>{{tab==='services'?'Volver a las filas':'Completar servicios · '+batchCount}}</button>
+        }
+        <button class="plain info" (click)="setup=!setup" [attr.aria-expanded]="setup"><app-icon name="help"/>Cómo funciona</button>
+      </div>
+      @if(setup){
+        <div class="help">
+          <p>El mes se calcula con las fechas de embarque de los masters. En el master configurado para operaciones marítimas se usa la entrega. La vista incluye saldos anteriores y descuenta las facturas vinculadas por empresa, referencia, proveedor y servicio.</p>
+          <p>Para repartir M00, selecciona Accounting Freights Alloc del mismo mes y año. El nombre de la hoja identifica el mes. HT MASTER aporta cuentas, importes de trabajo y tipo de cambio. Verifica que el periodo sea correcto.</p>
+          <p>Abre una referencia para completar datos o excluirla de esta sesión. Los saldos registrados se consultan en Provisiones. El Excel incluye todas las filas del cierre, sin limitarse al filtro de pantalla.</p>
+          @if(working.length){<button (click)="working=[];calculate()" [disabled]="busy">Quitar HT MASTER y conservar tipo de cambio</button>}
+          @if(weights['I']){<button (click)="weights={};calculate()" [disabled]="busy">Quitar porcentajes</button>}
+        </div>
+      }
+      @if(p.missing || p.unused || dirty){
+        <div class="hintline">
+          @if(dirty){Vuelve a calcular para actualizar los importes. }
+          @if(p.missing){Hay {{p.missing}} saldos sin convertir fuera del total. }
+          @if(p.unused){Hay {{p.unused}} filas de HT MASTER sin vincular a nuevas altas.}
+        </div>
+      }
+      @if(sourceCount && tab==='review'){
+        <div class="tip">Abre una referencia para completar el proveedor, servicio y cuenta de varias filas similares.</div>
+      }
+      <nav aria-label="Secciones del cierre" [attr.inert]="current?'':null">
+        <button [class.on]="tab==='all'" (click)="select('all')">Todas <span>{{p.rows.length}}</span></button>
+        <button [class.on]="tab==='review'" (click)="select('review')">Por revisar <span>{{p.review}}</span></button>
+        <button [class.on]="tab==='ready'" (click)="select('ready')">Listas <span>{{p.ready}}</span></button>
+        <button [class.on]="tab==='booked'" (click)="select('booked')">Registradas</button>
+        <button [class.on]="tab==='groups'" (click)="select('groups')">Distribución BU</button>
+        @if(tab!=='groups' && tab!=='services'){
+          <label class="switch"><input type="checkbox" [(ngModel)]="onlyShared" (change)="filter()">Solo M00</label>
+          <input aria-label="Buscar en el cierre" type="search" placeholder="Referencia, folio o cuenta" [(ngModel)]="query" (ngModelChange)="filter()">
+        }
+      </nav>
+      @if(tab==='services'){
+        <div class="groups services">
+          <h3>Completar servicios por grupo</h3>
+          <p>Elige el servicio una vez por empresa, proveedor, operación y cuenta. Los grupos sin elegir seguirán pendientes.</p>
+          <section><table><thead><tr><th>Proveedor</th><th>Empresa</th><th>Tipo</th><th>Cuenta</th><th>Filas</th><th>Servicio</th></tr></thead>
+            <tbody>@for(b of batches;track $index){
+              <tr><td>{{b.sample.supplier}}</td><td>{{b.sample.company}}</td><td>{{b.sample.operation}}</td><td>{{b.sample.account}}</td><td>{{b.lines.length}}</td>
+              <td><select [attr.aria-label]="'Servicio de '+b.sample.supplier+' '+b.sample.account+' '+b.sample.operation" [(ngModel)]="b.concept">
+                <option value="">Pendiente</option>
+                @for(c of keys(concepts);track c){<option [value]="c">{{concepts[c]}}</option>}
+              </select></td></tr>
+            }</tbody>
+          </table></section>
+        </div>
+      } @else if(tab==='groups'){
+        <div class="groups">
+          <p>Las líneas M00 listas se asignan completas por empresa, cuenta y flujo. La diferencia muestra cuánto se aparta cada BU de su meta.</p>
+          @for(g of p.groups;track $index){
+            <section><h3>{{g.batch ? "Al registrar" : "Propuesta"}} · {{g.company}} · {{g.account}} · {{g.flow==='I'?'Importación':'Exportación'}} <small>{{g.count}} filas · {{format(g.total)}} USD</small></h3>
+              <table><thead><tr><th>BU</th><th>Porcentaje</th><th>Meta USD</th><th>Asignado USD</th><th>Diferencia</th></tr></thead>
+              <tbody>@for(u of g.units;track u.unit){
+                <tr><td><b>{{u.unit}}</b></td><td><meter min="0" max="100" [value]="+u.percent"></meter> {{percent(u.percent)}} %</td>
+                <td>{{format(u.target)}}</td><td>{{format(u.actual)}}</td><td>{{format(u.difference)}}</td></tr>
+              }</tbody></table>
+            </section>
+          } @empty {<div class="empty"><h3>Sin nuevas líneas M00 listas</h3><p>Comprueba los porcentajes y completa las filas pendientes.</p>
+            <button (click)="onlyShared=true;query='';select('review')">Ver pendientes de M00</button></div>}
+        </div>
+      } @else {
+        <div class="scroll" [attr.inert]="current?'':null">
+          <table><thead><tr><th>Referencia</th><th>Proveedor y servicio</th><th>Cuenta · BU</th><th>Base USD</th><th>Facturado USD</th><th>Saldo USD</th><th>Estado</th></tr></thead>
+          <tbody>@for(r of visible;track r.key){
+            <tr (click)="open(r)" [class.active]="current?.key===r.key">
+              <td><button class="link" [disabled]="busy">{{r.reference || 'Sin referencia'}}</button><small>{{r.owner}} · {{r.company}} · {{r.unlinked?"Fila "+r.work_row:date(r.date)}}</small></td>
+              <td>{{r.supplier || 'Sin proveedor'}}<small>{{r.concept ? concepts[r.concept] || r.concept : 'Elegir servicio'}} · {{r.operation}}</small></td>
+              <td>{{r.account || 'Sin cuenta'}}<small [class.yellow]="r.original==='M00'">{{r.original || 'Sin BU'}}{{r.unit!==r.original?' → '+r.unit:''}}</small></td>
+              <td>{{format(r.usd)}}</td><td>{{format(r.billed)}}</td>
+              <td><b>{{r.state==='excluded'?'—':format(r.balance)}}</b></td>
+              <td><span class="status" [class]="r.reason && r.state==='booked'?'review':r.state" [title]="r.reason">{{r.reason && r.state==='booked'?'Revisar':labels[r.state]}}</span></td>
+            </tr>
+          }</tbody></table>
+          @if(!filtered.length){<div class="empty"><app-icon name="grid"/><h3>{{p.rows.length?'Sin filas en esta vista':'Sin movimientos para este mes'}}</h3>
+            @if(p.rows.length){<button (click)="onlyShared=false;query='';select('all')">Ver todas las filas</button>}
+            @else{<p>Revisa el periodo y las fechas de los masters.</p>}</div>}
+        </div>
+      }
+      <footer [attr.inert]="current?'':null">
+        @if(tab!=='groups' && tab!=='services'){<small>{{filtered.length}} filas · {{page+1}} de {{last}}</small>
+        <button (click)="page=page-1" [disabled]="!page">Anterior</button><button (click)="page=page+1" [disabled]="page+1>=last">Siguiente</button>}
+        <span class="fill"></span>
+        @if(tab==='services'){
+          <button (click)="select('review')">Volver</button>
+          <button class="accent" (click)="completeServices()" [disabled]="!batched || busy || dirty">Aplicar a {{batched}} {{batched===1?"fila":"filas"}} y recalcular</button>
+        } @else {
+        <button (click)="download()" [disabled]="busy || dirty || !p.rows.length"><app-icon name="download"/>Exportar Excel</button>
+        @if(canWrite && !p.locked){<button class="accent" (click)="confirming=true" [disabled]="busy || dirty || !p.ready">Registrar listas · {{p.ready}} <app-icon name="arrow"/></button>}
+        }
+      </footer>
+      @if(current;as r){
+        <div class="veil" (click)="current=null"></div>
+        <aside aria-label="Detalle de la referencia" role="region">
+          <div class="top"><small>{{r.company}} · {{r.owner}} · {{r.operation}}</small><button aria-label="Cerrar detalle" (click)="current=null" class="plain"><app-icon name="close"/></button></div>
+          <h3>{{r.reference || 'Sin referencia'}}</h3>
+          <p>{{r.source}} · {{date(r.date)}} @if(r.work_row){ · HT MASTER {{r.work_row}}}</p>
+          <dl><dt>Importe de origen</dt><dd>{{format(r.amount)}} {{r.currency}}</dd>@if(r.extra && +r.extra){<dt>Cargos extra</dt><dd>{{r.extra}} {{r.currency}}</dd>}<dt>Base en USD</dt><dd>{{format(r.usd)}}</dd>
+          <dt>Aplicado en USD</dt><dd>{{format(r.billed)}}</dd><dt>Saldo en USD</dt><dd>{{format(r.balance)}}</dd></dl>
+          @if(r.master_unit && r.master_unit!==r.original){<p>BU del master · {{r.master_unit}}<br>BU de trabajo · {{r.original}}</p>}
+          @if(r.invoices.length){<p>Facturas · {{r.invoices.join(', ')}}</p>}
+          @if(r.reason){<p class="hintline">{{r.reason}}</p>}
+          @if(error){<p class="alert">{{error}}</p>}
+          @if(r.state!=='booked' && !r.unlinked && !p.locked){
+            <label>Proveedor<select [(ngModel)]="draft.supplier_id"><option value="">Selecciona el proveedor</option>
+              @for(s of supplierList;track s.id){<option [value]="s.id">{{s.legal_name}}</option>}
+            </select></label>
+            <div class="pair"><label>Servicio<select [(ngModel)]="draft.concept"><option value="">Elegir</option>
+              @for(c of keys(concepts);track c){<option [value]="c">{{concepts[c]}}</option>}
+            </select></label>
+            <label>Cuenta<input inputmode="numeric" [(ngModel)]="draft.account" maxlength="40"></label></div>
+            @if(peers(r).length && !draft.exclude){
+            <label class="switch"><input type="checkbox" [(ngModel)]="bulk">Completar los datos faltantes de otras {{peers(r).length}} filas de la misma empresa, transportista y operación.</label>}
+            <label>Ajustar base en USD · opcional<input inputmode="decimal" [(ngModel)]="draft.amount" placeholder="Mantener el importe"></label>
+            <label class="switch"><input type="checkbox" [(ngModel)]="draft.exclude">Excluir de esta vista de cierre</label>
+            <label>Motivo del ajuste o exclusión<input [(ngModel)]="draft.note" maxlength="240"></label>
+            <div class="top"><button [disabled]="busy" (click)="restore(r.key)">Restablecer</button><button class="accent" (click)="apply()" [disabled]="busy">Aplicar y recalcular</button></div>
+          } @else {
+            <p>{{r.supplier}} · {{r.concept || 'Sin concepto'}}</p><p>{{r.account || 'Sin cuenta'}} · {{r.unit}}</p><p>{{r.note}}</p>
+          }
+        </aside>
+      }
+      }
+    }
+  </div>
+</dialog>

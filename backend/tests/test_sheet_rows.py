@@ -159,3 +159,28 @@ def test_provision_blocks_archival_and_transfer(local_master):
     assert response.status_code == 201, response.text
     assert action(client, row["owner_id"], "delete", 0).status_code == 409
     assert client.get("/api/v1/shipments/" + row["id"]).status_code == 200
+
+
+def test_delete_filtered_rows_by_identity_is_atomic(local_master):
+    _, _, client = local_master
+    rows = [create(client, reference_raw=f"DELETE-TEST-{i}") for i in range(4)]
+    owner = rows[0]["owner_id"]
+    path = f"/api/v1/masters/{owner}/row-actions"
+    selected = [rows[0], rows[2]]
+    data = {
+        "action": "delete",
+        "row": 0,
+        "snapshot": [],
+        "selected_ids": [row["id"] for row in selected],
+        "versions": {row["id"]: row["row_version"] for row in selected},
+    }
+    data["versions"][rows[2]["id"]] = 999
+    assert client.post(path, json=data).status_code == 409
+    assert len(sheet(client, owner)) == 4
+    data["versions"][rows[2]["id"]] = rows[2]["row_version"]
+    result = client.post(path, json=data)
+    assert result.status_code == 200, result.text
+    assert {row["id"] for row in result.json()} == {rows[1]["id"], rows[3]["id"]}
+    assert [row["sheet_position"] for row in result.json()] == [1, 2]
+    assert client.post(path, json=data).status_code == 409
+    assert len(sheet(client, owner)) == 2

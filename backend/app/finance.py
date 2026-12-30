@@ -29,7 +29,13 @@ from sqlalchemy.sql.selectable import SelectBase
 from app.analysts import MASTER_ANALYST_CODES
 from app.api import DB, Actor, Limit, Offset, open_period, supplier_valid, version_matches
 from app.auth import current_user
-from app.finance_schemas import CancelInvoice, InvoiceCreate, ReconcileCommand, VersionCommand
+from app.finance_schemas import (
+    CancelInvoice,
+    CancelProvision,
+    InvoiceCreate,
+    ReconcileCommand,
+    VersionCommand,
+)
 from app.locking import lock_rows
 from app.master_layouts import layout_code, master_changes
 from app.models import (
@@ -850,6 +856,79 @@ def approve(
     return row
 
 
+@router.post("/provisions/{provision_id}/cancel", response_model=ProvisionRead)
+def cancel_provision(
+    provision_id: UUID, data: CancelProvision, session: DB, user: FinanceWriter, request: Request
+):
+    row = session.get(Provision, provision_id)
+    if row is None:
+        raise HTTPException(404, "Provisión no encontrada")
+    if data.period_month < row.month_accrued:
+        raise HTTPException(422, "La cancelación no puede ser anterior al mes de la provisión")
+    ensure_period(session, user, request, data.period_month)
+    # Do not rewrite a later closed accounting period by backdating a cancellation.
+    if session.scalar(
+        select(AccountingPeriod.period_month)
+        .where(
+            AccountingPeriod.period_month >= data.period_month,
+            AccountingPeriod.status == "CLOSED",
+        )
+        .limit(1)
+    ):
+        raise HTTPException(
+            409, "Hay un periodo cerrado posterior. Usa un mes abierto después del cierre."
+        )
+    # Serialize with invoice matching, approvals and reversals for this reference.
+    lock_shipments(session, [row.shipment_id])
+    row = session.scalar(
+        lock_rows(
+            select(Provision).where(Provision.id == provision_id), Provision
+        ).execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise HTTPException(404, "Provisión no encontrada")
+    version_matches(row, data.expected_version)
+    if row.status not in {"OPEN", "DRAFT"} or session.scalar(
+        select(Allocation.id).where(Allocation.provision_id == row.id).limit(1)
+    ):
+        raise HTTPException(
+            409, "Solo se pueden cancelar provisiones sin aplicaciones ni movimientos de factura."
+        )
+    balance = (row.total_amount or ZERO) if row.status == "OPEN" else ZERO
+    before = {
+        "status": row.status,
+        "total_amount": row.total_amount,
+        "currency": row.currency,
+        "month_accrued": row.month_accrued,
+        "balance": balance,
+    }
+    row.status = "CANCELLED"
+    row.terminal_at = datetime.now(UTC)
+    row.terminal_period = data.period_month
+    row.terminal_by_id = user.id
+    row.terminal_reason = data.reason
+    audit_event(
+        session,
+        request,
+        user,
+        "PROVISION_CANCELLED",
+        shipment_id=row.shipment_id,
+        provision_id=row.id,
+        before=before,
+        after={
+            **before,
+            "status": "CANCELLED",
+            "period_month": data.period_month,
+            "reason": data.reason,
+            "adjustment_amount": -balance,
+            "balance": ZERO,
+        },
+    )
+    commit(session)
+    session.refresh(row)
+    return row
+
+
 @router.post("/invoices", status_code=201)
 def create_invoice(data: InvoiceCreate, session: DB, user: FinanceWriter, request: Request):
     return register_invoice(data, session, user, request)
@@ -1310,6 +1389,10 @@ def balance_rows(
             User.display_name,
             func.coalesce(sums.c.prior, 0),
             func.coalesce(sums.c.movement, 0),
+            case(
+                (select(Allocation.id).where(Allocation.provision_id == Provision.id).exists(), 1),
+                else_=0,
+            ),
         )
         .join(Shipment, Shipment.id == Provision.shipment_id)
         .join(Supplier, Supplier.id == Provision.supplier_id)
@@ -1342,16 +1425,21 @@ def balance_rows(
     if charge_code:
         statement = statement.where(Provision.charge_code == charge_code)
     result = []
-    for p, s, supplier, supplier_group, owner, prior, movement in session.execute(
+    for p, s, supplier, supplier_group, owner, prior, movement, has_movements in session.execute(
         statement.order_by(Provision.month_accrued, Shipment.reference_raw, Provision.id)
     ):
         total = p.total_amount or ZERO
-        draft = p.status == "DRAFT"
-        # Legacy cancellations are excluded from live balances starting in their terminal period.
         cancelled = p.status == "CANCELLED" and p.terminal_period and p.terminal_period <= month
+        draft = p.status == "DRAFT" or (p.status == "CANCELLED" and p.approved_at is None)
+        # A cancellation is an adjustment in its own month, not a recurring expense.
+        # A cancelled draft was never approved and never contributes to the balance.
         opening = total - prior if p.month_accrued < month and not draft else ZERO
         new = total if p.month_accrued == month and not draft else ZERO
-        adjustment = -(opening + new - movement) if cancelled else ZERO
+        if cancelled and p.terminal_period < month:
+            opening = ZERO
+        adjustment = (
+            -(opening + new - movement) if cancelled and p.terminal_period == month else ZERO
+        )
         closing = opening + new + adjustment - movement
         result.append(
             dict(
@@ -1378,12 +1466,15 @@ def balance_rows(
                 released_amount=movement,
                 adjustment_amount=adjustment,
                 closing_amount=closing,
-                status="DRAFT"
-                if draft
-                else "CANCELLED"
+                status="CANCELLED"
                 if cancelled
+                else "DRAFT"
+                if draft
                 else provision_state(total, prior + movement),
                 current_status=p.status,
+                can_cancel=p.status in {"OPEN", "DRAFT"} and not has_movements,
+                cancellation_reason=p.terminal_reason if cancelled else None,
+                cancellation_month=p.terminal_period if cancelled else None,
             )
         )
     return result
@@ -1435,6 +1526,9 @@ def balance_list(session, user, query, columns=None):
     )
     if query.status:
         rows = [row for row in rows if row["status"] == query.status]
+    else:
+        # Use the status at the requested cutoff. Reports still include the reversal.
+        rows = [row for row in rows if row["status"] != "CANCELLED"]
     if columns:
         filters = {
             key: set(values)

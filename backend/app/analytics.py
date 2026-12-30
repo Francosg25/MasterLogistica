@@ -344,7 +344,10 @@ def provision_balance(session, user, end, currency, scope, company, units):
             Provision.month_accrued <= end,
             Provision.status != "DRAFT",
             *scope,
-            or_(Provision.status != "CANCELLED", Provision.terminal_period > end),
+            or_(
+                Provision.status != "CANCELLED",
+                (Provision.terminal_period > end) & Provision.approved_at.is_not(None),
+            ),
         ),
         user,
     )

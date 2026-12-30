@@ -62,6 +62,9 @@
         @if (!readOnly()) { <button type="button" (click)="openFind(true)">Buscar y reemplazar <kbd>Ctrl+H</kbd></button> }
         <button type="button" (click)="openGoTo()">Ir a celda <kbd>Ctrl+G</kbd></button>
         <button type="button" (click)="sortActiveColumn()" [disabled]="saving()">Ordenar la columna seleccionada</button>
+        @if (canDeleteRows()) {
+          <button type="button" class="row-delete-action" (click)="deleteSelectedRows()" [disabled]="saving()"><app-icon name="trash" />Eliminar fila <kbd>Ctrl+-</kbd></button>
+        }
         <button type="button" (click)="selectSheet()">Seleccionar toda la hoja <kbd>Ctrl+A</kbd></button>
         @if (!readOnly()) {
           <button type="button" (click)="fill('down')">Rellenar hacia abajo <kbd>Ctrl+D</kbd></button>
@@ -596,9 +599,11 @@
       <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); cutSelectedRows()">Cortar fila <kbd>Ctrl+X</kbd></button>
       <button type="button" role="menuitem" [disabled]="!cutRows()" (click)="cellMenu.hidePopover(); pasteRows()">Pegar fila <kbd>Ctrl+V</kbd></button>
       <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); restoreSelectedRows()">Recuperar SEC y Owner</button>
-      <button type="button" role="menuitem" class="row-delete-action" (click)="cellMenu.hidePopover(); deleteSelectedRows()">Eliminar fila</button>
-    } @else {
-      <p class="row-menu-help">Quita filtros y ordenación para modificar filas.</p>
+    } @else if (canDeleteRows()) {
+      <p class="row-menu-help">Quita filtros y ordenación para insertar o mover filas.</p>
+    }
+    @if (canDeleteRows()) {
+      <button type="button" role="menuitem" class="row-delete-action" (click)="cellMenu.hidePopover(); deleteSelectedRows()"><app-icon name="trash" />Eliminar fila</button>
     }
     @if (!readOnly()) {
       <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); clearSelectedRows()">Limpiar contenido operativo</button>
@@ -632,6 +637,9 @@
   <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); toggleInspector('row')">
     <app-icon name="columns" />{{ inspector() === 'row' ? 'Cerrar panel de fila' : 'Ver toda la fila' }} <kbd>Alt+G</kbd>
   </button>
+  @if (canDeleteRows()) {
+    <button type="button" role="menuitem" class="row-delete-action" (click)="cellMenu.hidePopover(); deleteSelectedRows()"><app-icon name="trash" />Eliminar fila <kbd>Ctrl+-</kbd></button>
+  }
   @if (!workbookView() && currentRow() && !isNew(currentRow())) {
     <button type="button" role="menuitem" (click)="cellMenu.hidePopover(); openRow(currentRow())">
       <app-icon name="document" />Abrir detalle <kbd>Ctrl+Enter</kbd>

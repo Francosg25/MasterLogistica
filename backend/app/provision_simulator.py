@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from types import SimpleNamespace
 
 from fastapi import APIRouter, HTTPException, Response
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 
 from app.analysts import MASTER_ANALYST_CODES
 from app.api import DB, Actor
@@ -238,7 +238,10 @@ def preview(month: date, session: DB, user: Actor, response: Response):
             Provision.month_accrued.label("period"),
             Provision.total_amount.label("total"),
             Provision.currency,
-            Provision.status,
+            case(
+                ((Provision.status == "CANCELLED") & Provision.approved_at.is_(None), "DRAFT"),
+                else_=Provision.status,
+            ).label("status"),
             Supplier.legal_name.label("supplier"),
         )
         .join(Supplier, Supplier.id == Provision.supplier_id)

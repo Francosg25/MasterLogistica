@@ -17,7 +17,7 @@ label { flex-direction:row; font-size:13px; display:flex; align-items:center; ga
 .tools { padding-block:12px}
 .tools input { min-width:205px; width:auto}
 .tools select { max-width:205px}
-.split { display:grid; grid-template-columns:minmax(340px,39%) minmax(0,1fr); height:clamp(286px,94vh - 364px,620px)}
+.split { display:grid; grid-template-columns:minmax(340px,39%) minmax(0,1fr); height:clamp(286px,94vh - 414px,620px)}
 .records { border-right:1px solid var(--border); display:flex; flex-direction:column; min-height:0}
 .rows,.detail { min-width:0; overflow:auto; overscroll-behavior:contain}
 .rows { flex:1}
@@ -53,7 +53,11 @@ header>div { min-width:220px}
 .summary div { min-width:130px}
 .tools select { max-width:100%}
 }
-@media(min-width:851px) { .split.expanded { height:clamp(270px,94vh - 450px,600px) } }
+@media(min-width:851px) { .split.expanded { height:clamp(270px,94vh - 500px,600px) } }
 .batch { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:9px 22px; background:#f5f8fd; border-bottom:1px solid var(--border); font-size:13px }
 .batch span { flex:1; min-width:205px; color:#345077 }
 .amount small { overflow-wrap:anywhere; max-width:100% }
+
+.simulation-guide { display:flex; align-items:baseline; gap:8px 14px; padding:8px 22px; flex-wrap:wrap; border-bottom:1px solid var(--border); font-size:13px }
+.simulation-guide strong { color:var(--text) }
+.simulation-guide span { color:var(--muted); flex:1; min-width:220px }

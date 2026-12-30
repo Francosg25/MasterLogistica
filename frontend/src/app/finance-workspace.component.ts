@@ -24,6 +24,7 @@ import { ApiError, ApiService } from "./api.service";
 import { ColumnSelections, ColumnValueFilterComponent, FilterOption } from "./column-value-filter.component";
 import { InvoiceImportComponent } from "./invoice-import.component";
 import { InvoiceReconcileBatchComponent } from "./invoice-reconcile-batch.component";
+import { MonthlyCloseComponent } from "./monthly-close.component";
 import { ProvisionSimulatorComponent } from "./provision-simulator.component";
 import { ProvisionImportComponent, ProvisionImportResult } from "./provision-import.component";
 import { ReferenceActivityComponent } from "./reference-activity.component";
@@ -95,12 +96,13 @@ const unassignedLabels: Record<string, string> = {
 @Component({
   selector: "finance-workspace",
   standalone: true,
-  imports: [ProvisionSimulatorComponent, AutoDismissDirective, MonthlyReportComponent, ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, InvoiceReconcileBatchComponent, ProvisionImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
+  imports: [MonthlyCloseComponent, ProvisionSimulatorComponent, AutoDismissDirective, MonthlyReportComponent, ReactiveFormsModule, NgTemplateOutlet, InvoiceImportComponent, InvoiceReconcileBatchComponent, ProvisionImportComponent, ReferenceActivityComponent, IconComponent, ReferencePickerComponent, SortHeaderComponent, ColumnResizeHandleComponent, ColumnValueFilterComponent],
   templateUrl: "./finance-workspace.component.html",
 })
 export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   @ViewChild(InvoiceImportComponent) importer?: InvoiceImportComponent;
   importOpen = signal(false);
+  monthlyOpen = signal(false);
   simulatorOpen = signal(false);
   provisionImportOpen = signal(false);
   batchOpen = signal(false);
@@ -183,6 +185,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
   formOpen = signal(false);
   reportOpen = signal(false);
   cancelTarget = signal<InvoiceRow | null>(null);
+  provisionCancelTarget = signal<Balance | null>(null);
   expandedInvoice = signal("");
   readonly pendingReasons = signal<Record<string, string>>({});
   readonly reasonsError = signal("");
@@ -357,6 +360,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     }
     this.expandedInvoice.set("");
     this.importOpen.set(false);
+    this.monthlyOpen.set(false);
     this.simulatorOpen.set(false);
     this.provisionImportOpen.set(false);
     this.batchOpen.set(false);
@@ -364,6 +368,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     this.reportOpen.set(false);
     this.report.set(null);
     this.cancelTarget.set(null);
+    this.provisionCancelTarget.set(null);
     this.filters.controls.status.setValue("");
     this.error.set("");
     this.notice.set("");
@@ -447,7 +452,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
         (this.section === "provisions"
           ? this.provisionForm.dirty
           : this.invoiceForm.dirty)) ||
-      (!!this.cancelTarget() && this.cancelForm.dirty)
+      ((!!this.cancelTarget() || !!this.provisionCancelTarget()) && this.cancelForm.dirty)
       || (!!this.expandedInvoice() && this.reconciliationFxForm.dirty)
     );
   }
@@ -653,7 +658,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     return order.key === key ? order.direction : "";
   }
   async sortBy(key: FinanceSortKey, direction: SortDirection) {
-    if (this.loading() || this.busy() || this.reportOpen() || this.formOpen() || this.cancelTarget() || !this.canLeave()) return;
+    if (this.loading() || this.busy() || this.reportOpen() || this.formOpen() || this.cancelTarget() || this.provisionCancelTarget() || !this.canLeave()) return;
     this.ordering.set({ key, direction });
     this.expandedInvoice.set("");
     this.reconciliationFxForm.markAsPristine();
@@ -798,7 +803,7 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
     this.applied["month"] = result.period_month;
     this.offset.set(0);
     const registered = result.imported === 1 ? "1 provisión registrada." : `${result.imported} provisiones registradas.`;
-    this.notice.set(result.pending ? `${registered} Pendientes en el Excel: ${result.pending}.` : registered);
+    this.notice.set(result.pending ? `${registered} Pendientes de revisión: ${result.pending}.` : registered);
     await this.load();
   }
   async saveProvision() {
@@ -907,6 +912,33 @@ export class FinanceWorkspaceComponent implements OnChanges, OnDestroy {
       },
       "Conciliación revisada. Los importes sin provisión compatible permanecen pendientes.",
     );
+  }
+  startCancelProvision(row: Balance) {
+    if (!this.canWrite || !row.can_cancel || this.busy() || this.loading()) return;
+    this.error.set("");
+    this.notice.set("");
+    this.provisionCancelTarget.set(row);
+    this.cancelForm.reset({ period_month: row.period_month.slice(0, 7), reason: "" });
+  }
+  async cancelProvision() {
+    const row = this.provisionCancelTarget();
+    const v = this.cancelForm.getRawValue();
+    if (!row || this.cancelForm.invalid || v.reason.trim().length < 3) {
+      this.cancelForm.markAllAsTouched();
+      return;
+    }
+    await this.write(async () => {
+      await this.api.request(`/finance/provisions/${row.id}/cancel`, "POST", {
+        expected_version: row.row_version,
+        period_month: v.period_month + "-01",
+        reason: v.reason.trim(),
+      });
+      this.cancelForm.markAsPristine();
+      this.provisionCancelTarget.set(null);
+      this.offset.set(0);
+      this.filters.controls.month.setValue(v.period_month);
+      this.applied["month"] = v.period_month + "-01";
+    }, "Provisión eliminada de la lista. Para verla, elige Cancelada en Estado.");
   }
   startCancel(row: InvoiceRow) {
     this.cancelTarget.set(row);

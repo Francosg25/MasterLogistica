@@ -34,6 +34,9 @@ export interface Balance {
   closing_amount: string;
   status: string;
   current_status: string;
+  can_cancel?: boolean;
+  cancellation_reason?: string | null;
+  cancellation_month?: string | null;
 }
 export interface CurrencyTotal {
   currency: string;
@@ -151,6 +154,8 @@ export const EVENTS: Record<string, string> = {
   PROVISION_DRAFT_CREATED: "Creó una provisión",
   PROVISION_DRAFT_UPDATED: "Editó una provisión",
   PROVISION_APPROVED: "Aprobó una provisión",
+  PROVISION_CANCELLED: "Canceló una provisión",
+  SHEET_ROW_DELETE: "Eliminó una fila del master",
   INVOICE_REGISTERED: "Registró una factura",
   INVOICE_MATCHED: "Aplicó una factura",
   INVOICE_FX_UPDATED: "Registró el tipo de cambio de una factura",
@@ -168,6 +173,7 @@ export const FIELDS: Record<string, string> = {
   source_rows: "Filas de origen",
   status: "Estado",
   balance: "Saldo",
+  adjustment_amount: "Ajuste de provisión",
   amount: "Importe",
   currency: "Moneda",
   net_amount: "Importe neto",

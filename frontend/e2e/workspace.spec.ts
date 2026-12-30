@@ -789,6 +789,9 @@ test("provision simulator keeps tariffs private, separates concepts and checks l
   await page.getByRole("button",{name:"Simular provisiones"}).click();
   const panel=page.getByRole("dialog",{name:"Simulador de provisiones"});
   await expect(panel).toContainText("TEST-001");
+  await expect(panel).toContainText("1 con factura identificada");
+  await expect(panel).toContainText("1 referencia");
+  await expect(panel).toContainText("Simulación de cierre");
   await panel.locator("input[type=month]").fill("2027-01");
   await panel.getByRole("button",{name:"Simular",exact:true}).click();
   await expect(panel).toContainText("2027-01");
@@ -898,7 +901,7 @@ test("rate catalog previews raw files, groups routes and reuses confirmed prices
   await expect(panel).toContainText("Ofertas por revisar · 1");
   page.once("dialog",d=>d.accept());
   await panel.getByRole("button",{name:"Guardar ofertas"}).click();
-  await expect(panel).toContainText("38 sin precio");
+  await expect(panel).toContainText("38 requieren tarifa");
   await panel.getByRole("button",{name:"Completar por ruta"}).click();
   await page.screenshot({path:"test-results/rate-groups.png",animations:"disabled"});
   const row=panel.locator("tbody tr").filter({hasText:"MXG"}).filter({hasText:"Test Transport"});
@@ -952,5 +955,45 @@ test("rate catalog reuses a common price only within a supplier, company, operat
   await panel.getByRole("button",{name:"Aplicar tarifas"}).click();
   await panel.getByRole("button",{name:"Incluir 2 con tarifa"}).click();
   await expect(panel).toContainText("30.00 MXN");
-  await expect(panel).toContainText("4 sin precio");
+  await expect(panel).toContainText("4 requieren tarifa");
+});
+
+test("monthly close separates pending work and requires confirmation",async({page})=>{
+  await setup(page);
+  await navigate(page,"Provisiones");
+  let writes=0;
+  const rows=Array.from({length:12},(_,i)=>({
+    key:String(i),reference:"TEST-00"+(i+1),owner:"Logística",company:"MXG",carrier:"Transportista de prueba",
+    supplier:"Transportista de prueba",supplier_id:"test",operation:"LI",concept:i===1?null:"FREIGHT",original:i%2?"M19":"M00",unit:"M19",
+    currency:"USD",amount:"800",account:"100010",usd:"800",billed:"160",balance:"640",invoices:["TEST-F"+i],
+    date:"2026-10-10",state:i===1?"review":i===2?"booked":"ready",reason:i===1?"Indica el servicio del proveedor.":"",
+    source:"Embarque"
+  }));
+  await page.route("**/api/v1/finance/monthly-close/*",async route=>{
+    if(route.request().url().endsWith("/confirm"))writes++;
+    await route.fulfill({json:{rows,ready:10,added:"6400",carried:"640",total:"7040",review:1,token:"test",
+      groups:[{account:"100010",flow:"I",company:"MXG",total:"3200",count:5,
+        units:[{unit:"M19",percent:"100",target:"3200",actual:"3200",difference:"0"}]}]}});
+  });
+  await page.getByRole("button",{name:"Preparar cierre"}).click();
+  const panel=page.getByRole("dialog",{name:"Cierre de provisiones"});
+  await expect(panel).toContainText("7,040.00");
+  await page.screenshot({path:"test-results/monthly-close.png"});
+  await panel.getByRole("button",{name:"TEST-001",exact:true}).click();
+  await expect(panel.locator("aside")).toContainText("TEST-F0");
+  await panel.getByRole("button",{name:"Cerrar detalle"}).click();
+  await panel.getByRole("button",{name:/Completar servicios/}).click();
+  const service=panel.locator(".services select").first();
+  await service.selectOption("BROKER");
+  await expect(panel.getByRole("button",{name:/Aplicar a 1 fila/})).toBeEnabled();
+  await service.selectOption("");
+  await panel.getByRole("button",{name:"Distribución BU"}).click();
+  await expect(panel.locator(".groups")).toContainText("3,200.00");
+  await panel.locator("nav").getByRole("button",{name:/Por revisar/}).click();
+  await expect(panel.locator("tbody tr")).toHaveCount(1);
+  await panel.getByRole("button",{name:/Registrar listas/}).click();
+  await expect(panel).toContainText("incluso las ocultas");
+  await panel.getByRole("button",{name:"Volver",exact:true}).click();
+  await panel.getByRole("button",{name:"Cerrar",exact:true}).click();
+  expect(writes).toBe(0);
 });

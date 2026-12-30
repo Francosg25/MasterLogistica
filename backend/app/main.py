@@ -27,6 +27,7 @@ from app.master_sync import WorkbookReviews
 from app.master_sync import router as master_sync_router
 from app.master_uploads import WorkbookUploads
 from app.migration_paths import installed_revisions, migration_heads
+from app.monthly_close import router as monthly_close_router
 from app.observability import RequestLoggingMiddleware, logger
 from app.provision_import import router as provision_import_router
 from app.provision_simulator import router as simulator_router
@@ -87,6 +88,7 @@ def create_app(
     app.include_router(finance_router)
     app.include_router(invoice_reconciliation_router)
     app.include_router(provision_import_router)
+    app.include_router(monthly_close_router)
     app.include_router(simulator_router)
     app.include_router(import_router)
     app.include_router(master_import_router)

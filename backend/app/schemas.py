@@ -307,6 +307,8 @@ class SheetRowAction(Schema):
     target: int | None = Field(default=None, ge=0, lt=100000)
     target_owner_id: UUID | None = None
     versions: dict[UUID, int] = Field(default_factory=dict, max_length=1000)
+    # A filtered view identifies saved rows by ID rather than visible indices.
+    selected_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=1000)
 
 
 class MasterWorkbookSheet(Schema):

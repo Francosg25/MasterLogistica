@@ -1606,3 +1606,20 @@ textarea {
 .finance-report .finance-summary { display: flex; flex-wrap: wrap; gap: 10px; }
 .finance-report .finance-summary > div { flex: 1; min-width: 260px; gap: 16px; }
 .finance-report .report-tabs { margin: 12px 0 4px; }
+
+/* Compact destructive actions, with an explicit confirmation for financial entries. */
+.workspace .finance-table .provision-delete-action {
+  display: flex; width: max-content; align-items: center; gap: 5px; min-height: 28px;
+  margin-top: 4px; padding: 3px 7px; color: #a42d3c; font-size: 12px;
+}
+.workspace .finance-table .provision-delete-action:hover { background: #fcecef; }
+.workspace .button.provision-delete-confirm { background: #a42d3c; color: white; border: 1px solid #a42d3c; }
+.workspace .button.provision-delete-confirm:hover:not(:disabled) { background: #8e2332; }
+.provision-cancel-entry > p { margin: 8px 0 12px; }
+.provision-cancel-amount {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 22px;
+  width: min(100%, 440px); background: #f6f8fc; padding: 15px; border: 1px solid var(--border); border-radius: 10px;
+}
+.provision-cancel-amount strong { text-align: right; font-variant-numeric: tabular-nums; }
+.provision-cancel-reason { white-space: normal; overflow-wrap: anywhere; max-width: 210px; }
+.sheet-tools-menu .row-delete-action { color: #a42d3c; }
